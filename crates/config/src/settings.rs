@@ -7,7 +7,7 @@ use crate::store::Store;
 pub const DEFAULT_UPDATE_CHECK: bool = true;
 pub const DEFAULT_TELEMETRY: bool = false;
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CommonSettings {
     pub update_check: bool,
     pub telemetry: Option<Uuid>,

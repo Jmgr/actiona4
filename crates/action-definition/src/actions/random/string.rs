@@ -7,7 +7,7 @@ use crate::{
 };
 
 /// Stores a random string assembled from a character pool.
-#[action(icon = CodeXml, effect = TransformData, category = Random)]
+#[action(icon = CaseSensitive, effect = TransformData, category = Random)]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct RandomString {
     #[parameter]

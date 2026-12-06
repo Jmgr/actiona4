@@ -16,7 +16,7 @@ pub enum ButtonDirection {
 
 /// Waits for a mouse button press or release.
 #[action(
-    icon = MousePointer2,
+    icon = MousePointerClick,
     effect = ReadState,
     category = Mouse,
     timeout = true,

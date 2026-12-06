@@ -62,14 +62,28 @@ where
 
     pub async fn save(&self) -> Result<()> {
         fs::create_dir_all(&self.inner.directory).await?;
-
         let serialized_value = toml::to_string(&*self.inner.value.read())?;
+        self.write_serialized(&serialized_value).await
+    }
+
+    /// Persists a replacement value before publishing it to readers.
+    ///
+    /// Callers must serialize writes to the same file.
+    pub async fn replace(&self, value: T) -> Result<()> {
+        fs::create_dir_all(&self.inner.directory).await?;
+        let serialized_value = toml::to_string(&value)?;
+        self.write_serialized(&serialized_value).await?;
+        *self.inner.value.write() = value;
+        Ok(())
+    }
+
+    async fn write_serialized(&self, serialized_value: &str) -> Result<()> {
         let temporary_filepath = self
             .inner
             .directory
             .join(format!("{}.tmp", self.inner.filename));
 
-        fs::write(&temporary_filepath, &serialized_value).await?;
+        fs::write(&temporary_filepath, serialized_value).await?;
         fs::rename(temporary_filepath, self.path()).await?;
 
         Ok(())

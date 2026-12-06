@@ -1,11 +1,8 @@
 use std::{hint::black_box, io, time::Duration};
 
-use bytes::Bytes;
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use file_format::database::{Database, ReadWriteDatabase};
-use futures::{StreamExt, stream};
 use tempfile::TempDir;
-use tokio::runtime::{Builder, Runtime};
 
 const CHUNK_SIZES: &[usize] = &[
     16 * 1024,
@@ -41,39 +38,25 @@ impl Fixture {
     }
 }
 
-fn write_attachment(runtime: &Runtime, database: &ReadWriteDatabase, payload: Bytes) -> uuid::Uuid {
-    runtime
-        .block_on(database.write_attachment(Box::pin(stream::iter([Ok::<_, io::Error>(payload)]))))
+fn write_attachment(database: &ReadWriteDatabase, payload: &[u8]) -> uuid::Uuid {
+    database
+        .write_attachment(payload)
         .expect("write attachment")
 }
 
-fn read_attachment(
-    runtime: &Runtime,
-    database: &ReadWriteDatabase,
-    attachment_id: uuid::Uuid,
-) -> usize {
-    runtime.block_on(async {
-        database
-            .read_attachment(attachment_id)
-            .fold(0, |size, chunk| async move {
-                size + black_box(chunk.expect("read attachment chunk")).len()
-            })
-            .await
-    })
+fn read_attachment(database: &ReadWriteDatabase, attachment_id: uuid::Uuid) {
+    database
+        .read_attachment(attachment_id, io::sink())
+        .expect("read attachment");
 }
 
-fn make_payload(size: usize) -> Bytes {
-    Bytes::from(
-        (0..size)
-            .map(|index| u8::try_from(index % 251).expect("remainder is less than 251"))
-            .collect::<Vec<_>>(),
-    )
+fn make_payload(size: usize) -> Vec<u8> {
+    (0..size)
+        .map(|index| u8::try_from(index % 251).expect("remainder is less than 251"))
+        .collect()
 }
 
 fn attachment_chunk_benches(criterion: &mut Criterion) {
-    let runtime = Builder::new_current_thread()
-        .build()
-        .expect("create Tokio runtime");
     let payloads = PAYLOAD_SIZES
         .iter()
         .map(|(name, size)| (*name, make_payload(*size)))
@@ -91,13 +74,7 @@ fn attachment_chunk_benches(criterion: &mut Criterion) {
                 |bench, (payload, chunk_size)| {
                     bench.iter_batched(
                         || Fixture::new(*chunk_size),
-                        |fixture| {
-                            black_box(write_attachment(
-                                &runtime,
-                                &fixture.database,
-                                (*payload).clone(),
-                            ));
-                        },
+                        |fixture| black_box(write_attachment(&fixture.database, payload)),
                         BatchSize::PerIteration,
                     );
                 },
@@ -120,12 +97,11 @@ fn attachment_chunk_benches(criterion: &mut Criterion) {
                     bench.iter_batched(
                         || {
                             let fixture = Fixture::new(*chunk_size);
-                            let attachment_id =
-                                write_attachment(&runtime, &fixture.database, (*payload).clone());
+                            let attachment_id = write_attachment(&fixture.database, payload);
                             (fixture, attachment_id)
                         },
                         |(fixture, attachment_id)| {
-                            black_box(read_attachment(&runtime, &fixture.database, attachment_id))
+                            read_attachment(&fixture.database, attachment_id);
                         },
                         BatchSize::PerIteration,
                     );

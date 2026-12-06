@@ -22,7 +22,7 @@ pub enum WaitUnit {
 
 /// Waits for a fixed duration.
 #[action(
-    icon = TestTubeDiagonal,
+    icon = Timer,
     effect = ControlFlow,
     category = Flow,
     timeout = true,

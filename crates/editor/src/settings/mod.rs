@@ -1,0 +1,322 @@
+use std::{cell::Cell, path::PathBuf, rc::Rc};
+
+use async_compat::Compat;
+use color_eyre::Result;
+use config::{CommonSettings, Store, settings_store, state_store};
+use futures::{
+    FutureExt as _,
+    future::{BoxFuture, Shared},
+};
+use gpui_kit::{Bounds, Pixels, WindowBounds as GpuiWindowBounds};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+use crate::theme::ThemePreference;
+
+pub mod dialog;
+
+/// Represents the status of how a window should be opened.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum WindowBounds {
+    /// Indicates that the window should open in a windowed state with the given bounds.
+    Windowed(Bounds<Pixels>),
+    /// Indicates that the window should open in a maximized state.
+    /// The bounds provided here represent the restore size of the window.
+    Maximized(Bounds<Pixels>),
+    /// Indicates that the window should open in fullscreen mode.
+    /// The bounds provided here represent the restore size of the window.
+    Fullscreen(Bounds<Pixels>),
+}
+
+impl From<GpuiWindowBounds> for WindowBounds {
+    fn from(value: GpuiWindowBounds) -> Self {
+        match value {
+            GpuiWindowBounds::Windowed(bounds) => Self::Windowed(bounds),
+            GpuiWindowBounds::Maximized(bounds) => Self::Maximized(bounds),
+            GpuiWindowBounds::Fullscreen(bounds) => Self::Fullscreen(bounds),
+        }
+    }
+}
+
+impl From<WindowBounds> for GpuiWindowBounds {
+    fn from(value: WindowBounds) -> Self {
+        match value {
+            WindowBounds::Windowed(bounds) => Self::Windowed(bounds),
+            WindowBounds::Maximized(bounds) => Self::Maximized(bounds),
+            WindowBounds::Fullscreen(bounds) => Self::Fullscreen(bounds),
+        }
+    }
+}
+
+const EDITOR_SETTINGS_FILE: &str = "editor-settings.toml";
+const EDITOR_STATE_FILE: &str = "editor-state.toml";
+const DEFAULT_RECENT_FILE_LIMIT: usize = 10;
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+pub struct EditorSettings {
+    pub max_recent_files: usize,
+    pub language: Option<String>,
+    pub theme: ThemePreference,
+}
+
+impl Default for EditorSettings {
+    fn default() -> Self {
+        Self {
+            max_recent_files: DEFAULT_RECENT_FILE_LIMIT,
+            language: None,
+            theme: ThemePreference::System,
+        }
+    }
+}
+
+type SaveTask = Shared<BoxFuture<'static, bool>>;
+
+#[derive(Clone)]
+pub struct EditorSettingsSaver {
+    pub editor: SettingsSaver<EditorSettings>,
+    pub common: SettingsSaver<CommonSettings>,
+}
+
+impl EditorSettingsSaver {
+    pub fn new(editor: Store<EditorSettings>, common: Store<CommonSettings>) -> Self {
+        Self {
+            editor: SettingsSaver::new(editor),
+            common: SettingsSaver::new(common),
+        }
+    }
+
+    /// Waits for outstanding writes after the UI event loop ends.
+    pub async fn finish(&self) {
+        self.editor.finish().await;
+        self.common.finish().await;
+    }
+}
+
+#[derive(Clone)]
+pub struct SettingsSaver<T> {
+    store: Store<T>,
+    last_save: Rc<Cell<Option<SaveTask>>>,
+}
+
+impl<T> SettingsSaver<T>
+where
+    T: Clone + Default + DeserializeOwned + PartialEq + Send + Serialize + Sync + 'static,
+{
+    fn new(store: Store<T>) -> Self {
+        Self {
+            store,
+            last_save: Rc::default(),
+        }
+    }
+
+    pub fn with<R>(&self, read: impl FnOnce(&T) -> R) -> R {
+        self.store.with(read)
+    }
+
+    /// Applies an edit after the preceding write, using the latest settings on disk.
+    pub fn edit(&self, edit: impl FnOnce(&mut T) + Send + 'static) -> SaveTask {
+        let previous = self.last_save.take();
+        let store = self.store.clone();
+        let path = store.path();
+        let write = async move {
+            if let Some(previous) = previous {
+                previous.await;
+            }
+            // Another Actiona process may have changed the file since startup.
+            store.load().await?;
+            let mut settings = store.with(Clone::clone);
+            edit(&mut settings);
+            if store.with(|saved| *saved != settings) {
+                store.replace(settings).await?;
+            }
+            Ok(())
+        };
+        let save = Compat::new(write)
+            .map(move |result: Result<()>| match result {
+                Ok(()) => true,
+                Err(error) => {
+                    eprintln!("Failed to save settings ({}): {error:#}", path.display());
+                    false
+                }
+            })
+            .boxed()
+            .shared();
+        self.last_save.set(Some(save.clone()));
+        save
+    }
+
+    async fn finish(&self) {
+        if let Some(save) = self.last_save.take() {
+            save.await;
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct EditorState {
+    pub recent_files: Vec<PathBuf>,
+    pub window_bounds: Option<WindowBounds>,
+}
+
+impl EditorState {
+    #[expect(dead_code, reason = "Used once the editor can open scripts")]
+    pub fn record_recent_file(&mut self, path: PathBuf, settings: &EditorSettings) {
+        if settings.max_recent_files == 0 {
+            return;
+        }
+
+        self.recent_files.push(path);
+
+        while self.recent_files.len() > settings.max_recent_files {
+            self.recent_files.remove(0);
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct EditorConfig {
+    pub common: Store<CommonSettings>,
+    pub editor: Store<EditorSettings>,
+    pub state: Store<EditorState>,
+}
+
+impl EditorConfig {
+    pub async fn load() -> Result<Self> {
+        let common = CommonSettings::new_store()?;
+        common.load().await?;
+        let editor = settings_store(EDITOR_SETTINGS_FILE)?;
+        editor.load().await?;
+        let state = state_store(EDITOR_STATE_FILE)?;
+        state.load().await?;
+
+        Ok(Self {
+            common,
+            editor,
+            state,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use async_compat::Compat;
+    use config::{CommonSettings, Store};
+    use futures::executor::block_on;
+    use tempfile::tempdir;
+
+    use super::{EDITOR_SETTINGS_FILE, EditorSettings, EditorSettingsSaver};
+    use crate::theme::ThemePreference;
+
+    #[test]
+    fn theme_defaults_to_system_and_round_trips() {
+        let directory = tempdir().expect("create settings directory");
+        let path = directory.path();
+        fs::write(path.join(EDITOR_SETTINGS_FILE), "max_recent_files = 15")
+            .expect("write settings without a theme");
+        let editor = Store::<EditorSettings>::new(path.to_path_buf(), EDITOR_SETTINGS_FILE);
+        let reloaded = Store::<EditorSettings>::new(path.to_path_buf(), EDITOR_SETTINGS_FILE);
+        let common = Store::new(path.to_path_buf(), "settings.toml");
+        let saver = EditorSettingsSaver::new(editor.clone(), common);
+
+        block_on(Compat::new(async {
+            editor.load().await.expect("load existing editor settings");
+            assert_eq!(
+                saver.editor.with(|settings| settings.theme),
+                ThemePreference::System
+            );
+
+            for theme in [
+                ThemePreference::Light,
+                ThemePreference::Dark,
+                ThemePreference::System,
+            ] {
+                assert!(
+                    saver
+                        .editor
+                        .edit(move |settings| settings.theme = theme)
+                        .await
+                );
+                reloaded.load().await.expect("reload persisted theme");
+                assert_eq!(reloaded.with(|settings| settings.theme), theme);
+                assert_eq!(reloaded.with(|settings| settings.max_recent_files), 15);
+            }
+        }));
+    }
+
+    #[test]
+    fn recent_file_limit_save_and_retry() {
+        let directory = tempdir().expect("create temporary settings directory");
+        let filename = EDITOR_SETTINGS_FILE;
+        let store = Store::<EditorSettings>::new(directory.path().to_path_buf(), filename);
+        let reloaded = Store::<EditorSettings>::new(directory.path().to_path_buf(), filename);
+        let common = Store::new(directory.path().to_path_buf(), "settings.toml");
+        let saver = EditorSettingsSaver::new(store, common);
+
+        let result = saver
+            .editor
+            .edit(|settings| settings.max_recent_files = 250);
+        block_on(Compat::new(async {
+            assert!(result.await);
+            reloaded.load().await.expect("reload initial save");
+            assert_eq!(reloaded.with(|settings| settings.max_recent_files), 250);
+
+            let temporary_path = directory.path().join(format!("{filename}.tmp"));
+            fs::create_dir(&temporary_path).expect("block settings writes");
+            // An unchanged value succeeds even when the file cannot be written.
+            assert!(
+                saver
+                    .editor
+                    .edit(|settings| settings.max_recent_files = 250)
+                    .await
+            );
+            let result = saver.editor.edit(|settings| settings.max_recent_files = 0);
+            let retry = saver.editor.edit(|settings| settings.max_recent_files = 0);
+            assert!(!result.await);
+            assert_eq!(saver.editor.with(|settings| settings.max_recent_files), 250);
+            reloaded.load().await.expect("reload after failed save");
+            assert_eq!(reloaded.with(|settings| settings.max_recent_files), 250);
+
+            fs::remove_dir(temporary_path).expect("allow settings writes again");
+            drop(retry);
+            saver.finish().await;
+            reloaded.load().await.expect("reload successful retry");
+            assert_eq!(reloaded.with(|settings| settings.max_recent_files), 0);
+        }));
+    }
+
+    #[test]
+    fn drains_editor_and_shared_settings_edits_on_shutdown() {
+        let directory = tempdir().expect("create temporary settings directory");
+        let path = directory.path();
+        let editor = Store::<EditorSettings>::new(path.to_path_buf(), EDITOR_SETTINGS_FILE);
+        let common = Store::<CommonSettings>::new(path.to_path_buf(), "settings.toml");
+        let saver = EditorSettingsSaver::new(editor.clone(), common);
+        let external = Store::<CommonSettings>::new(path.to_path_buf(), "settings.toml");
+
+        block_on(Compat::new(async {
+            let recent_files = saver.editor.edit(|settings| settings.max_recent_files = 25);
+            let enabled = !saver.common.with(|settings| settings.update_check);
+            let update_check = saver
+                .common
+                .edit(move |settings| settings.update_check = enabled);
+            let telemetry = saver.common.edit(|settings| settings.set_telemetry(true));
+
+            external
+                .with_mut(|settings| settings.stop_hotkey = Some("none".to_owned()))
+                .await
+                .expect("change a shared setting from another store");
+            // Shutdown still owns the writes if the UI stops waiting.
+            drop((recent_files, update_check, telemetry));
+            saver.finish().await;
+            editor.load().await.expect("reload editor settings");
+            external.load().await.expect("reload shared settings");
+            assert_eq!(editor.with(|settings| settings.max_recent_files), 25);
+            assert_eq!(external.with(|settings| settings.update_check), enabled);
+            assert!(external.with(|settings| settings.telemetry.is_some()));
+            assert!(external.with(|settings| settings.stop_hotkey.as_deref() == Some("none")));
+        }));
+    }
+}

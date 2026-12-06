@@ -7,7 +7,7 @@ use crate::{
 
 /// Repeats its body until it is stopped, exited, or broken out of.
 #[action(
-    icon = CornerDownRight,
+    icon = Repeat,
     effect = ControlFlow,
     category = Flow,
     looping = true

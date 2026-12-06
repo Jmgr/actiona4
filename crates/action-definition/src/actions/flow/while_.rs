@@ -8,7 +8,7 @@ use crate::{
 
 /// Repeats its body while a condition remains true.
 #[action(
-    icon = CornerDownRight,
+    icon = RefreshCw,
     effect = ControlFlow,
     category = Flow,
     looping = true

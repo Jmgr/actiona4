@@ -9,7 +9,7 @@ use crate::{
 
 /// Repeats its body for every zero-based index below a count.
 #[action(
-    icon = CornerDownRight,
+    icon = ListOrdered,
     effect = ControlFlow,
     category = Flow,
     looping = true

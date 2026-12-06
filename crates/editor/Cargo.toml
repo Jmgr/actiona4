@@ -12,6 +12,10 @@ keywords.workspace = true
 categories.workspace = true
 default-run = "actiona-editor"
 
+[target.'cfg(unix)'.dependencies]
+raw-window-handle.workspace = true
+x11rb.workspace = true
+
 [package.metadata.actiona]
 notification-aumid = "app.actiona.editor"
 
@@ -20,14 +24,35 @@ name = "actiona-editor"
 path = "src/main.rs"
 
 [dependencies]
+action-definition = { path = "../action-definition" }
 common = { path = "../common" }
+config = { path = "../config" }
+updater = { path = "../updater" }
+file-format = { path = "../file-format" }
 
+async-compat.workspace = true
 color-eyre.workspace = true
-gpui-kit.workspace = true
+convert_case.workspace = true
+fluent.workspace = true
+fluent-langneg.workspace = true
+futures.workspace = true
+gpui-kit = { workspace = true, features = ["gpui-fast"] }
+icons.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+strum.workspace = true
+sys-locale.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+unic-langid = { workspace = true, features = ["macros"] }
+versions.workspace = true
+tempfile.workspace = true
 
 [build-dependencies]
 built.workspace = true
+cfg_aliases.workspace = true
 embed-resource.workspace = true
+
+[dev-dependencies]
 
 [lints]
 workspace = true

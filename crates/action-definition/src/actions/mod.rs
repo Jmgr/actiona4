@@ -3,6 +3,7 @@ use std::ops::{Deref, DerefMut};
 use icons::common::IconType;
 use macros::{ActionDefinitions, common_parameters};
 use serde::{Deserialize, Serialize};
+use strum::{EnumIter, IntoStaticStr};
 use types::platform::Platforms;
 
 use crate::{
@@ -329,7 +330,7 @@ static_dispatch::implementation!(WithCommonParameters for ActionInstance);
 static_dispatch::implementation!(ActionBranches for ActionInstance);
 static_dispatch::implementation!(ParameterAvailability for ActionInstance);
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub enum ActionEffect {
     ReadState,
     ChangeState,
@@ -339,7 +340,9 @@ pub enum ActionEffect {
     Destructive,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, EnumIter, IntoStaticStr)]
+#[strum(serialize_all = "kebab-case")]
+#[repr(u8)]
 pub enum ActionCategory {
     Mouse,
     Keyboard,
@@ -352,12 +355,34 @@ pub enum ActionCategory {
     Clipboard,
 }
 
+impl ActionCategory {
+    #[must_use]
+    pub const fn icon(&self) -> IconType {
+        match self {
+            Self::Mouse => IconType::Mouse,
+            Self::Keyboard => IconType::Keyboard,
+            Self::Window => IconType::AppWindow,
+            Self::FileSystem => IconType::Folder,
+            Self::Data => IconType::Database,
+            Self::Flow => IconType::Workflow,
+            Self::Random => IconType::Dices,
+            Self::System => IconType::Settings,
+            Self::Clipboard => IconType::Clipboard,
+        }
+    }
+
+    #[must_use]
+    pub fn name(self) -> TranslationKey {
+        TranslationKey::with_attribute("action-category", self.into())
+    }
+}
+
 #[derive(Debug)]
 pub struct ActionDefinition {
     pub id: &'static str,
     pub name: TranslationKey,
     pub description: TranslationKey,
-    pub icon: IconType, // TODO: Idea: action icons are always black and white; tint depends on the category
+    pub icon: IconType,
     pub parameters: &'static [Parameter],
     pub create_instance: fn() -> ActionInstance,
     pub effect: ActionEffect,

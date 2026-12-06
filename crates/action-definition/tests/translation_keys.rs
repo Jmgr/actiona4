@@ -2,11 +2,12 @@ use std::collections::BTreeSet;
 
 use action_definition::{
     TranslationKey,
-    actions::ACTION_DEFINITIONS,
+    actions::{ACTION_DEFINITIONS, ActionCategory},
     parameters::{Parameter, ParameterKind},
 };
 use fluent::{FluentBundle, FluentResource};
 use fluent_syntax::ast;
+use strum::IntoEnumIterator;
 use unic_langid::LanguageIdentifier;
 
 fn bundle() -> FluentBundle<FluentResource> {
@@ -60,7 +61,7 @@ fn parameter_translation_keys(parameter: &Parameter) -> Vec<TranslationKey> {
     keys
 }
 
-fn expected_action_metadata_keys() -> BTreeSet<String> {
+fn action_metadata_keys() -> impl Iterator<Item = TranslationKey> {
     ACTION_DEFINITIONS
         .iter()
         .flat_map(|action| {
@@ -71,8 +72,7 @@ fn expected_action_metadata_keys() -> BTreeSet<String> {
                     .flat_map(parameter_translation_keys),
             )
         })
-        .map(display_key)
-        .collect()
+        .chain(ActionCategory::iter().map(ActionCategory::name))
 }
 
 fn resource_keys(resource: &FluentResource) -> BTreeSet<String> {
@@ -153,14 +153,7 @@ mod tests {
     fn english_locale_contains_all_action_metadata_keys() {
         let bundle = english_bundle();
 
-        for key in ACTION_DEFINITIONS.iter().flat_map(|action| {
-            [action.name, action.description].into_iter().chain(
-                action
-                    .parameters
-                    .iter()
-                    .flat_map(parameter_translation_keys),
-            )
-        }) {
+        for key in action_metadata_keys() {
             let value = key
                 .resolve(&bundle)
                 .unwrap_or_else(|| panic!("missing English translation for {}", display_key(key)));
@@ -176,7 +169,9 @@ mod tests {
     #[test]
     fn english_locale_has_exactly_the_action_metadata_keys() {
         let resource = english_resource();
-        let expected = expected_action_metadata_keys();
+        let expected = action_metadata_keys()
+            .map(display_key)
+            .collect::<BTreeSet<_>>();
         let actual = resource_keys(&resource);
         let missing = expected.difference(&actual).collect::<Vec<_>>();
         let unexpected = actual.difference(&expected).collect::<Vec<_>>();

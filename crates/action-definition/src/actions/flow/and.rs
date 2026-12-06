@@ -6,7 +6,7 @@ use crate::{
 };
 
 /// Waits until every input action has completed.
-#[action(icon = CornerDownRight, effect = ControlFlow, category = Flow, timeout = true)]
+#[action(icon = ListChecks, effect = ControlFlow, category = Flow, timeout = true)]
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct And {
     #[parameter]

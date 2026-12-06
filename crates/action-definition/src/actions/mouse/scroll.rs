@@ -15,7 +15,7 @@ pub enum Axis {
 }
 
 /// Scrolls the mouse wheel along an axis.
-#[action(icon = MousePointerClick, effect = ChangeState, category = Mouse)]
+#[action(icon = ArrowUpDown, effect = ChangeState, category = Mouse)]
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Scroll {
     #[parameter]

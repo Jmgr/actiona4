@@ -7,7 +7,7 @@ use crate::{
 };
 
 /// Stores the current cursor position in a script variable.
-#[action(icon = MousePointer2, effect = ReadState, category = Mouse)]
+#[action(icon = LocateFixed, effect = ReadState, category = Mouse)]
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct GetCursorPosition {
     #[parameter]

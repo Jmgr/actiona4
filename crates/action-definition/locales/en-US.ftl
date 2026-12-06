@@ -1,3 +1,14 @@
+action-category =
+    .mouse = Mouse
+    .keyboard = Keyboard
+    .window = Window
+    .file-system = File system
+    .data = Data
+    .flow = Control flow
+    .random = Random
+    .system = System
+    .clipboard = Clipboard
+
 action-click =
     .name = Click
     .description = Click at a position on the screen.

@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Continues execution at a labeled action.
-#[action(icon = CornerDownRight, effect = ControlFlow, category = Flow)]
+#[action(icon = ArrowRightToLine, effect = ControlFlow, category = Flow)]
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Goto {
     #[parameter]

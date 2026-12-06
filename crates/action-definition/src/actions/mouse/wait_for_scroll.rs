@@ -8,7 +8,7 @@ use crate::{
 
 /// Waits for mouse wheel input.
 #[action(
-    icon = MousePointer2,
+    icon = ChevronsUpDown,
     effect = ReadState,
     category = Mouse,
     timeout = true,

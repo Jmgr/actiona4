@@ -6,7 +6,7 @@ use crate::{
 };
 
 /// Stores one randomly selected item from an array.
-#[action(icon = CodeXml, effect = TransformData, category = Random)]
+#[action(icon = ListFilter, effect = TransformData, category = Random)]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct RandomItem {
     #[parameter]

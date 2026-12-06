@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Replaces the clipboard contents with text.
-#[action(icon = ShieldX, effect = ChangeState, category = Clipboard)]
+#[action(icon = ClipboardPenLine, effect = ChangeState, category = Clipboard)]
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct SetClipboardText {
     #[parameter]

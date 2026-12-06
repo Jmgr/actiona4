@@ -7,7 +7,7 @@ use crate::{
 };
 
 /// Stores a randomly selected number from a half-open range.
-#[action(icon = CodeXml, effect = TransformData, category = Random)]
+#[action(icon = Dices, effect = TransformData, category = Random)]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct RandomNumber {
     #[parameter]

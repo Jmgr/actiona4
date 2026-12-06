@@ -8,7 +8,7 @@ use crate::{
 };
 
 /// Chooses a branch based on a value's truthiness.
-#[action(icon = CornerDownRight, effect = ControlFlow, category = Flow)]
+#[action(icon = Split, effect = ControlFlow, category = Flow)]
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct If {
     #[parameter]

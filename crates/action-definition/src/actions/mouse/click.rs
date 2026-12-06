@@ -20,7 +20,7 @@ pub enum MouseButton {
 }
 
 /// Clicks a mouse button at an optional position.
-#[action(icon = MousePointerClick, effect = ChangeState, category = Mouse, timeout = true)]
+#[action(icon = Pointer, effect = ChangeState, category = Mouse, timeout = true)]
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Click {
     #[parameter(translation = "action-click-position")]

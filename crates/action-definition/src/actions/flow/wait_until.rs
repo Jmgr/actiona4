@@ -10,7 +10,7 @@ use crate::{
 
 /// Waits until a condition becomes true.
 #[action(
-    icon = TestTubeDiagonal,
+    icon = ClockArrowUp,
     effect = ControlFlow,
     category = Flow,
     timeout = true,

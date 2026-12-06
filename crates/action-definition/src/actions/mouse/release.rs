@@ -6,7 +6,7 @@ use crate::{
 };
 
 /// Releases a mouse button.
-#[action(icon = MousePointerClick, effect = ChangeState, category = Mouse)]
+#[action(icon = ArrowUpFromLine, effect = ChangeState, category = Mouse)]
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Release {
     #[parameter]

@@ -8,7 +8,7 @@ use crate::{
 
 /// Repeats its body once for every item in an array.
 #[action(
-    icon = CornerDownRight,
+    icon = ListRestart,
     effect = ControlFlow,
     category = Flow,
     looping = true

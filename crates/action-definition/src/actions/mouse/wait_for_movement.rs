@@ -5,7 +5,7 @@ use crate::actions::{ActionBranches, ParameterAvailability};
 
 /// Waits for mouse cursor movement.
 #[action(
-    icon = MousePointer2,
+    icon = Radar,
     effect = ReadState,
     category = Mouse,
     timeout = true,

@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Provides configurable behavior for action-definition and runner tests.
-#[action(icon = TestTubeDiagonal, effect = ControlFlow, category = Flow)]
+#[action(icon = FlaskConical, effect = ControlFlow, category = Flow)]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Test {
     #[parameter]

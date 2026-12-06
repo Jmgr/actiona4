@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Double-clicks a mouse button at an optional position.
-#[action(icon = MousePointerClick, effect = ChangeState, category = Mouse, timeout = true)]
+#[action(icon = SquareMousePointer, effect = ChangeState, category = Mouse, timeout = true)]
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct DoubleClick {
     #[parameter(translation = "action-click-position")]

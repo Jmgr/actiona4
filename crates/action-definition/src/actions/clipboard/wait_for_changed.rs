@@ -11,7 +11,7 @@ use crate::{
 
 /// Waits until the clipboard contents change.
 #[action(
-    icon = MousePointer2,
+    icon = ClipboardClock,
     effect = ReadState,
     category = Clipboard,
     timeout = true,

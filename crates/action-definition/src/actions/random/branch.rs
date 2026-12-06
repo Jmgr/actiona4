@@ -7,7 +7,7 @@ use crate::{
 };
 
 /// Chooses one branch at random.
-#[action(icon = CodeXml, effect = ControlFlow, category = Random)]
+#[action(icon = Shuffle, effect = ControlFlow, category = Random)]
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct RandomBranch {
     #[parameter]

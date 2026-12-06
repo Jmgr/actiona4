@@ -7,7 +7,7 @@ use crate::{
 };
 
 /// Chooses a branch based on whether a mouse button is pressed.
-#[action(icon = CornerDownRight, effect = ControlFlow, category = Flow)]
+#[action(icon = ToggleLeft, effect = ControlFlow, category = Flow)]
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct ButtonCondition {
     #[parameter(translation = "action-click-button")]

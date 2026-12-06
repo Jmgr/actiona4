@@ -8,7 +8,7 @@ use crate::{
 
 /// Waits until one input completes, then continues through that input's
 /// positional handler branch.
-#[action(icon = CornerDownRight, effect = ControlFlow, category = Flow, timeout = true)]
+#[action(icon = ListCheck, effect = ControlFlow, category = Flow, timeout = true)]
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Or {
     #[parameter]

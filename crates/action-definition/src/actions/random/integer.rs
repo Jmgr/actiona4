@@ -7,7 +7,7 @@ use crate::{
 };
 
 /// Stores a randomly selected integer from an inclusive range.
-#[action(icon = CodeXml, effect = TransformData, category = Random)]
+#[action(icon = Dice6, effect = TransformData, category = Random)]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct RandomInteger {
     #[parameter]

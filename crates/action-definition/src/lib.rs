@@ -11,6 +11,8 @@ pub mod post_run;
 pub mod scriptable;
 pub mod tree;
 
+pub const EN_US_FTL: &str = include_str!("../locales/en-US.ftl");
+
 /// A reference to a Fluent message, optionally one of its attributes.
 ///
 /// Fluent groups related strings under a single message with `.attributes`,

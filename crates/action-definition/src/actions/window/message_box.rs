@@ -27,7 +27,7 @@ pub enum MessageBoxIcon {
 }
 
 /// Shows a message box and branches according to the selected button.
-#[action(icon = MessageSquareMore, effect = ExternalSystem, category = Window, timeout = true)]
+#[action(icon = MessageSquareText, effect = ExternalSystem, category = Window, timeout = true)]
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct MessageBox {
     #[parameter]

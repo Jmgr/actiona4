@@ -1,14 +1,22 @@
-use std::{fmt, path::Path, pin::Pin, str::FromStr, sync::Arc};
+use std::{
+    io::{Read, Write},
+    path::Path,
+    str::FromStr,
+};
 
-use bytes::{Bytes, BytesMut};
 use const_format::formatcp;
-use futures::{Stream, StreamExt, pin_mut};
 use jiff::Timestamp;
-use rusqlite::{Connection, OpenFlags, params, types::FromSql};
+use parking_lot::Mutex;
+use rusqlite::{
+    Connection, MAIN_DB, OpenFlags, OptionalExtension, TransactionBehavior,
+    backup::Progress,
+    ffi::{Error as SqliteError, SQLITE_READONLY},
+    params,
+    types::FromSql,
+};
 use rusqlite_migration::{M, Migrations};
 use sha2::{Digest, Sha256};
 use strum::EnumString;
-use tokio::sync::Mutex;
 use uuid::Uuid;
 
 const STORAGE_FORMAT: &str = "actiona";
@@ -75,8 +83,6 @@ pub struct AttachmentDetails {
     pub chunks: i64,
 }
 
-pub type ByteStream<E> = Pin<Box<dyn Stream<Item = Result<Bytes, E>>>>;
-
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
@@ -87,12 +93,16 @@ pub enum Error {
     Format(String, String),
     #[error("invalid version, got {0} expected {1}")]
     Version(u32, u32),
+    #[error("the document changed since it was loaded")]
+    DocumentConflict,
     #[error("input file is too large: {0}")]
     InputFileIsTooLarge(String),
     #[error("invalid maximum chunk size: {0}")]
     InvalidMaxChunkSize(usize),
     #[error("attachment input failed: {0}")]
     AttachmentInput(String),
+    #[error("attachment output failed: {0}")]
+    AttachmentOutput(String),
     #[error("invalid attachment state: {0}")]
     AttachmentState(String),
     #[error("invalid attachment codec: {0}")]
@@ -101,54 +111,19 @@ pub enum Error {
     Sha256(Vec<u8>),
 }
 
-fn chunk_attachment_stream<E>(
-    stream: ByteStream<E>,
-    max_chunk_size: usize,
-) -> impl Stream<Item = Result<Bytes, Error>>
-where
-    E: fmt::Display,
-{
-    async_stream::try_stream! {
-        pin_mut!(stream);
-
-        let mut buffer = BytesMut::new();
-        while let Some(chunk) = stream.next().await {
-            let mut chunk = chunk.map_err(|error| Error::AttachmentInput(error.to_string()))?;
-
-            if !buffer.is_empty() {
-                let count = (max_chunk_size - buffer.len()).min(chunk.len());
-                buffer.extend_from_slice(&chunk.split_to(count));
-                if buffer.len() == max_chunk_size {
-                    yield buffer.split().freeze();
-                }
-            }
-
-            while chunk.len() >= max_chunk_size {
-                yield chunk.split_to(max_chunk_size);
-            }
-
-            if !chunk.is_empty() {
-                buffer.extend_from_slice(&chunk);
-            }
-        }
-
-        if !buffer.is_empty() {
-            yield buffer.freeze();
-        }
-    }
-}
-
 pub struct Database {
-    connection: Arc<Mutex<Connection>>,
+    connection: Mutex<Connection>,
     max_chunk_size: usize,
 }
 
 impl Database {
-    pub fn create_in_memory() -> Result<ReadWriteDatabase, Error> {
+    #[cfg(test)]
+    fn create_in_memory() -> Result<ReadWriteDatabase, Error> {
         Self::create_in_memory_with_max_chunk_size(DEFAULT_CHUNK_SIZE)
     }
 
-    pub fn create_in_memory_with_max_chunk_size(
+    #[cfg(test)]
+    fn create_in_memory_with_max_chunk_size(
         max_chunk_size: usize,
     ) -> Result<ReadWriteDatabase, Error> {
         let connection = Connection::open_in_memory_with_flags(
@@ -157,9 +132,29 @@ impl Database {
         Self::create_impl(connection, max_chunk_size)
     }
 
-    pub fn open(path: &Path) -> Result<ReadOnlyDatabase, Error> {
-        let connection = Connection::open(path)?;
-        Self::open_impl(connection)
+    /// Opens an existing document in read-only mode without running migrations.
+    pub fn open_read_only(path: &Path) -> Result<ReadOnlyDatabase, Error> {
+        let connection = Self::open_existing(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+
+        Ok(ReadOnlyDatabase {
+            inner: Self::new(connection, DEFAULT_CHUNK_SIZE),
+        })
+    }
+
+    /// Opens an existing document for writing without running migrations.
+    pub fn open_read_write(path: &Path) -> Result<ReadWriteDatabase, Error> {
+        let connection = Self::open_existing(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+
+        // SQLite can fall back to a read-only connection for a write-protected file.
+        if connection.is_readonly(MAIN_DB)? {
+            return Err(
+                rusqlite::Error::SqliteFailure(SqliteError::new(SQLITE_READONLY), None).into(),
+            );
+        }
+
+        Ok(ReadWriteDatabase {
+            inner: Self::new(connection, DEFAULT_CHUNK_SIZE),
+        })
     }
 
     pub fn create(path: &Path) -> Result<ReadWriteDatabase, Error> {
@@ -177,15 +172,22 @@ impl Database {
         Self::create_impl(connection, max_chunk_size)
     }
 
-    fn new(connection: Connection, max_chunk_size: usize) -> Self {
+    fn open_existing(path: &Path, flags: OpenFlags) -> Result<Connection, Error> {
+        let connection = Connection::open_with_flags(path, flags)?;
+        Self::setup_connection(&connection)?;
+        Self::check(&connection)?;
+        Ok(connection)
+    }
+
+    const fn new(connection: Connection, max_chunk_size: usize) -> Self {
         Self {
-            connection: Arc::new(Mutex::new(connection)),
+            connection: Mutex::new(connection),
             max_chunk_size,
         }
     }
 
-    async fn set_document(&self, document: &serde_json::Value) -> Result<(), Error> {
-        self.connection.lock().await.execute(
+    fn set_document(&self, document: &serde_json::Value) -> Result<(), Error> {
+        self.connection.lock().execute(
             "INSERT INTO document (id, json) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET json=?2",
             params![0, document],
         )?;
@@ -193,22 +195,37 @@ impl Database {
         Ok(())
     }
 
-    async fn get_document(&self) -> Result<serde_json::Value, Error> {
-        Ok(self.connection.lock().await.query_one(
-            "SELECT json FROM document",
-            params![],
-            |row| row.get(0),
-        )?)
+    fn get_document(&self) -> Result<serde_json::Value, Error> {
+        Ok(Self::read_document(&self.connection.lock())?)
     }
 
-    fn open_impl(mut connection: Connection) -> Result<ReadOnlyDatabase, Error> {
-        Self::setup_connection(&connection)?;
-        Self::migrate(&mut connection)?;
-        Self::check(&connection)?;
-
-        Ok(ReadOnlyDatabase {
-            inner: Self::new(connection, DEFAULT_CHUNK_SIZE),
+    fn read_document(connection: &Connection) -> rusqlite::Result<serde_json::Value> {
+        connection.query_one("SELECT json FROM document WHERE id = 0", [], |row| {
+            row.get(0)
         })
+    }
+
+    fn update_document_if_unchanged(
+        &self,
+        expected: &serde_json::Value,
+        updated: &serde_json::Value,
+    ) -> Result<(), Error> {
+        let mut connection = self.connection.lock();
+        // Start the write transaction before reading to prevent changes between the check and update.
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current = Self::read_document(&transaction).optional()?;
+
+        if current.as_ref() != Some(expected) {
+            return Err(Error::DocumentConflict);
+        }
+
+        transaction.execute(
+            "UPDATE document SET json = ? WHERE id = 0",
+            params![updated],
+        )?;
+        transaction.commit()?;
+
+        Ok(())
     }
 
     fn create_impl(
@@ -271,13 +288,8 @@ impl Database {
         Ok(result)
     }
 
-    async fn get_attachment_details(
-        &self,
-        attachment_id: Uuid,
-    ) -> Result<AttachmentDetails, Error> {
-        let connection = self.connection.lock().await;
-
-        let (state, codec, created_at, size, sha256, chunks) = connection.query_one(
+    fn get_attachment_details(&self, attachment_id: Uuid) -> Result<AttachmentDetails, Error> {
+        let (state, codec, created_at, size, sha256, chunks) = self.connection.lock().query_one(
             "SELECT state, storage_codec, created_at, size, sha256,
              (SELECT COUNT(*) FROM attachment_chunk WHERE attachment_id = ?1) AS chunks
             FROM attachment
@@ -320,30 +332,27 @@ impl Database {
         })
     }
 
-    fn read_attachment(&self, attachment_id: Uuid) -> ByteStream<Error> {
-        let connection = self.connection.clone();
+    fn read_attachment(&self, attachment_id: Uuid, mut output: impl Write) -> Result<(), Error> {
+        let connection = self.connection.lock();
+        let mut statement = connection.prepare(
+            "SELECT data FROM attachment_chunk WHERE attachment_id = ? ORDER BY chunk_index",
+        )?;
+        let mut rows = statement.query(params!(attachment_id))?;
 
-        Box::pin(async_stream::try_stream! {
-            let connection = connection.lock().await;
-            let mut statement = connection.prepare(
-                "SELECT data FROM attachment_chunk WHERE attachment_id = ? ORDER BY chunk_index",
-            )?;
-            let mut rows = statement.query(params!(attachment_id))?;
+        while let Some(row) = rows.next()? {
+            let data: Vec<u8> = row.get(0)?;
 
-            while let Some(row) = rows.next()? {
-                let data: Vec<u8> = row.get(0)?;
-                yield Bytes::from(data);
-            }
-        })
+            output
+                .write_all(&data)
+                .map_err(|err| Error::AttachmentOutput(err.to_string()))?;
+        }
+
+        Ok(())
     }
 
-    async fn write_attachment<E>(&self, stream: ByteStream<E>) -> Result<Uuid, Error>
-    where
-        E: fmt::Display,
-    {
-        let chunked_stream = chunk_attachment_stream(stream, self.max_chunk_size);
-
-        let mut connection = self.connection.lock().await;
+    fn write_attachment(&self, mut input: impl Read) -> Result<Uuid, Error> {
+        let mut connection = self.connection.lock();
+        // Roll back both the metadata and the chunks if the input fails partway through.
         let transaction = connection.transaction()?;
 
         let attachment_id = {
@@ -362,11 +371,22 @@ impl Database {
             let mut hasher = Sha256::new();
             let mut size = 0_i64;
 
-            pin_mut!(chunked_stream);
+            let mut chunk = Vec::with_capacity(self.max_chunk_size);
 
-            while let Some(chunk) = chunked_stream.next().await {
-                let chunk = chunk?;
-                statement.execute(params!(attachment_id, index, chunk.as_ref()))?;
+            loop {
+                chunk.clear();
+
+                // Cap read_to_end at one chunk while allowing it to fill across short reads.
+                (&mut input)
+                    .take(self.max_chunk_size as u64)
+                    .read_to_end(&mut chunk)
+                    .map_err(|err| Error::AttachmentInput(err.to_string()))?;
+
+                if chunk.is_empty() {
+                    break;
+                }
+
+                statement.execute(params!(attachment_id, index, &chunk))?;
                 hasher.update(&chunk);
                 size = size
                     .checked_add(
@@ -393,24 +413,52 @@ impl Database {
     }
 }
 
+pub struct CopyProgress {
+    /// Pages copied in the current pass. This can decrease if SQLite restarts the backup.
+    pub copied_pages: u32,
+    pub total_pages: u32,
+}
+
 pub struct ReadOnlyDatabase {
     inner: Database,
 }
 
 impl ReadOnlyDatabase {
-    pub async fn get_document(&self) -> Result<serde_json::Value, Error> {
-        self.inner.get_document().await
+    pub fn get_document(&self) -> Result<serde_json::Value, Error> {
+        self.inner.get_document()
     }
 
-    pub fn read_attachment(&self, attachment_id: Uuid) -> ByteStream<Error> {
-        self.inner.read_attachment(attachment_id)
+    pub fn read_attachment(&self, attachment_id: Uuid, output: impl Write) -> Result<(), Error> {
+        self.inner.read_attachment(attachment_id, output)
     }
 
-    pub async fn get_attachment_details(
+    pub fn get_attachment_details(&self, attachment_id: Uuid) -> Result<AttachmentDetails, Error> {
+        self.inner.get_attachment_details(attachment_id)
+    }
+
+    /// Copies the database to the destination and can overwrite an existing database there.
+    /// The progress callback runs synchronously while the source connection is locked.
+    pub fn backup_to<F: Fn(CopyProgress)>(
         &self,
-        attachment_id: Uuid,
-    ) -> Result<AttachmentDetails, Error> {
-        self.inner.get_attachment_details(attachment_id).await
+        destination: &Path,
+        progress: Option<F>,
+    ) -> Result<(), Error> {
+        self.inner.connection.lock().backup(
+            MAIN_DB,
+            destination,
+            progress.map(|report| {
+                move |progress: Progress| {
+                    let total_pages = u32::try_from(progress.pagecount).unwrap_or_default();
+                    let remaining = u32::try_from(progress.remaining).unwrap_or_default();
+
+                    report(CopyProgress {
+                        copied_pages: total_pages.saturating_sub(remaining),
+                        total_pages,
+                    });
+                }
+            }),
+        )?;
+        Ok(())
     }
 }
 
@@ -419,44 +467,47 @@ pub struct ReadWriteDatabase {
 }
 
 impl ReadWriteDatabase {
-    pub async fn set_document(&self, document: &serde_json::Value) -> Result<(), Error> {
-        self.inner.set_document(document).await
+    pub fn set_document(&self, document: &serde_json::Value) -> Result<(), Error> {
+        self.inner.set_document(document)
     }
 
-    pub async fn get_document(&self) -> Result<serde_json::Value, Error> {
-        self.inner.get_document().await
-    }
-
-    pub async fn write_attachment<E>(&self, stream: ByteStream<E>) -> Result<Uuid, Error>
-    where
-        E: fmt::Display,
-    {
-        self.inner.write_attachment(stream).await
-    }
-
-    pub fn read_attachment(&self, attachment_id: Uuid) -> ByteStream<Error> {
-        self.inner.read_attachment(attachment_id)
-    }
-
-    pub async fn get_attachment_details(
+    /// Updates the document only if it matches the previously loaded value.
+    /// Returns [`Error::DocumentConflict`] if the document differs or is missing.
+    pub fn update_document_if_unchanged(
         &self,
-        attachment_id: Uuid,
-    ) -> Result<AttachmentDetails, Error> {
-        self.inner.get_attachment_details(attachment_id).await
+        expected: &serde_json::Value,
+        updated: &serde_json::Value,
+    ) -> Result<(), Error> {
+        self.inner.update_document_if_unchanged(expected, updated)
+    }
+
+    pub fn get_document(&self) -> Result<serde_json::Value, Error> {
+        self.inner.get_document()
+    }
+
+    pub fn write_attachment(&self, data: impl Read) -> Result<Uuid, Error> {
+        self.inner.write_attachment(data)
+    }
+
+    pub fn read_attachment(&self, attachment_id: Uuid, output: impl Write) -> Result<(), Error> {
+        self.inner.read_attachment(attachment_id, output)
+    }
+
+    pub fn get_attachment_details(&self, attachment_id: Uuid) -> Result<AttachmentDetails, Error> {
+        self.inner.get_attachment_details(attachment_id)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io;
+    use std::{cell::RefCell, io};
 
-    use futures::{StreamExt, stream};
     use serde_json::json;
 
     use super::*;
 
-    #[tokio::test]
-    async fn database() {
+    #[test]
+    fn database() {
         let database = Database::create_in_memory().unwrap();
 
         database
@@ -464,17 +515,259 @@ mod tests {
                 "foo": true,
                 "bar": 42,
             }))
-            .await
             .unwrap();
 
-        let document = database.get_document().await.unwrap();
+        let document = database.get_document().unwrap();
         assert_eq!(document["foo"], true);
         assert_eq!(document["bar"], 42);
         //db.database.execute("SELECT *", []).unwrap();
     }
 
-    #[tokio::test]
-    async fn chunk_attachment_stream_rechunks_input() {
+    #[test]
+    fn update_document_if_unchanged_commits_a_matching_update() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("script.actiona");
+        let writer = Database::create(&path).unwrap();
+        writer.set_document(&json!({"actions": []})).unwrap();
+
+        let reader = Database::open_read_only(&path).unwrap();
+        let baseline = reader.get_document().unwrap();
+        let updated = json!({"actions": ["first"]});
+        writer
+            .update_document_if_unchanged(&baseline, &updated)
+            .unwrap();
+
+        assert_eq!(reader.get_document().unwrap(), updated);
+    }
+
+    #[test]
+    fn update_document_if_unchanged_rejects_a_stale_save() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("script.actiona");
+        let first = Database::create(&path).unwrap();
+        first.set_document(&json!({"actions": []})).unwrap();
+        let second = Database::open_read_write(&path).unwrap();
+        let baseline = second.get_document().unwrap();
+
+        let first_update = json!({"actions": ["first"]});
+        first
+            .update_document_if_unchanged(&baseline, &first_update)
+            .unwrap();
+
+        let second_update = json!({"actions": ["second"]});
+        assert!(matches!(
+            second.update_document_if_unchanged(&baseline, &second_update),
+            Err(Error::DocumentConflict)
+        ));
+        let reloaded = second.get_document().unwrap();
+        assert_eq!(reloaded, first_update);
+
+        second
+            .update_document_if_unchanged(&reloaded, &second_update)
+            .unwrap();
+        assert_eq!(first.get_document().unwrap(), second_update);
+    }
+
+    #[test]
+    fn update_document_if_unchanged_rejects_a_missing_document() {
+        let database = Database::create_in_memory().unwrap();
+        assert!(matches!(
+            database.update_document_if_unchanged(&json!(null), &json!({"actions": []})),
+            Err(Error::DocumentConflict)
+        ));
+        assert!(matches!(
+            database.get_document(),
+            Err(Error::Rusqlite(rusqlite::Error::QueryReturnedNoRows))
+        ));
+    }
+
+    #[test]
+    fn open_requires_an_existing_document() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("script.actiona");
+
+        assert!(Database::open_read_only(&path).is_err());
+        assert!(!path.exists());
+
+        let document = json!({"actions": []});
+        let database = Database::create(&path).unwrap();
+        database.set_document(&document).unwrap();
+        drop(database);
+
+        let database = Database::open_read_only(&path).unwrap();
+        assert_eq!(database.get_document().unwrap(), document);
+    }
+
+    #[test]
+    fn open_read_write_updates_document_and_preserves_attachments() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("script.actiona");
+        let database = Database::create(&path).unwrap();
+        let attachment = b"script resource";
+        let attachment_id = database.write_attachment(attachment.as_slice()).unwrap();
+        let document = json!({"actions": [], "resource": attachment_id});
+        database.set_document(&document).unwrap();
+        drop(database);
+
+        let database = Database::open_read_write(&path).unwrap();
+        assert_eq!(database.get_document().unwrap(), document);
+        let updated_document = json!({"actions": ["test"], "resource": attachment_id});
+        database.set_document(&updated_document).unwrap();
+        drop(database);
+
+        let database = Database::open_read_only(&path).unwrap();
+        assert_eq!(database.get_document().unwrap(), updated_document);
+        let mut output = Vec::new();
+        database
+            .read_attachment(attachment_id, &mut output)
+            .unwrap();
+        assert_eq!(&output, attachment);
+    }
+
+    #[test]
+    fn backup_to_preserves_document_and_attachment() {
+        let directory = tempfile::tempdir().unwrap();
+        let source_path = directory.path().join("source.actiona");
+        let source = Database::create(&source_path).unwrap();
+        let attachment = b"script resource";
+        let attachment_id = source.write_attachment(attachment.as_slice()).unwrap();
+        let document = json!({"actions": [], "resource": attachment_id});
+        source.set_document(&document).unwrap();
+        drop(source);
+
+        let source = Database::open_read_only(&source_path).unwrap();
+        let destination = tempfile::NamedTempFile::new_in(directory.path()).unwrap();
+        source
+            .backup_to(destination.path(), None::<fn(CopyProgress)>)
+            .unwrap();
+
+        let copy = Database::open_read_write(destination.path()).unwrap();
+        assert_eq!(copy.get_document().unwrap(), document);
+        let mut output = Vec::new();
+        copy.read_attachment(attachment_id, &mut output).unwrap();
+        assert_eq!(&output, attachment);
+        let details = copy.get_attachment_details(attachment_id).unwrap();
+        let expected_sha256 = Sha256::digest(attachment).into();
+        assert_eq!(details.sha256, Some(expected_sha256));
+
+        let updated_document = json!({"actions": ["test"], "resource": attachment_id});
+        copy.set_document(&updated_document).unwrap();
+        assert_eq!(source.get_document().unwrap(), document);
+    }
+
+    #[test]
+    fn backup_to_reports_progress_across_page_batches() {
+        let directory = tempfile::tempdir().unwrap();
+        let source_path = directory.path().join("source.actiona");
+        let source = Database::create(&source_path).unwrap();
+        let page_size: i64 = source
+            .inner
+            .connection
+            .lock()
+            .pragma_query_value(None, "page_size", |row| row.get(0))
+            .unwrap();
+        let attachment = vec![0xA5; 101 * usize::try_from(page_size).unwrap()];
+        source.write_attachment(attachment.as_slice()).unwrap();
+        let page_count: u32 = source
+            .inner
+            .connection
+            .lock()
+            .pragma_query_value(None, "page_count", |row| row.get(0))
+            .unwrap();
+        drop(source);
+
+        let source = Database::open_read_only(&source_path).unwrap();
+        let destination = directory.path().join("copy.actiona");
+        let updates = RefCell::new(Vec::new());
+        source
+            .backup_to(
+                &destination,
+                Some(|progress| {
+                    updates.borrow_mut().push(progress);
+                }),
+            )
+            .unwrap();
+
+        let updates = updates.into_inner();
+        let first = updates.first().unwrap();
+        assert!(first.copied_pages > 0 && first.copied_pages < page_count);
+        assert!(
+            updates
+                .iter()
+                .all(|update| update.total_pages == page_count)
+        );
+        assert!(
+            updates
+                .windows(2)
+                .all(|pair| pair[0].copied_pages <= pair[1].copied_pages)
+        );
+        assert_eq!(updates.last().unwrap().copied_pages, page_count);
+    }
+
+    #[test]
+    fn backup_to_reports_an_invalid_destination() {
+        let directory = tempfile::tempdir().unwrap();
+        let source_path = directory.path().join("source.actiona");
+        drop(Database::create(&source_path).unwrap());
+        let source = Database::open_read_only(&source_path).unwrap();
+        let destination = directory.path().join("missing").join("copy.actiona");
+
+        assert!(matches!(
+            source.backup_to(&destination, None::<fn(CopyProgress)>),
+            Err(Error::Rusqlite(_))
+        ));
+        assert!(!destination.exists());
+    }
+
+    #[test]
+    fn open_read_write_requires_an_existing_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("missing.actiona");
+
+        assert!(Database::open_read_write(&path).is_err());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn open_read_write_rejects_an_invalid_format() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("script.actiona");
+        drop(Database::create(&path).unwrap());
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute("UPDATE meta SET value = 'other' WHERE key = 'format'", [])
+            .unwrap();
+        drop(connection);
+
+        assert!(matches!(
+            Database::open_read_write(&path),
+            Err(Error::Format(actual, expected)) if actual == "other" && expected == STORAGE_FORMAT
+        ));
+    }
+
+    #[test]
+    fn open_read_write_rejects_an_unsupported_version() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("script.actiona");
+        drop(Database::create(&path).unwrap());
+        let connection = Connection::open(&path).unwrap();
+        let unsupported_version = STORAGE_VERSION + 1;
+        connection
+            .execute(
+                "UPDATE meta SET value = ? WHERE key = 'version'",
+                params![unsupported_version],
+            )
+            .unwrap();
+        drop(connection);
+
+        assert!(matches!(
+            Database::open_read_write(&path),
+            Err(Error::Version(actual, STORAGE_VERSION)) if actual == unsupported_version
+        ));
+    }
+
+    #[test]
+    fn write_attachment_fills_chunks_across_short_reads() {
         let first = vec![0xA1; MAX_CHUNK_SIZE - 2];
         let second = vec![0xB2; 4];
         let third = vec![0xC3; MAX_CHUNK_SIZE + 1];
@@ -482,36 +775,43 @@ mod tests {
         expected.extend_from_slice(&first);
         expected.extend_from_slice(&second);
         expected.extend_from_slice(&third);
-        let input = stream::iter([
-            Ok::<_, io::Error>(Bytes::from(first)),
-            Ok(Bytes::from(second)),
-            Ok(Bytes::from(third)),
-        ]);
+        let input = first
+            .as_slice()
+            .chain(second.as_slice())
+            .chain(third.as_slice());
+        let database = Database::create_in_memory_with_max_chunk_size(MAX_CHUNK_SIZE).unwrap();
+        let attachment_id = database.write_attachment(input).unwrap();
 
-        let chunks = chunk_attachment_stream(Box::pin(input), MAX_CHUNK_SIZE)
-            .collect::<Vec<_>>()
-            .await
-            .into_iter()
-            .collect::<Result<Vec<_>, _>>()
+        let chunk_sizes = {
+            let connection = database.inner.connection.lock();
+            let mut statement = connection
+                .prepare(
+                    "SELECT length(data) FROM attachment_chunk WHERE attachment_id = ? ORDER BY chunk_index",
+                )
+                .unwrap();
+            statement
+                .query_map(params![attachment_id], |row| row.get::<_, i64>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        let full_chunk_size = i64::try_from(MAX_CHUNK_SIZE).unwrap();
+        assert_eq!(chunk_sizes, [full_chunk_size, full_chunk_size, 3]);
+
+        let mut output = Vec::new();
+        database
+            .read_attachment(attachment_id, &mut output)
             .unwrap();
-
-        assert_eq!(
-            chunks.iter().map(Bytes::len).collect::<Vec<_>>(),
-            [MAX_CHUNK_SIZE, MAX_CHUNK_SIZE, 3,]
-        );
-        assert_eq!(chunks.concat(), expected);
+        assert_eq!(output, expected);
     }
 
-    #[tokio::test]
-    async fn write_attachment_chunks_large_stream_items() {
+    #[test]
+    fn write_attachment_chunks_large_input() {
         let database = Database::create_in_memory().unwrap();
-        let data = Bytes::from(vec![0xAA; DEFAULT_CHUNK_SIZE + 1]);
-        let attachment_id = database
-            .write_attachment(Box::pin(stream::iter([Ok::<_, io::Error>(data)])))
-            .await
-            .unwrap();
+        let data = vec![0xAA; DEFAULT_CHUNK_SIZE + 1];
+        let attachment_id = database.write_attachment(data.as_slice()).unwrap();
 
-        let connection = database.inner.connection.lock().await;
+        let connection = database.inner.connection.lock();
         let (state, created_at, size): (String, Timestamp, i64) = connection
             .query_row(
                 "SELECT state, created_at, size FROM attachment WHERE id = ?",
@@ -531,20 +831,12 @@ mod tests {
         assert_eq!(chunk_count, 2);
     }
 
-    #[tokio::test]
-    async fn write_attachment_uses_configured_max_chunk_size() {
+    #[test]
+    fn write_attachment_uses_configured_max_chunk_size() {
         let database = Database::create_in_memory_with_max_chunk_size(2).unwrap();
-        let attachment_id = database
-            .write_attachment(Box::pin(stream::iter([Ok::<_, io::Error>(
-                Bytes::from_static(b"abcde"),
-            )])))
-            .await
-            .unwrap();
+        let attachment_id = database.write_attachment(b"abcde".as_slice()).unwrap();
 
-        let details = database
-            .get_attachment_details(attachment_id)
-            .await
-            .unwrap();
+        let details = database.get_attachment_details(attachment_id).unwrap();
         assert_eq!(details.chunks, 3);
     }
 
@@ -556,22 +848,14 @@ mod tests {
         ));
     }
 
-    #[tokio::test]
-    async fn attachment_roundtrips_through_database() {
+    #[test]
+    fn attachment_roundtrips_through_database() {
         let database = Database::create_in_memory().unwrap();
         let data = vec![0xA5; DEFAULT_CHUNK_SIZE + 1];
         let expected_sha256: [u8; 32] = Sha256::digest(&data).into();
-        let attachment_id = database
-            .write_attachment(Box::pin(stream::iter([Ok::<_, io::Error>(Bytes::from(
-                data.clone(),
-            ))])))
-            .await
-            .unwrap();
+        let attachment_id = database.write_attachment(data.as_slice()).unwrap();
 
-        let details = database
-            .get_attachment_details(attachment_id)
-            .await
-            .unwrap();
+        let details = database.get_attachment_details(attachment_id).unwrap();
         assert!(matches!(details.state, AttachmentState::Ready));
         assert!(matches!(details.codec, AttachmentCodec::Copy));
         assert!(details.created_at <= Timestamp::now());
@@ -579,34 +863,49 @@ mod tests {
         assert_eq!(details.sha256, Some(expected_sha256));
         assert_eq!(details.chunks, 2);
 
-        let chunks = database
-            .read_attachment(attachment_id)
-            .collect::<Vec<_>>()
-            .await
-            .into_iter()
-            .collect::<Result<Vec<_>, _>>()
+        let mut output = Vec::new();
+        database
+            .read_attachment(attachment_id, &mut output)
             .unwrap();
-        assert_eq!(chunks.concat(), data);
+        assert_eq!(output, data);
     }
 
-    #[tokio::test]
-    async fn write_attachment_rolls_back_input_errors() {
-        let database = Database::create_in_memory().unwrap();
-        let input = stream::iter(vec![
-            Ok(Bytes::from_static(b"partial")),
-            Err(io::Error::other("upstream failed")),
-        ]);
+    #[test]
+    fn write_attachment_rolls_back_input_errors() {
+        struct FailingReader;
 
-        let error = database
-            .write_attachment(Box::pin(input))
-            .await
-            .unwrap_err();
+        impl Read for FailingReader {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("upstream failed"))
+            }
+        }
+
+        let database = Database::create_in_memory_with_max_chunk_size(4).unwrap();
+        let input = b"partial".as_slice().chain(FailingReader);
+        let error = database.write_attachment(input).unwrap_err();
         assert!(matches!(error, Error::AttachmentInput(message) if message == "upstream failed"));
 
-        let connection = database.inner.connection.lock().await;
-        let attachment_count: i64 = connection
-            .query_row("SELECT COUNT(*) FROM attachment", [], |row| row.get(0))
+        let connection = database.inner.connection.lock();
+        let counts: (i64, i64) = connection
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM attachment), (SELECT COUNT(*) FROM attachment_chunk)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
             .unwrap();
-        assert_eq!(attachment_count, 0);
+        assert_eq!(counts, (0, 0));
+    }
+
+    #[test]
+    fn read_attachment_rejects_truncated_output() {
+        let database = Database::create_in_memory().unwrap();
+        let attachment_id = database.write_attachment(b"abcde".as_slice()).unwrap();
+        let mut output = [0; 2];
+
+        assert!(matches!(
+            database.read_attachment(attachment_id, output.as_mut_slice()),
+            Err(Error::AttachmentOutput(_))
+        ));
+        assert_eq!(&output, b"ab");
     }
 }

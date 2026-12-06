@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// Chooses a branch whose case value matches the input value.
-#[action(icon = CodeXml, effect = ControlFlow, category = Flow)]
+#[action(icon = Signpost, effect = ControlFlow, category = Flow)]
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Switch {
     #[parameter]
