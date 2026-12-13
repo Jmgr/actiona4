@@ -13,6 +13,7 @@ categories.workspace = true
 
 [dependencies]
 config = { path = "../config" }
+types = { path = "../types" }
 
 color-eyre.workspace = true
 indexmap = { workspace = true, features = ["serde"] }

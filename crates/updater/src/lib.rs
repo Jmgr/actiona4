@@ -12,8 +12,6 @@ use indexmap::IndexMap;
 use reqwest::Client;
 use serde::Deserialize;
 #[cfg(not(windows))]
-use serde::Serialize;
-#[cfg(not(windows))]
 use strum::Display;
 use sys_locale::get_locale;
 use sysinfo::System;
@@ -21,13 +19,13 @@ use time::{Duration, OffsetDateTime};
 use tokio::{sync::oneshot, time::sleep};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use tracing::{info, warn};
+pub use types::platform::EnvironmentInfo;
 use versions::SemVer;
 
 const UPDATER_URL: &str = "https://updates.actiona.app/v1";
 
 #[cfg(not(windows))]
-#[derive(Clone, Copy, Debug, Display, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Display)]
 #[strum(serialize_all = "lowercase")]
 enum LinuxDisplay {
     X11,
@@ -53,6 +51,33 @@ impl LinuxDisplay {
                 }
             }
         }
+    }
+}
+
+/// Collects diagnostic information about the current system.
+#[must_use]
+pub fn collect_environment() -> EnvironmentInfo {
+    #[cfg(linux)]
+    const OS_NAME: &str = "linux";
+
+    #[cfg(windows)]
+    const OS_NAME: &str = "windows";
+
+    #[cfg(not(any(windows, linux)))]
+    const OS_NAME: &str = "unknown";
+
+    EnvironmentInfo {
+        os_name: OS_NAME.to_owned(),
+        os_arch: System::cpu_arch(),
+        os_version: System::os_version().ok(),
+        #[cfg(not(windows))]
+        os_distribution: Some(System::distribution_id()),
+        #[cfg(windows)]
+        os_distribution: None,
+        #[cfg(not(windows))]
+        display_session: LinuxDisplay::detect().map(|display| display.to_string()),
+        #[cfg(windows)]
+        display_session: None,
     }
 }
 
@@ -201,36 +226,8 @@ impl Updater {
     }
 
     async fn check_updates(&self, app_distribution: &str) -> Result<UpdateResponse> {
-        #[cfg(linux)]
-        const OS_NAME: &str = "linux";
-
-        #[cfg(windows)]
-        const OS_NAME: &str = "windows";
-
-        #[cfg(not(any(windows, linux)))]
-        const OS_NAME: &str = "unknown";
-
         let client = Client::new();
-
-        #[cfg(not(windows))]
-        let display = LinuxDisplay::detect();
-
-        #[cfg(windows)]
-        let display: Option<String> = None;
-
-        #[cfg(not(windows))]
-        let distribution = Some(System::distribution_id());
-
-        #[cfg(windows)]
-        let distribution: Option<String> = None;
-
-        let os_version = System::os_version();
-
-        #[cfg(not(windows))]
-        let os_display = display.map(|display| display.to_string());
-        #[cfg(windows)]
-        let os_display = display;
-
+        let environment = collect_environment();
         let mut params = IndexMap::new();
 
         params.insert("app", self.app.clone());
@@ -241,23 +238,23 @@ impl Updater {
 
         params.insert("app_channel", Channel::Stable.to_string());
         params.insert("app_version", self.app_version.to_string());
-        params.insert("os_name", OS_NAME.to_owned());
+        params.insert("os_name", environment.os_name);
 
-        if let Some(distribution) = distribution {
+        if let Some(distribution) = environment.os_distribution {
             params.insert("os_distribution", distribution);
         }
 
-        if let Ok(os_version) = os_version {
+        if let Some(os_version) = environment.os_version {
             params.insert("os_version", os_version);
         }
 
-        params.insert("os_arch", System::cpu_arch());
+        params.insert("os_arch", environment.os_arch);
 
         if let Some(os_locale) = get_locale() {
             params.insert("os_locale", os_locale);
         }
 
-        if let Some(os_display) = os_display {
+        if let Some(os_display) = environment.display_session {
             params.insert("os_display", os_display);
         }
 

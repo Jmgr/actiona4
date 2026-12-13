@@ -13,9 +13,13 @@ editor-menu-file-open =
 editor-menu-file-recent =
     .label = Ouvrir un fichier récent
 
+editor-menu-file-save =
+    .label = Enregistrer
+    .accesskey = E
+
 editor-menu-file-save-as =
     .label = Enregistrer sous…
-    .accesskey = E
+    .accesskey = R
 
 editor-menu-file-quit =
     .label = Quitter
@@ -61,6 +65,7 @@ editor-status-sample = Exemple
 
 editor-settings-title = Paramètres
 editor-settings-general = Général
+editor-settings-updates = Mises à jour
 editor-settings-recent-files = Nombre maximal de fichiers récents
 editor-settings-recent-files-help = Indiquez 0 pour désactiver l’historique des fichiers récents.
 editor-settings-update-check = Rechercher automatiquement les mises à jour

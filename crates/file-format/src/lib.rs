@@ -1,4 +1,5 @@
 pub mod database;
 pub mod formats;
+pub mod script;
 
-pub use database::{Database, ReadOnlyDatabase, ReadWriteDatabase};
+pub use script::Script;

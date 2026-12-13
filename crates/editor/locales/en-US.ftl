@@ -13,6 +13,10 @@ editor-menu-file-open =
 editor-menu-file-recent =
     .label = Open Recent
 
+editor-menu-file-save =
+    .label = Save Script
+    .accesskey = S
+
 editor-menu-file-save-as =
     .label = Save As…
     .accesskey = A
@@ -61,6 +65,7 @@ editor-status-sample = Sample
 
 editor-settings-title = Settings
 editor-settings-general = General
+editor-settings-updates = Updates
 editor-settings-recent-files = Maximum recent files
 editor-settings-recent-files-help = Set to 0 to stop recording recent files.
 editor-settings-update-check = Check for updates automatically

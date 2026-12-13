@@ -1,5 +1,21 @@
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
+/// System information that can help explain platform-specific behavior.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct EnvironmentInfo {
+    pub os_name: String,
+    pub os_arch: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os_distribution: Option<String>,
+    /// The display session inferred from environment variables, when available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_session: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PlatformKind {
     Linux,

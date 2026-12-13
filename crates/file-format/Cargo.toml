@@ -15,22 +15,28 @@ categories.workspace = true
 rusqlite = { workspace = true, features = ["bundled", "jiff", "serde_json", "uuid"] }
 
 [dependencies]
+action-definition = { path = "../action-definition" }
+types = { path = "../types" }
+
 const_format.workspace = true
 file_format_types.workspace = true
 jiff.workspace = true
 parking_lot.workspace = true
 rusqlite = { workspace = true, features = ["jiff", "serde_json", "uuid", "backup"] }
 rusqlite_migration.workspace = true
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true
 strum = { workspace = true, features = ["derive"] }
+tempfile.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }
 uuid = { workspace = true, features = ["serde", "v4"] }
 zstd.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
-tempfile.workspace = true
+tokio = { workspace = true, features = ["macros"] }
 
 [lints]
 workspace = true

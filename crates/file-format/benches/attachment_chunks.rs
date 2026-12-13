@@ -40,13 +40,13 @@ impl Fixture {
 
 fn write_attachment(database: &ReadWriteDatabase, payload: &[u8]) -> uuid::Uuid {
     database
-        .write_attachment(payload)
+        .write_attachment(payload, None::<&fn(u64)>)
         .expect("write attachment")
 }
 
 fn read_attachment(database: &ReadWriteDatabase, attachment_id: uuid::Uuid) {
     database
-        .read_attachment(attachment_id, io::sink())
+        .read_attachment(attachment_id, io::sink(), None::<&fn(u64)>)
         .expect("read attachment");
 }
 

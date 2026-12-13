@@ -5,7 +5,6 @@ use std::{cell::Cell, future::ready, rc::Rc};
 use actiona_common::sentry::setup_crash_reporting;
 use async_compat::Compat;
 use color_eyre::{Result, eyre::eyre};
-use file_format::Database;
 use futures::executor::block_on;
 use gpui_kit::{
     App, AppContext as _, TitlebarOptions, WindowBounds, WindowOptions, application,
@@ -129,6 +128,10 @@ fn run(
             let editor = cx.new(|cx| Editor::new(window, cx, settings_saver));
             let close_editor = editor.clone();
             window.on_window_should_close(cx, move |window, cx| {
+                if !close_editor.update(cx, |editor, cx| editor.confirm_close(window, cx)) {
+                    return false;
+                }
+
                 Editor::close_settings(&close_editor, window, cx);
                 local_output_bounds.set(Some(window.window_bounds()));
                 true

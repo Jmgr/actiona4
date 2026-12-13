@@ -60,11 +60,12 @@ const MIGRATIONS_SLICE: &[M<'_>] = &[M::up(formatcp!(
 ))];
 const MIGRATIONS: Migrations<'_> = Migrations::from_slice(MIGRATIONS_SLICE);
 
-#[derive(Debug, EnumString)]
-#[strum(serialize_all = "snake_case")]
+type Sha256Data = [u8; 32];
+
+#[derive(Debug)]
 pub enum AttachmentState {
     Staging,
-    Ready,
+    Ready { size: u64, sha256: Sha256Data },
 }
 
 #[derive(Debug, EnumString)]
@@ -78,8 +79,6 @@ pub struct AttachmentDetails {
     pub state: AttachmentState,
     pub codec: AttachmentCodec,
     pub created_at: Timestamp,
-    pub size: Option<i64>,
-    pub sha256: Option<[u8; 32]>,
     pub chunks: i64,
 }
 
@@ -289,7 +288,7 @@ impl Database {
     }
 
     fn get_attachment_details(&self, attachment_id: Uuid) -> Result<AttachmentDetails, Error> {
-        let (state, codec, created_at, size, sha256, chunks) = self.connection.lock().query_one(
+        let (state, codec, created_at, chunks) = self.connection.lock().query_one(
             "SELECT state, storage_codec, created_at, size, sha256,
              (SELECT COUNT(*) FROM attachment_chunk WHERE attachment_id = ?1) AS chunks
             FROM attachment
@@ -297,8 +296,34 @@ impl Database {
             params!(attachment_id),
             |row| {
                 let state = row.get_ref(0)?.as_str()?;
-                let state = AttachmentState::from_str(state)
-                    .map_err(|_| Error::AttachmentState(state.to_owned()));
+                let state = (|| -> Result<AttachmentState, Error> {
+                    match state {
+                        "staging" => Ok(AttachmentState::Staging),
+                        "ready" => {
+                            let size = row
+                                .get::<_, Option<i64>>(3)?
+                                .and_then(|size| u64::try_from(size).ok())
+                                .ok_or_else(|| {
+                                    Error::AttachmentState(
+                                        "ready attachment has an invalid size".into(),
+                                    )
+                                })?;
+
+                            let sha256 = row
+                                .get::<_, Option<Vec<u8>>>(4)?
+                                .ok_or_else(|| {
+                                    Error::AttachmentState(
+                                        "ready attachment is missing its SHA-256".into(),
+                                    )
+                                })?
+                                .try_into()
+                                .map_err(Error::Sha256)?;
+
+                            Ok(AttachmentState::Ready { size, sha256 })
+                        }
+                        other => Err(Error::AttachmentState(other.to_owned())),
+                    }
+                })();
 
                 let codec = row.get_ref(1)?.as_str()?;
                 let codec = AttachmentCodec::from_str(codec)
@@ -306,38 +331,35 @@ impl Database {
 
                 let created_at = row.get::<_, Timestamp>(2)?;
 
-                let size = row.get::<_, Option<i64>>(3)?;
-
-                let sha256 = row.get::<_, Option<Vec<u8>>>(4)?;
-                let sha256: Result<Option<[u8; 32]>, _> =
-                    sha256.map(|sha256| sha256.try_into()).transpose();
-
                 let chunks = row.get::<_, i64>(5)?;
 
-                Ok((state, codec, created_at, size, sha256, chunks))
+                Ok((state, codec, created_at, chunks))
             },
         )?;
 
         let state = state?;
         let codec = codec?;
-        let sha256 = sha256.map_err(Error::Sha256)?;
 
         Ok(AttachmentDetails {
             state,
             codec,
             created_at,
-            size,
-            sha256,
             chunks,
         })
     }
 
-    fn read_attachment(&self, attachment_id: Uuid, mut output: impl Write) -> Result<(), Error> {
+    fn read_attachment<F: Fn(u64)>(
+        &self,
+        attachment_id: Uuid,
+        mut output: impl Write,
+        progress: Option<&F>,
+    ) -> Result<(), Error> {
         let connection = self.connection.lock();
         let mut statement = connection.prepare(
             "SELECT data FROM attachment_chunk WHERE attachment_id = ? ORDER BY chunk_index",
         )?;
         let mut rows = statement.query(params!(attachment_id))?;
+        let mut written = 0_u64;
 
         while let Some(row) = rows.next()? {
             let data: Vec<u8> = row.get(0)?;
@@ -345,12 +367,25 @@ impl Database {
             output
                 .write_all(&data)
                 .map_err(|err| Error::AttachmentOutput(err.to_string()))?;
+
+            if let Some(report) = progress.as_ref() {
+                let chunk_len = u64::try_from(data.len())
+                    .map_err(|err| Error::AttachmentOutput(err.to_string()))?;
+                written = written
+                    .checked_add(chunk_len)
+                    .ok_or_else(|| Error::AttachmentOutput("attachment size overflow".into()))?;
+                report(written);
+            }
         }
 
         Ok(())
     }
 
-    fn write_attachment(&self, mut input: impl Read) -> Result<Uuid, Error> {
+    fn write_attachment<F: Fn(u64)>(
+        &self,
+        mut input: impl Read,
+        progress: Option<&F>,
+    ) -> Result<Uuid, Error> {
         let mut connection = self.connection.lock();
         // Roll back both the metadata and the chunks if the input fails partway through.
         let transaction = connection.transaction()?;
@@ -397,6 +432,13 @@ impl Database {
                 index = index
                     .checked_add(1)
                     .ok_or_else(|| Error::InputFileIsTooLarge(chunk.len().to_string()))?;
+
+                if let Some(report) = progress.as_ref() {
+                    report(
+                        u64::try_from(size)
+                            .map_err(|err| Error::InputFileIsTooLarge(err.to_string()))?,
+                    );
+                }
             }
 
             let mut statement = transaction.prepare(
@@ -428,8 +470,13 @@ impl ReadOnlyDatabase {
         self.inner.get_document()
     }
 
-    pub fn read_attachment(&self, attachment_id: Uuid, output: impl Write) -> Result<(), Error> {
-        self.inner.read_attachment(attachment_id, output)
+    pub fn read_attachment<F: Fn(u64)>(
+        &self,
+        attachment_id: Uuid,
+        output: impl Write,
+        progress: Option<&F>,
+    ) -> Result<(), Error> {
+        self.inner.read_attachment(attachment_id, output, progress)
     }
 
     pub fn get_attachment_details(&self, attachment_id: Uuid) -> Result<AttachmentDetails, Error> {
@@ -441,7 +488,7 @@ impl ReadOnlyDatabase {
     pub fn backup_to<F: Fn(CopyProgress)>(
         &self,
         destination: &Path,
-        progress: Option<F>,
+        progress: Option<&F>,
     ) -> Result<(), Error> {
         self.inner.connection.lock().backup(
             MAIN_DB,
@@ -485,12 +532,21 @@ impl ReadWriteDatabase {
         self.inner.get_document()
     }
 
-    pub fn write_attachment(&self, data: impl Read) -> Result<Uuid, Error> {
-        self.inner.write_attachment(data)
+    pub fn write_attachment<F: Fn(u64)>(
+        &self,
+        data: impl Read,
+        progress: Option<&F>,
+    ) -> Result<Uuid, Error> {
+        self.inner.write_attachment(data, progress)
     }
 
-    pub fn read_attachment(&self, attachment_id: Uuid, output: impl Write) -> Result<(), Error> {
-        self.inner.read_attachment(attachment_id, output)
+    pub fn read_attachment<F: Fn(u64)>(
+        &self,
+        attachment_id: Uuid,
+        output: impl Write,
+        progress: Option<&F>,
+    ) -> Result<(), Error> {
+        self.inner.read_attachment(attachment_id, output, progress)
     }
 
     pub fn get_attachment_details(&self, attachment_id: Uuid) -> Result<AttachmentDetails, Error> {
@@ -604,7 +660,9 @@ mod tests {
         let path = directory.path().join("script.actiona");
         let database = Database::create(&path).unwrap();
         let attachment = b"script resource";
-        let attachment_id = database.write_attachment(attachment.as_slice()).unwrap();
+        let attachment_id = database
+            .write_attachment(attachment.as_slice(), None::<&fn(u64)>)
+            .unwrap();
         let document = json!({"actions": [], "resource": attachment_id});
         database.set_document(&document).unwrap();
         drop(database);
@@ -619,7 +677,7 @@ mod tests {
         assert_eq!(database.get_document().unwrap(), updated_document);
         let mut output = Vec::new();
         database
-            .read_attachment(attachment_id, &mut output)
+            .read_attachment(attachment_id, &mut output, None::<&fn(u64)>)
             .unwrap();
         assert_eq!(&output, attachment);
     }
@@ -630,7 +688,9 @@ mod tests {
         let source_path = directory.path().join("source.actiona");
         let source = Database::create(&source_path).unwrap();
         let attachment = b"script resource";
-        let attachment_id = source.write_attachment(attachment.as_slice()).unwrap();
+        let attachment_id = source
+            .write_attachment(attachment.as_slice(), None::<&fn(u64)>)
+            .unwrap();
         let document = json!({"actions": [], "resource": attachment_id});
         source.set_document(&document).unwrap();
         drop(source);
@@ -638,17 +698,21 @@ mod tests {
         let source = Database::open_read_only(&source_path).unwrap();
         let destination = tempfile::NamedTempFile::new_in(directory.path()).unwrap();
         source
-            .backup_to(destination.path(), None::<fn(CopyProgress)>)
+            .backup_to(destination.path(), None::<&fn(CopyProgress)>)
             .unwrap();
 
         let copy = Database::open_read_write(destination.path()).unwrap();
         assert_eq!(copy.get_document().unwrap(), document);
         let mut output = Vec::new();
-        copy.read_attachment(attachment_id, &mut output).unwrap();
+        copy.read_attachment(attachment_id, &mut output, None::<&fn(u64)>)
+            .unwrap();
         assert_eq!(&output, attachment);
         let details = copy.get_attachment_details(attachment_id).unwrap();
-        let expected_sha256 = Sha256::digest(attachment).into();
-        assert_eq!(details.sha256, Some(expected_sha256));
+        let AttachmentState::Ready { sha256, .. } = details.state else {
+            panic!("expected a ready attachment after backup");
+        };
+        let expected_sha256: Sha256Data = Sha256::digest(attachment).into();
+        assert_eq!(sha256, expected_sha256);
 
         let updated_document = json!({"actions": ["test"], "resource": attachment_id});
         copy.set_document(&updated_document).unwrap();
@@ -667,7 +731,9 @@ mod tests {
             .pragma_query_value(None, "page_size", |row| row.get(0))
             .unwrap();
         let attachment = vec![0xA5; 101 * usize::try_from(page_size).unwrap()];
-        source.write_attachment(attachment.as_slice()).unwrap();
+        source
+            .write_attachment(attachment.as_slice(), None::<&fn(u64)>)
+            .unwrap();
         let page_count: u32 = source
             .inner
             .connection
@@ -682,7 +748,7 @@ mod tests {
         source
             .backup_to(
                 &destination,
-                Some(|progress| {
+                Some(&|progress| {
                     updates.borrow_mut().push(progress);
                 }),
             )
@@ -713,7 +779,7 @@ mod tests {
         let destination = directory.path().join("missing").join("copy.actiona");
 
         assert!(matches!(
-            source.backup_to(&destination, None::<fn(CopyProgress)>),
+            source.backup_to(&destination, None::<&fn(CopyProgress)>),
             Err(Error::Rusqlite(_))
         ));
         assert!(!destination.exists());
@@ -780,7 +846,7 @@ mod tests {
             .chain(second.as_slice())
             .chain(third.as_slice());
         let database = Database::create_in_memory_with_max_chunk_size(MAX_CHUNK_SIZE).unwrap();
-        let attachment_id = database.write_attachment(input).unwrap();
+        let attachment_id = database.write_attachment(input, None::<&fn(u64)>).unwrap();
 
         let chunk_sizes = {
             let connection = database.inner.connection.lock();
@@ -800,7 +866,7 @@ mod tests {
 
         let mut output = Vec::new();
         database
-            .read_attachment(attachment_id, &mut output)
+            .read_attachment(attachment_id, &mut output, None::<&fn(u64)>)
             .unwrap();
         assert_eq!(output, expected);
     }
@@ -809,7 +875,9 @@ mod tests {
     fn write_attachment_chunks_large_input() {
         let database = Database::create_in_memory().unwrap();
         let data = vec![0xAA; DEFAULT_CHUNK_SIZE + 1];
-        let attachment_id = database.write_attachment(data.as_slice()).unwrap();
+        let attachment_id = database
+            .write_attachment(data.as_slice(), None::<&fn(u64)>)
+            .unwrap();
 
         let connection = database.inner.connection.lock();
         let (state, created_at, size): (String, Timestamp, i64) = connection
@@ -832,12 +900,19 @@ mod tests {
     }
 
     #[test]
-    fn write_attachment_uses_configured_max_chunk_size() {
+    fn write_attachment_reports_cumulative_bytes_for_configured_chunks() {
         let database = Database::create_in_memory_with_max_chunk_size(2).unwrap();
-        let attachment_id = database.write_attachment(b"abcde".as_slice()).unwrap();
+        let progress = RefCell::new(Vec::new());
+        let attachment_id = database
+            .write_attachment(
+                b"abcde".as_slice(),
+                Some(&|bytes| progress.borrow_mut().push(bytes)),
+            )
+            .unwrap();
 
         let details = database.get_attachment_details(attachment_id).unwrap();
         assert_eq!(details.chunks, 3);
+        assert_eq!(progress.into_inner(), [2, 4, 5]);
     }
 
     #[test]
@@ -852,20 +927,24 @@ mod tests {
     fn attachment_roundtrips_through_database() {
         let database = Database::create_in_memory().unwrap();
         let data = vec![0xA5; DEFAULT_CHUNK_SIZE + 1];
-        let expected_sha256: [u8; 32] = Sha256::digest(&data).into();
-        let attachment_id = database.write_attachment(data.as_slice()).unwrap();
+        let expected_sha256: Sha256Data = Sha256::digest(&data).into();
+        let attachment_id = database
+            .write_attachment(data.as_slice(), None::<&fn(u64)>)
+            .unwrap();
 
         let details = database.get_attachment_details(attachment_id).unwrap();
-        assert!(matches!(details.state, AttachmentState::Ready));
+        let AttachmentState::Ready { size, sha256 } = details.state else {
+            panic!("expected a ready attachment after writing");
+        };
         assert!(matches!(details.codec, AttachmentCodec::Copy));
         assert!(details.created_at <= Timestamp::now());
-        assert_eq!(details.size, Some(i64::try_from(data.len()).unwrap()));
-        assert_eq!(details.sha256, Some(expected_sha256));
+        assert_eq!(size, u64::try_from(data.len()).unwrap());
+        assert_eq!(sha256, expected_sha256);
         assert_eq!(details.chunks, 2);
 
         let mut output = Vec::new();
         database
-            .read_attachment(attachment_id, &mut output)
+            .read_attachment(attachment_id, &mut output, None::<&fn(u64)>)
             .unwrap();
         assert_eq!(output, data);
     }
@@ -882,8 +961,12 @@ mod tests {
 
         let database = Database::create_in_memory_with_max_chunk_size(4).unwrap();
         let input = b"partial".as_slice().chain(FailingReader);
-        let error = database.write_attachment(input).unwrap_err();
+        let progress = RefCell::new(Vec::new());
+        let error = database
+            .write_attachment(input, Some(&|bytes| progress.borrow_mut().push(bytes)))
+            .unwrap_err();
         assert!(matches!(error, Error::AttachmentInput(message) if message == "upstream failed"));
+        assert_eq!(progress.into_inner(), [4]);
 
         let connection = database.inner.connection.lock();
         let counts: (i64, i64) = connection
@@ -897,15 +980,48 @@ mod tests {
     }
 
     #[test]
+    fn read_attachment_reports_cumulative_bytes_for_each_chunk() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("script.actiona");
+        let writer = Database::create_with_max_chunk_size(&path, 2).unwrap();
+        let attachment_id = writer
+            .write_attachment(b"abcde".as_slice(), None::<&fn(u64)>)
+            .unwrap();
+        drop(writer);
+
+        let reader = Database::open_read_only(&path).unwrap();
+        let mut output = Vec::new();
+        let progress = RefCell::new(Vec::new());
+        reader
+            .read_attachment(
+                attachment_id,
+                &mut output,
+                Some(&|bytes| progress.borrow_mut().push(bytes)),
+            )
+            .unwrap();
+
+        assert_eq!(output, b"abcde");
+        assert_eq!(progress.into_inner(), [2, 4, 5]);
+    }
+
+    #[test]
     fn read_attachment_rejects_truncated_output() {
-        let database = Database::create_in_memory().unwrap();
-        let attachment_id = database.write_attachment(b"abcde".as_slice()).unwrap();
-        let mut output = [0; 2];
+        let database = Database::create_in_memory_with_max_chunk_size(2).unwrap();
+        let attachment_id = database
+            .write_attachment(b"abcde".as_slice(), None::<&fn(u64)>)
+            .unwrap();
+        let mut output = [0; 3];
+        let progress = RefCell::new(Vec::new());
 
         assert!(matches!(
-            database.read_attachment(attachment_id, output.as_mut_slice()),
+            database.read_attachment(
+                attachment_id,
+                output.as_mut_slice(),
+                Some(&|bytes| progress.borrow_mut().push(bytes)),
+            ),
             Err(Error::AttachmentOutput(_))
         ));
-        assert_eq!(&output, b"ab");
+        assert_eq!(&output, b"abc");
+        assert_eq!(progress.into_inner(), [2]);
     }
 }

@@ -2616,6 +2616,7 @@ dependencies = [
  "common",
  "config",
  "convert_case 0.12.0",
+ "display-info",
  "embed-resource",
  "file-format 0.4.0",
  "fluent",
@@ -2625,11 +2626,11 @@ dependencies = [
  "icons",
  "raw-window-handle",
  "serde",
- "serde_json",
  "strum",
  "sys-locale",
  "tempfile",
  "tokio",
+ "types",
  "unic-langid",
  "updater",
  "versions",
@@ -3044,6 +3045,7 @@ dependencies = [
 name = "file-format"
 version = "0.4.0"
 dependencies = [
+ "action-definition",
  "const_format",
  "criterion",
  "file-format 0.29.0",
@@ -3051,11 +3053,14 @@ dependencies = [
  "parking_lot 0.13.0",
  "rusqlite",
  "rusqlite_migration",
+ "serde",
  "serde_json",
  "sha2 0.11.1",
  "strum",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
+ "types",
  "uuid",
  "zstd",
 ]
@@ -11859,6 +11864,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "types",
  "versions",
 ]
 
