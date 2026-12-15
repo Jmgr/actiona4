@@ -37,6 +37,30 @@ editor-menu-edit-redo =
     .label = Redo
     .accesskey = R
 
+editor-menu-edit-select-all =
+    .label = Select All
+    .accesskey = A
+
+editor-menu-edit-select-none =
+    .label = Select None
+    .accesskey = N
+
+editor-menu-edit-invert-selection =
+    .label = Invert Selection
+    .accesskey = I
+
+editor-menu-edit-delete-action =
+    .label = Delete Action
+    .accesskey = D
+
+editor-menu-edit-move-up =
+    .label = Move Action Up
+    .accesskey = P
+
+editor-menu-edit-move-down =
+    .label = Move Action Down
+    .accesskey = W
+
 editor-menu-tools =
     .label = Tools
     .accesskey = T
@@ -82,3 +106,29 @@ editor-settings-theme-system = System
 editor-settings-theme-light = Light
 editor-settings-theme-dark = Dark
 editor-settings-save-failed = Couldn’t save the change. Check the configuration file and try again.
+
+editor-script-label = Label
+editor-script-type = Action type
+editor-script-parameters = Summary
+editor-script-comment = Comment
+editor-script-edit-label = Edit label
+editor-script-edit-comment = Edit comment
+editor-script-comment-edit-keys = Enter to apply · Shift+Enter for a new line
+editor-script-duplicate-label = This label is already in use.
+editor-script-edit-failed = This row is no longer available.
+editor-script-reset-column-layout = Reset Column Layout
+editor-script-fit-column = Fit Column to Contents
+editor-script-drag-more = … and { $count } more
+
+editor-branch =
+    .body = Body
+    .ok = OK
+    .yes = Yes
+    .no = No
+    .cancel = Cancel
+    .true = True
+    .false = False
+    .timeout = Timeout
+    .pressed = Pressed
+    .released = Released
+    .default = Default

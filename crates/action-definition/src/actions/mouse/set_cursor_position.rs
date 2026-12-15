@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use types::Point;
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter},
     scriptable::Scriptable,
 };
 
@@ -16,6 +16,12 @@ pub struct SetCursorPosition {
 
     #[parameter(translation = "action-click-relative-position")]
     pub relative_position: Scriptable<bool>,
+}
+
+impl ActionSummary for SetCursorPosition {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        super::summarize_position(format, &self.position, Some(&self.relative_position))
+    }
 }
 
 impl ActionBranches for SetCursorPosition {}

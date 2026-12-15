@@ -248,13 +248,17 @@ action-wait-for-scroll-axis =
     .name = Axe
     .description = L’axe de défilement à surveiller. Par défaut, tous les axes sont surveillés.
 
+enum-clipboard-mode =
+    .clipboard = Presse-papiers
+    .selection = Sélection primaire
+
 action-clear-clipboard =
     .name = Vider le presse-papiers
     .description = Effacer le contenu du presse-papiers.
 
-action-clear-clipboard-selection =
-    .name = Sélection
-    .description = Indique s’il faut vider le presse-papiers de sélection de Linux.
+action-clear-clipboard-mode =
+    .name = Presse-papiers
+    .description = Le presse-papiers à vider.
 
 action-get-clipboard-text =
     .name = Lire le texte du presse-papiers
@@ -264,9 +268,9 @@ action-get-clipboard-text-result =
     .name = Résultat
     .description = La variable qui reçoit le texte du presse-papiers.
 
-action-get-clipboard-text-selection =
-    .name = Sélection
-    .description = Indique s’il faut lire le presse-papiers de sélection de Linux.
+action-get-clipboard-text-mode =
+    .name = Presse-papiers
+    .description = Le presse-papiers dont il faut lire le texte.
 
 action-set-clipboard-text =
     .name = Définir le texte du presse-papiers
@@ -276,9 +280,9 @@ action-set-clipboard-text-text =
     .name = Texte
     .description = Le texte à écrire dans le presse-papiers.
 
-action-set-clipboard-text-selection =
-    .name = Sélection
-    .description = Indique s’il faut écrire dans le presse-papiers de sélection de Linux.
+action-set-clipboard-text-mode =
+    .name = Presse-papiers
+    .description = Le presse-papiers dans lequel écrire le texte.
 
 action-wait-for-clipboard-changed =
     .name = Attendre une modification du presse-papiers
@@ -288,9 +292,9 @@ action-wait-for-clipboard-changed-check-interval =
     .name = Intervalle de vérification
     .description = Le délai entre deux vérifications du presse-papiers.
 
-action-wait-for-clipboard-changed-selection =
-    .name = Sélection
-    .description = Indique s’il faut surveiller le presse-papiers de sélection de Linux.
+action-wait-for-clipboard-changed-mode =
+    .name = Presse-papiers
+    .description = Le presse-papiers à surveiller.
 
 action-code =
     .name = Code
@@ -530,3 +534,30 @@ action-switch-cases =
 action-timeout =
     .name = Délai maximal
     .description = La durée maximale d’exécution de cette action avant de poursuivre par la branche de dépassement du délai.
+
+summary-pair = { $first } · { $second }
+summary-expression = = { $value }
+summary-quoted-text = « { $value } »
+summary-destination = → { $value }
+summary-clipboard = Presse-papiers { $value }
+summary-coordinates = ({ $x }, { $y })
+summary-at = En { $value }
+summary-offset = Décalage { $value }
+summary-position = Position { $value }
+summary-position-with-mode = Position { $position } (relative { $mode })
+summary-last-button = Dernier bouton enfoncé
+summary-click-count = ×{ $value }
+summary-true = Vrai
+summary-false = Faux
+summary-duration = { $amount } { $unit }
+summary-wait-unit =
+    .milliseconds = ms
+    .seconds = s
+    .minutes = min
+    .hours = h
+    .days = j
+summary-repeat-count = { $value } fois
+summary-minimum = Min. { $value }
+summary-maximum = Max. { $value }
+summary-length = Longueur { $value }
+summary-percent = { $value } %

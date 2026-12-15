@@ -96,12 +96,15 @@ impl MnemonicLabel {
 pub struct MenuBarItem(MenuBarItemKind);
 
 type SubmenuItems = Rc<dyn Fn(&App) -> Vec<MenuBarItem>>;
+type CommandEnabled = Box<dyn Fn(&App) -> bool>;
 
 enum MenuBarItemKind {
     Command {
         label: MnemonicLabel,
         action: Box<dyn Action>,
         icon: Option<IconName>,
+        shortcut_context: Option<&'static str>,
+        enabled: Option<CommandEnabled>,
     },
     Submenu {
         label: SharedString,
@@ -125,6 +128,8 @@ impl MenuBarItem {
             label,
             action: Box::new(action),
             icon: None,
+            shortcut_context: None,
+            enabled: None,
         })
     }
 
@@ -146,8 +151,35 @@ impl MenuBarItem {
         self
     }
 
+    pub const fn with_shortcut_context(mut self, context: &'static str) -> Self {
+        if let MenuBarItemKind::Command {
+            shortcut_context, ..
+        } = &mut self.0
+        {
+            *shortcut_context = Some(context);
+        }
+        self
+    }
+
     pub const fn separator() -> Self {
         Self(MenuBarItemKind::Separator)
+    }
+
+    pub fn enabled_when(mut self, predicate: impl Fn(&App) -> bool + 'static) -> Self {
+        if let MenuBarItemKind::Command { enabled, .. } = &mut self.0 {
+            *enabled = Some(Box::new(predicate));
+        }
+        self
+    }
+
+    fn is_enabled(&self, cx: &App) -> bool {
+        match &self.0 {
+            MenuBarItemKind::Command {
+                enabled: Some(predicate),
+                ..
+            } => predicate(cx),
+            _ => true,
+        }
     }
 
     fn action_for_mnemonic(&self, key: &str) -> Option<Box<dyn Action>> {
@@ -165,12 +197,14 @@ impl MenuBarItem {
         window: &mut Window,
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
-        let (label, action, icon) = match &self.0 {
+        let (label, action, icon, shortcut_context) = match &self.0 {
             MenuBarItemKind::Command {
                 label,
                 action,
                 icon,
-            } => (label, action, icon),
+                shortcut_context,
+                ..
+            } => (label, action, icon, *shortcut_context),
             MenuBarItemKind::Separator => return popup.separator(),
             MenuBarItemKind::Submenu { label, items } => {
                 let items = items.clone();
@@ -188,7 +222,12 @@ impl MenuBarItem {
             let label = label.clone();
             let shortcut_action = action.boxed_clone();
             PopupMenuItem::element(move |window, _| {
-                let shortcut = Kbd::global_binding_for_action(shortcut_action.as_ref(), window);
+                let shortcut = match shortcut_context {
+                    Some(context) => {
+                        Kbd::binding_for_action(shortcut_action.as_ref(), Some(context), window)
+                    }
+                    None => Kbd::global_binding_for_action(shortcut_action.as_ref(), window),
+                };
 
                 div()
                     .flex()
@@ -207,7 +246,9 @@ impl MenuBarItem {
             })
         };
 
-        let item = item.action(action.boxed_clone());
+        let item = item
+            .action(action.boxed_clone())
+            .disabled(!self.is_enabled(cx));
         popup.item(item.when_some(*icon, PopupMenuItem::icon))
     }
 }
@@ -249,7 +290,7 @@ impl MenuBar {
     pub fn new(
         window: &mut Window,
         cx: &mut App,
-        entries: fn(&Translations) -> Vec<MenuBarEntry>,
+        entries: impl Fn(&Translations) -> Vec<MenuBarEntry> + 'static,
     ) -> Entity<Self> {
         let window_handle = window.window_handle();
         cx.new(|cx: &mut Context<Self>| {
@@ -266,6 +307,7 @@ impl MenuBar {
                 }
                 cx.notify();
             });
+            let initial_entries = entries(cx.global::<Translations>());
             cx.observe_global_in::<Translations>(window, move |bar, window, cx| {
                 bar.dismiss(window, cx);
                 bar.entries = entries(cx.global::<Translations>());
@@ -274,7 +316,7 @@ impl MenuBar {
             .detach();
 
             Self {
-                entries: entries(cx.global::<Translations>()),
+                entries: initial_entries,
                 selection: None,
                 popup: None,
                 focus: cx.focus_handle(),
@@ -397,6 +439,7 @@ impl MenuBar {
             && let Some(action) = self.entries[index]
                 .items
                 .iter()
+                .filter(|item| item.is_enabled(cx))
                 .find_map(|item| item.action_for_mnemonic(key))
         {
             self.dismiss(window, cx);

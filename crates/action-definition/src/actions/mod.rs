@@ -18,6 +18,7 @@ pub mod flow;
 pub mod misc;
 pub mod mouse;
 pub mod random;
+pub(crate) mod summary;
 pub mod system;
 pub mod window;
 
@@ -27,6 +28,7 @@ pub use macros::action;
 pub use misc::*;
 pub use mouse::*;
 pub use random::*;
+pub use summary::SummaryFormatter;
 pub use system::*;
 pub use window::*;
 
@@ -73,6 +75,15 @@ pub trait WithCommonParameters {
 pub trait ActionBranches {
     fn action_branches(&self) -> Vec<BranchKind> {
         Vec::new()
+    }
+}
+
+/// Formats the selected parameters shown beside an action.
+#[static_dispatch::setup]
+pub trait ActionSummary {
+    #[must_use]
+    fn summary(&self, _format: &SummaryFormatter<'_>) -> Option<String> {
+        None
     }
 }
 
@@ -268,6 +279,12 @@ impl<T: ParameterAvailability> ParameterAvailability for WithCommon<T> {
     }
 }
 
+impl<T: ActionSummary> ActionSummary for WithCommon<T> {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        self.action.summary(format)
+    }
+}
+
 #[derive(ActionDefinitions, Clone, Debug)]
 #[static_dispatch::setup]
 pub enum ActionInstance {
@@ -328,9 +345,10 @@ pub enum ActionInstance {
 static_dispatch::implementation!(WithDefinition for ActionInstance);
 static_dispatch::implementation!(WithCommonParameters for ActionInstance);
 static_dispatch::implementation!(ActionBranches for ActionInstance);
+static_dispatch::implementation!(ActionSummary for ActionInstance);
 static_dispatch::implementation!(ParameterAvailability for ActionInstance);
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum ActionEffect {
     ReadState,
     ChangeState,
@@ -340,7 +358,7 @@ pub enum ActionEffect {
     Destructive,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, EnumIter, IntoStaticStr)]
+#[derive(Clone, Copy, Debug, EnumIter, Eq, IntoStaticStr, Ord, PartialEq, PartialOrd)]
 #[strum(serialize_all = "kebab-case")]
 #[repr(u8)]
 pub enum ActionCategory {

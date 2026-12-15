@@ -2,7 +2,7 @@ use macros::ActionEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, action},
     parameters::{Param, label::Label, source_code::SourceCode},
     scriptable::Scriptable,
     tree::BranchKind,
@@ -13,6 +13,8 @@ use crate::{
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[allow(clippy::empty_structs_with_brackets)]
 pub struct Stop {}
+
+impl ActionSummary for Stop {}
 
 impl ActionBranches for Stop {}
 

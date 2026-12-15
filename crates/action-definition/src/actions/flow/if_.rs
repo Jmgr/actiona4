@@ -2,8 +2,8 @@ use macros::ActionEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
-    parameters::{Param, label::Label, source_code::SourceCode, value::Value},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
+    parameters::{Param, ParameterSummary, label::Label, source_code::SourceCode, value::Value},
     tree::BranchKind,
 };
 
@@ -13,6 +13,12 @@ use crate::{
 pub struct If {
     #[parameter]
     pub value: Value,
+}
+
+impl ActionSummary for If {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        self.value.parameter_summary(format)
+    }
 }
 
 impl ActionBranches for If {

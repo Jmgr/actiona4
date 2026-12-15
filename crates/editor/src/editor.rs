@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use file_format::database::ReadWriteDatabase;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyBinding, ModifiersChangedEvent, ParentElement as _, PromptButton, PromptLevel, Render,
-    Styled as _, TaskExt, Window,
+    KeyBinding, ModifiersChangedEvent, MouseButton, MouseDownEvent, ParentElement as _,
+    PromptButton, PromptLevel, Render, Styled as _, TaskExt, Window,
     assets::IconName,
     base::StyledExt,
     component::{
@@ -20,7 +20,7 @@ use crate::{
     action_list::ActionListPanel,
     menubar::{MenuBar, MenuBarEntry, MenuBarItem},
     script_panel::ScriptPanel,
-    settings::{EditorSettingsSaver, dialog::SettingsDialog},
+    settings::{EditorSettingsSaver, ScriptColumnLayout, dialog::SettingsDialog},
     translations::Translations,
 };
 
@@ -40,9 +40,12 @@ gpui_kit::actions!(
         Cut,
         Copy,
         Paste,
+        SelectAll,
+        SelectNone,
+        InvertSelection,
         Execute,
         ExecuteSelection,
-        Delete,
+        DeleteAction,
         MoveUp,
         MoveDown,
         // Tools
@@ -71,6 +74,7 @@ pub struct Editor {
     menu_bar: Entity<MenuBar>,
     focus: FocusHandle,
     settings_dialog: Entity<SettingsDialog>,
+    script_panel: Entity<ScriptPanel>,
     dock_area: Entity<DockArea>,
     edited: bool,
     close_prompt_open: bool,
@@ -91,6 +95,36 @@ impl Render for Editor {
             .on_action(cx.listener(Self::on_new_script))
             .on_action(cx.listener(Self::on_save_script))
             .on_action(cx.listener(Self::on_quit))
+            .on_action(cx.listener(|editor, _: &SelectAll, _, cx| {
+                editor
+                    .script_panel
+                    .update(cx, |panel, cx| panel.select_all(cx));
+            }))
+            .on_action(cx.listener(|editor, _: &SelectNone, _, cx| {
+                editor
+                    .script_panel
+                    .update(cx, |panel, cx| panel.clear_selection(cx));
+            }))
+            .on_action(cx.listener(|editor, _: &InvertSelection, _, cx| {
+                editor
+                    .script_panel
+                    .update(cx, |panel, cx| panel.invert_selection(cx));
+            }))
+            .on_action(cx.listener(|editor, _: &DeleteAction, _, cx| {
+                editor
+                    .script_panel
+                    .update(cx, |panel, cx| panel.delete_selected_actions(cx));
+            }))
+            .on_action(cx.listener(|editor, _: &MoveUp, _, cx| {
+                editor
+                    .script_panel
+                    .update(cx, |panel, cx| panel.move_selected_actions(false, cx));
+            }))
+            .on_action(cx.listener(|editor, _: &MoveDown, _, cx| {
+                editor
+                    .script_panel
+                    .update(cx, |panel, cx| panel.move_selected_actions(true, cx));
+            }))
             .on_action(cx.listener(|editor, _: &Settings, window, cx| {
                 SettingsDialog::open(editor.settings_dialog.clone(), window, cx);
             }))
@@ -104,11 +138,26 @@ impl Render for Editor {
                     .flex_shrink_0()
                     .child(self.menu_bar.clone()),
             )
-            .child(div().flex_1().min_h_0().child(self.dock_area.clone()))
             .child(
-                StatusBar::new()
-                    .left(cx.global::<Translations>().text("editor-status-sample"))
-                    .flex_shrink_0(),
+                div()
+                    .v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .capture_any_mouse_down(cx.listener(|editor, event: &MouseDownEvent, _, cx| {
+                        if event.button == MouseButton::Left
+                            && !editor.script_panel.read(cx).contains_point(event.position)
+                        {
+                            editor
+                                .script_panel
+                                .update(cx, |panel, cx| panel.clear_selection(cx));
+                        }
+                    }))
+                    .child(div().flex_1().min_h_0().child(self.dock_area.clone()))
+                    .child(
+                        StatusBar::new()
+                            .left(cx.global::<Translations>().text("editor-status-sample"))
+                            .flex_shrink_0(),
+                    ),
             )
     }
 }
@@ -206,6 +255,8 @@ impl Editor {
                 return;
             }
 
+            todo!();
+            /*
             match answer {
                 Ok(0) => {
                     // Await the save here. Quit only after it succeeds.
@@ -213,6 +264,7 @@ impl Editor {
                 Ok(1) => task_cx.update(|app| app.quit()),
                 _ => {}
             }
+            */
         })
         .detach();
         false
@@ -223,7 +275,22 @@ impl Editor {
         dialog.update(cx, |dialog, cx| dialog.close(window, cx));
     }
 
-    pub fn new(window: &mut Window, cx: &mut App, settings_saver: EditorSettingsSaver) -> Self {
+    pub fn collect_script_column_layout(&self, cx: &App) -> Vec<ScriptColumnLayout> {
+        self.script_panel.read(cx).collect_column_layout(cx)
+    }
+
+    pub fn new(
+        window: &mut Window,
+        cx: &mut App,
+        settings_saver: EditorSettingsSaver,
+        script_columns: &[ScriptColumnLayout],
+    ) -> Self {
+        let [select_all, select_none, invert_selection] = if cx.platform_info().is_mac() {
+            ["cmd-a", "cmd-shift-a", "cmd-i"]
+        } else {
+            ["ctrl-a", "ctrl-shift-a", "ctrl-i"]
+        };
+        let script_context = Some(ScriptPanel::KEY_CONTEXT);
         cx.bind_keys([
             KeyBinding::new("ctrl-n", NewScript, None),
             KeyBinding::new("ctrl-o", OpenScript, None),
@@ -231,18 +298,27 @@ impl Editor {
             KeyBinding::new("ctrl-q", Quit, None),
             KeyBinding::new("ctrl-z", Undo, None),
             KeyBinding::new("ctrl-y", Redo, None),
+            KeyBinding::new(select_all, SelectAll, script_context),
+            KeyBinding::new(select_none, SelectNone, script_context),
+            KeyBinding::new(invert_selection, InvertSelection, script_context),
+            KeyBinding::new("delete", DeleteAction, script_context),
+            KeyBinding::new("pageup", MoveUp, script_context),
+            KeyBinding::new("pagedown", MoveDown, script_context),
             KeyBinding::new("ctrl-,", Settings, None),
         ]);
 
-        let menu_bar = MenuBar::new(window, cx, Self::menu_entries);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
 
         let actions = cx.new(|cx| ActionListPanel::new(window, cx));
-        let script_panel = cx.new(|cx| ScriptPanel::new(cx));
+        let script_panel = cx.new(|cx| ScriptPanel::new(window, cx, script_columns));
+        let menu_script_panel = script_panel.clone();
+        let menu_bar = MenuBar::new(window, cx, move |translations| {
+            Self::menu_entries(translations, &menu_script_panel)
+        });
         let (dock_area, _) = DockSkin::dock_area("actiona-editor", None, window, cx);
         dock_area.update(cx, |area, cx| {
-            let center = DockLayout::tabs().panel_view(panel_handle(script_panel), cx);
+            let center = DockLayout::tabs().panel_view(panel_handle(script_panel.clone()), cx);
             let left = DockLayout::tabs().panel_view(panel_handle(actions), cx);
 
             area.set_center(center, window, cx);
@@ -254,13 +330,20 @@ impl Editor {
             menu_bar,
             focus,
             settings_dialog: cx.new(|cx| SettingsDialog::new(settings_saver, window, cx)),
+            script_panel,
             dock_area,
             edited: false,
             close_prompt_open: false,
         }
     }
 
-    fn menu_entries(translations: &Translations) -> Vec<MenuBarEntry> {
+    fn menu_entries(
+        translations: &Translations,
+        script_panel: &Entity<ScriptPanel>,
+    ) -> Vec<MenuBarEntry> {
+        let delete_panel = script_panel.clone();
+        let move_up_panel = script_panel.clone();
+        let move_down_panel = script_panel.clone();
         vec![
             MenuBarEntry::new(
                 "editor-menu-file",
@@ -288,6 +371,39 @@ impl Editor {
                         .with_icon(IconName::Undo),
                     MenuBarItem::new("editor-menu-edit-redo", translations, Redo)
                         .with_icon(IconName::Redo),
+                    MenuBarItem::separator(),
+                    MenuBarItem::new("editor-menu-edit-select-all", translations, SelectAll)
+                        .with_icon(IconName::SquareCheck)
+                        .with_shortcut_context(ScriptPanel::KEY_CONTEXT),
+                    MenuBarItem::new("editor-menu-edit-select-none", translations, SelectNone)
+                        .with_icon(IconName::SquareDashed)
+                        .with_shortcut_context(ScriptPanel::KEY_CONTEXT),
+                    MenuBarItem::new(
+                        "editor-menu-edit-invert-selection",
+                        translations,
+                        InvertSelection,
+                    )
+                    .with_icon(IconName::ArrowLeftRight)
+                    .with_shortcut_context(ScriptPanel::KEY_CONTEXT),
+                    MenuBarItem::separator(),
+                    MenuBarItem::new("editor-menu-edit-delete-action", translations, DeleteAction)
+                        .with_icon(IconName::Trash)
+                        .with_shortcut_context(ScriptPanel::KEY_CONTEXT)
+                        .enabled_when(move |cx| {
+                            delete_panel.read(cx).can_delete_selected_actions(cx)
+                        }),
+                    MenuBarItem::new("editor-menu-edit-move-up", translations, MoveUp)
+                        .with_icon(IconName::ArrowUp)
+                        .with_shortcut_context(ScriptPanel::KEY_CONTEXT)
+                        .enabled_when(move |cx| {
+                            move_up_panel.read(cx).can_move_selected_actions(false, cx)
+                        }),
+                    MenuBarItem::new("editor-menu-edit-move-down", translations, MoveDown)
+                        .with_icon(IconName::ArrowDown)
+                        .with_shortcut_context(ScriptPanel::KEY_CONTEXT)
+                        .enabled_when(move |cx| {
+                            move_down_panel.read(cx).can_move_selected_actions(true, cx)
+                        }),
                 ],
             ),
             MenuBarEntry::new(

@@ -1,11 +1,27 @@
 use serde::{Deserialize, Serialize};
 use slotmap::new_key_type;
-use strum::{Display, EnumIs, EnumTryAs};
+use strum::{Display, EnumDiscriminants, EnumIs, EnumTryAs, IntoStaticStr};
 
 use crate::actions::ActionInstance;
 
-#[derive(Clone, Debug, Deserialize, Display, EnumIs, EnumTryAs, Eq, PartialEq, Serialize)]
+#[derive(
+    Clone,
+    Debug,
+    Deserialize,
+    Display,
+    EnumDiscriminants,
+    EnumIs,
+    EnumTryAs,
+    Eq,
+    PartialEq,
+    Serialize,
+)]
 #[serde(rename_all = "snake_case")]
+#[strum_discriminants(
+    vis(pub(self)),
+    derive(IntoStaticStr),
+    strum(serialize_all = "kebab-case")
+)]
 pub enum BranchKind {
     Body,
     Ok,
@@ -19,6 +35,14 @@ pub enum BranchKind {
     Released,
     Default,
     Named(String),
+}
+
+impl BranchKind {
+    /// Returns the kebab-case name of the variant, without its payload.
+    #[must_use]
+    pub fn get_variant_name(&self) -> &'static str {
+        BranchKindDiscriminants::from(self).into()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, EnumIs, EnumTryAs, Serialize)]

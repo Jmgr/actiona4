@@ -4,7 +4,10 @@ use const_default::ConstDefault;
 use macros::Parameter;
 use serde::{Deserialize, Serialize};
 
-use crate::{actions::ActionInstance, parameters::Param};
+use crate::{
+    actions::{ActionInstance, SummaryFormatter},
+    parameters::{Param, ParameterSummary},
+};
 
 /// A list of actions used as inputs to a flow action.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -40,6 +43,12 @@ impl Deref for ActionList {
 impl DerefMut for ActionList {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
+    }
+}
+
+impl ParameterSummary for ActionList {
+    fn parameter_summary(&self, _format: &SummaryFormatter<'_>) -> Option<String> {
+        Some(self.0.len().to_string())
     }
 }
 

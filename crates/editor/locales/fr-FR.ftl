@@ -37,6 +37,30 @@ editor-menu-edit-redo =
     .label = Rétablir
     .accesskey = R
 
+editor-menu-edit-select-all =
+    .label = Tout sélectionner
+    .accesskey = T
+
+editor-menu-edit-select-none =
+    .label = Tout désélectionner
+    .accesskey = D
+
+editor-menu-edit-invert-selection =
+    .label = Inverser la sélection
+    .accesskey = I
+
+editor-menu-edit-delete-action =
+    .label = Supprimer l’action
+    .accesskey = S
+
+editor-menu-edit-move-up =
+    .label = Monter l’action
+    .accesskey = M
+
+editor-menu-edit-move-down =
+    .label = Descendre l’action
+    .accesskey = E
+
 editor-menu-tools =
     .label = Outils
     .accesskey = O
@@ -82,3 +106,29 @@ editor-settings-theme-system = Système
 editor-settings-theme-light = Clair
 editor-settings-theme-dark = Sombre
 editor-settings-save-failed = Impossible d’enregistrer la modification. Vérifiez le fichier de configuration et réessayez.
+
+editor-script-label = Libellé
+editor-script-type = Type d’action
+editor-script-parameters = Résumé
+editor-script-comment = Commentaire
+editor-script-edit-label = Modifier le libellé
+editor-script-edit-comment = Modifier le commentaire
+editor-script-comment-edit-keys = Entrée pour appliquer · Maj+Entrée pour un saut de ligne
+editor-script-duplicate-label = Ce libellé est déjà utilisé.
+editor-script-edit-failed = Cette ligne n’est plus disponible.
+editor-script-reset-column-layout = Réinitialiser la disposition des colonnes
+editor-script-fit-column = Ajuster la colonne au contenu
+editor-script-drag-more = … et { $count } de plus
+
+editor-branch =
+    .body = Corps
+    .ok = OK
+    .yes = Oui
+    .no = Non
+    .cancel = Annuler
+    .true = Vrai
+    .false = Faux
+    .timeout = Délai dépassé
+    .pressed = Enfoncé
+    .released = Relâché
+    .default = Par défaut

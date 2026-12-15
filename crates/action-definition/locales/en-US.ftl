@@ -248,13 +248,17 @@ action-wait-for-scroll-axis =
     .name = Axis
     .description = The scroll axis to wait for. If unset, waits for any axis.
 
+enum-clipboard-mode =
+    .clipboard = Clipboard
+    .selection = Primary selection
+
 action-clear-clipboard =
     .name = Clear clipboard
     .description = Clear the clipboard contents.
 
-action-clear-clipboard-selection =
-    .name = Selection
-    .description = Whether to clear the Linux selection clipboard.
+action-clear-clipboard-mode =
+    .name = Clipboard
+    .description = The clipboard to clear.
 
 action-get-clipboard-text =
     .name = Get clipboard text
@@ -264,9 +268,9 @@ action-get-clipboard-text-result =
     .name = Result
     .description = The variable that receives the clipboard text.
 
-action-get-clipboard-text-selection =
-    .name = Selection
-    .description = Whether to read from the Linux selection clipboard.
+action-get-clipboard-text-mode =
+    .name = Clipboard
+    .description = The clipboard to read from.
 
 action-set-clipboard-text =
     .name = Set clipboard text
@@ -276,9 +280,9 @@ action-set-clipboard-text-text =
     .name = Text
     .description = The text to write to the clipboard.
 
-action-set-clipboard-text-selection =
-    .name = Selection
-    .description = Whether to write to the Linux selection clipboard.
+action-set-clipboard-text-mode =
+    .name = Clipboard
+    .description = The clipboard to write to.
 
 action-wait-for-clipboard-changed =
     .name = Wait for clipboard changed
@@ -288,9 +292,9 @@ action-wait-for-clipboard-changed-check-interval =
     .name = Check interval
     .description = The delay between clipboard checks.
 
-action-wait-for-clipboard-changed-selection =
-    .name = Selection
-    .description = Whether to watch the Linux selection clipboard.
+action-wait-for-clipboard-changed-mode =
+    .name = Clipboard
+    .description = The clipboard to watch for changes.
 
 action-code =
     .name = Code
@@ -530,3 +534,34 @@ action-switch-cases =
 action-timeout =
     .name = Timeout
     .description = The maximum time this action can run before continuing through the timeout branch.
+
+summary-pair = { $first } · { $second }
+summary-expression = = { $value }
+summary-quoted-text = “{ $value }”
+summary-destination = → { $value }
+summary-clipboard = Clipboard { $value }
+summary-coordinates = ({ $x }, { $y })
+summary-at = At { $value }
+summary-offset = Offset { $value }
+summary-position = Position { $value }
+summary-position-with-mode = Position { $position } (relative { $mode })
+summary-last-button = Last pressed button
+summary-click-count = ×{ $value }
+summary-true = True
+summary-false = False
+summary-duration = { $amount } { $unit }
+summary-wait-unit =
+    .milliseconds = ms
+    .seconds = s
+    .minutes = min
+    .hours = h
+    .days = d
+summary-repeat-count =
+    { $value ->
+        [one] { $value } time
+       *[other] { $value } times
+    }
+summary-minimum = Min { $value }
+summary-maximum = Max { $value }
+summary-length = Length { $value }
+summary-percent = { $value }%

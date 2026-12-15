@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, action},
     parameters::action_list::ActionList,
     tree::BranchKind,
 };
@@ -14,6 +14,8 @@ pub struct Or {
     #[parameter]
     pub inputs: ActionList,
 }
+
+impl ActionSummary for Or {}
 
 impl ActionBranches for Or {
     fn action_branches(&self) -> Vec<BranchKind> {

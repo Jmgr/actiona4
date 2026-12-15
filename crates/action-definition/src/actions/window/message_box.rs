@@ -2,7 +2,8 @@ use macros::ActionEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
+    parameters::ParameterSummary,
     scriptable::Scriptable,
     tree::BranchKind,
 };
@@ -53,6 +54,23 @@ pub struct MessageBox {
 
     #[parameter]
     pub cancel_label: Scriptable<Option<String>>,
+}
+
+impl ActionSummary for MessageBox {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        let message = |text: &str| {
+            if text.trim().is_empty() {
+                return None;
+            }
+            format.quoted_text(text)
+        };
+        self.text
+            .summarize(format, |text| message(text))
+            .or_else(|| {
+                self.title
+                    .summarize(format, |title| message(title.as_deref()?))
+            })
+    }
 }
 
 impl ActionBranches for MessageBox {

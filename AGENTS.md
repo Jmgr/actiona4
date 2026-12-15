@@ -1,5 +1,9 @@
 # Agent instructions
 
+## Release status
+
+Actiona 4 is unreleased and has no existing user scripts. Changes to its prerelease script format do not require migrations for earlier versions of that format.
+
 ## Workspace layout
 
 Cargo workspace, edition 2024. Crate names below are directories under `crates/`; where the

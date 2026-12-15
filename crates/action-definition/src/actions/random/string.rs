@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
-    parameters::variable::Variable,
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
+    parameters::{ParameterSummary, variable::Variable},
     scriptable::Scriptable,
 };
 
@@ -30,6 +30,15 @@ impl Default for RandomString {
             .into(),
             result: Variable::new("random_string").into(),
         }
+    }
+}
+
+impl ActionSummary for RandomString {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        format.join([
+            format.label("summary-length", self.length.parameter_summary(format)),
+            format.label("summary-destination", self.result.parameter_summary(format)),
+        ])
     }
 }
 

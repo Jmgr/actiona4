@@ -1,13 +1,25 @@
 use macros::Parameter;
 use types::platform::Platforms;
 
-use crate::TranslationKey;
+use super::ParameterSummary;
+use crate::{TranslationKey, actions::SummaryFormatter};
 
 #[derive(Debug)]
 pub struct EnumParameterVariant {
     pub id: &'static str,
     pub name: TranslationKey,
     pub platforms: Platforms,
+}
+
+/// Gives an enum value its parameter metadata and translation key.
+pub trait EnumParameterValue {
+    fn variant(&self) -> &'static EnumParameterVariant;
+}
+
+impl<T: EnumParameterValue> ParameterSummary for T {
+    fn parameter_summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        format.resolve(self.variant().name)
+    }
 }
 
 // NOTE: storage is implemented by the ActionEnum derive macro.

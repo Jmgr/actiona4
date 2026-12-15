@@ -4,9 +4,10 @@ use const_default::ConstDefault;
 use macros::Parameter;
 use serde::{Deserialize, Serialize};
 
-use crate::parameters::Param;
-
 /// User-defined branch names.
+use crate::actions::SummaryFormatter;
+use crate::parameters::{Param, ParameterSummary};
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(transparent)]
 pub struct Branches(Vec<String>);
@@ -45,6 +46,12 @@ impl Deref for Branches {
 impl DerefMut for Branches {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
+    }
+}
+
+impl ParameterSummary for Branches {
+    fn parameter_summary(&self, _format: &SummaryFormatter<'_>) -> Option<String> {
+        None
     }
 }
 

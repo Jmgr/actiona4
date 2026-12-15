@@ -1,6 +1,14 @@
 #[cfg(test)]
 mod tests {
-    use action_definition::actions::{clipboard::get_text::GetClipboardText, mouse::click::Click};
+    use action_definition::{
+        actions::{
+            clipboard::{
+                ClearClipboard, GetClipboardText, SetClipboardText, WaitForClipboardChanged,
+            },
+            mouse::click::Click,
+        },
+        parameters::ParameterKind,
+    };
     use types::platform::{PlatformConstraint, PlatformKind};
 
     #[test]
@@ -16,24 +24,36 @@ mod tests {
     }
 
     #[test]
-    fn linux_only_parameter_is_flagged() {
-        let selection = GetClipboardText::DEFINITION
-            .parameters
-            .iter()
-            .find(|parameter| parameter.id == "selection")
-            .expect("selection parameter");
+    fn clipboard_actions_expose_the_same_linux_only_mode() {
+        for definition in [
+            ClearClipboard::DEFINITION,
+            GetClipboardText::DEFINITION,
+            SetClipboardText::DEFINITION,
+            WaitForClipboardChanged::DEFINITION,
+        ] {
+            let mode = definition
+                .parameters
+                .iter()
+                .find(|parameter| parameter.id == "mode")
+                .expect("clipboard mode parameter");
+            assert!(matches!(
+                mode.platforms.0,
+                [PlatformConstraint::Only(PlatformKind::Linux)]
+            ));
 
-        assert_eq!(selection.platforms.0.len(), 1);
-        assert!(matches!(
-            selection.platforms.0[0],
-            PlatformConstraint::Only(PlatformKind::Linux)
-        ));
-
-        assert!(
-            selection
-                .platforms
-                .is_supported(&[PlatformKind::Linux, PlatformKind::X11])
-        );
-        assert!(!selection.platforms.is_supported(&[PlatformKind::Windows]));
+            let ParameterKind::Enum(settings) = &mode.kind else {
+                panic!("expected an enum parameter");
+            };
+            let [clipboard, selection] = settings.variants else {
+                panic!("expected both clipboard modes");
+            };
+            assert_eq!(clipboard.id, "clipboard");
+            assert!(clipboard.platforms.is_unconstrained());
+            assert_eq!(selection.id, "selection");
+            assert!(matches!(
+                selection.platforms.0,
+                [PlatformConstraint::Only(PlatformKind::Linux)]
+            ));
+        }
     }
 }

@@ -5,6 +5,7 @@ use types::platform::Platforms;
 
 use crate::{
     TranslationKey,
+    actions::SummaryFormatter,
     parameters::{
         action_list::ActionListParameter, array::ArrayParameter, boolean::BooleanParameter,
         branches::BranchesParameter, decimal::DecimalParameter, duration::DurationParameter,
@@ -29,10 +30,13 @@ pub mod label;
 pub mod labelled_branches;
 pub mod position;
 pub mod source_code;
+mod summary;
 pub mod text;
 pub mod unsigned_integer;
 pub mod value;
 pub mod variable;
+
+pub use summary::ParameterSummary;
 
 #[derive(Debug)]
 pub enum ParameterKind {
@@ -174,4 +178,10 @@ impl<T: ParameterStorage, N> ParameterStorage for Param<T, N> {
     type Settings = T::Settings;
     const DEFAULT_SETTINGS: Self::Settings = T::DEFAULT_SETTINGS;
     const KIND: ParameterKind = T::KIND;
+}
+
+impl<T: ParameterSummary, N> ParameterSummary for Param<T, N> {
+    fn parameter_summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        self.value.parameter_summary(format)
+    }
 }

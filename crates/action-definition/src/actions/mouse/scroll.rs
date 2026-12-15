@@ -2,7 +2,8 @@ use macros::ActionEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
+    parameters::ParameterSummary,
     scriptable::Scriptable,
 };
 
@@ -23,6 +24,15 @@ pub struct Scroll {
 
     #[parameter]
     pub axis: Scriptable<Axis>,
+}
+
+impl ActionSummary for Scroll {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        format.join([
+            self.amount.parameter_summary(format),
+            self.axis.parameter_summary(format),
+        ])
+    }
 }
 
 impl ActionBranches for Scroll {}

@@ -3,8 +3,10 @@ use serde::{Deserialize, Serialize};
 use types::Point;
 
 use crate::{
-    actions::{ActionBranches, MouseButton, ParameterAvailability, action},
-    parameters::duration::DurationValue,
+    actions::{
+        ActionBranches, ActionSummary, MouseButton, ParameterAvailability, SummaryFormatter, action,
+    },
+    parameters::{ParameterSummary, duration::DurationValue},
     scriptable::Scriptable,
 };
 
@@ -20,6 +22,15 @@ pub struct Press {
 
     #[parameter(translation = "action-click-relative-position")]
     pub relative_position: Scriptable<bool>,
+}
+
+impl ActionSummary for Press {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        format.join([
+            self.button.parameter_summary(format),
+            super::summarize_position(format, &self.position, Some(&self.relative_position)),
+        ])
+    }
 }
 
 impl ActionBranches for Press {}

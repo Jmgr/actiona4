@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use fluent::{FluentBundle, FluentResource};
+use fluent::{FluentArgs, FluentBundle, FluentResource};
 use serde::{Deserialize, Serialize};
 
 pub mod actions;
@@ -53,10 +53,19 @@ impl TranslationKey {
 
     /// Resolve this key against a bundle, formatting the pattern.
     ///
-    /// Returns `None` if the message — or the requested attribute — is missing.
+    /// Returns `None` if the message or attribute is missing or fails to format.
     pub fn resolve<'bundle>(
         &self,
         bundle: &'bundle FluentBundle<FluentResource>,
+    ) -> Option<Cow<'bundle, str>> {
+        self.resolve_with_args(bundle, None)
+    }
+
+    /// Resolves this key with the supplied Fluent message arguments.
+    pub fn resolve_with_args<'bundle>(
+        &self,
+        bundle: &'bundle FluentBundle<FluentResource>,
+        args: Option<&FluentArgs<'_>>,
     ) -> Option<Cow<'bundle, str>> {
         let message = bundle.get_message(self.id)?;
         let pattern = match self.attribute {
@@ -65,6 +74,7 @@ impl TranslationKey {
         };
 
         let mut errors = Vec::new();
-        Some(bundle.format_pattern(pattern, None, &mut errors)) // TODO: return error
+        let text = bundle.format_pattern(pattern, args, &mut errors);
+        errors.is_empty().then_some(text)
     }
 }

@@ -172,7 +172,8 @@ mod tests {
         let expected = action_metadata_keys()
             .map(display_key)
             .collect::<BTreeSet<_>>();
-        let actual = resource_keys(&resource);
+        let mut actual = resource_keys(&resource);
+        actual.retain(|key| !key.starts_with("summary-"));
         let missing = expected.difference(&actual).collect::<Vec<_>>();
         let unexpected = actual.difference(&expected).collect::<Vec<_>>();
 

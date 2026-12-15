@@ -1,7 +1,7 @@
 use macros::action;
 use serde::{Deserialize, Serialize};
 
-use crate::actions::{ActionBranches, ParameterAvailability};
+use crate::actions::{ActionBranches, ActionSummary, ParameterAvailability};
 
 /// Waits for mouse cursor movement.
 #[action(
@@ -14,6 +14,8 @@ use crate::actions::{ActionBranches, ParameterAvailability};
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[allow(clippy::empty_structs_with_brackets)]
 pub struct WaitForMovement {}
+
+impl ActionSummary for WaitForMovement {}
 
 impl ActionBranches for WaitForMovement {}
 

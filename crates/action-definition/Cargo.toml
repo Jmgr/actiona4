@@ -26,6 +26,7 @@ slotmap = { workspace = true, features = ["serde"] }
 static-dispatch.workspace = true
 strum = { workspace = true, features = ["derive"] }
 thiserror.workspace = true
+unicode-segmentation.workspace = true
 
 [dev-dependencies]
 fluent-syntax.workspace = true

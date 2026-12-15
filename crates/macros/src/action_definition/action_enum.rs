@@ -129,5 +129,21 @@ pub fn derive(input: TokenStream) -> TokenStream {
         }
     };
 
-    expanded.into()
+    let variant_indices = data.variants.iter().enumerate().map(|(index, variant)| {
+        let variant = &variant.ident;
+        quote!(Self::#variant => #index)
+    });
+    quote! {
+        #expanded
+
+        impl crate::parameters::enumeration::EnumParameterValue for #name {
+            fn variant(&self) -> &'static crate::parameters::enumeration::EnumParameterVariant {
+                let index = match self {
+                    #(#variant_indices),*
+                };
+                &<Self as crate::parameters::ParameterStorage>::DEFAULT_SETTINGS.variants[index]
+            }
+        }
+    }
+    .into()
 }

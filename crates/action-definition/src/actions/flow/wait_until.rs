@@ -3,8 +3,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
-    parameters::{Param, duration::DurationValue},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
+    parameters::{Param, ParameterSummary, duration::DurationValue},
     scriptable::Scriptable,
 };
 
@@ -31,6 +31,12 @@ impl Default for WaitUntil {
             condition: Param::default(),
             poll_interval: Scriptable::new_static(Duration::from_millis(200)).into(),
         }
+    }
+}
+
+impl ActionSummary for WaitUntil {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        self.condition.parameter_summary(format)
     }
 }
 

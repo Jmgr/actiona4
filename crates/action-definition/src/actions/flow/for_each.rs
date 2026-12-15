@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
-    parameters::{Param, array::Array, variable::Variable},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
+    parameters::{Param, ParameterSummary, array::Array, variable::Variable},
     tree::BranchKind,
 };
 
@@ -28,6 +28,12 @@ impl Default for ForEach {
             array: Param::default(),
             item_variable: Variable::new("item").into(),
         }
+    }
+}
+
+impl ActionSummary for ForEach {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        self.array.parameter_summary(format)
     }
 }
 

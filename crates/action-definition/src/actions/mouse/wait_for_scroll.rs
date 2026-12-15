@@ -2,7 +2,10 @@ use macros::action;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, scroll::Axis},
+    actions::{
+        ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, scroll::Axis,
+    },
+    parameters::ParameterSummary,
     scriptable::Scriptable,
 };
 
@@ -18,6 +21,12 @@ use crate::{
 pub struct WaitForScroll {
     #[parameter]
     pub axis: Scriptable<Option<Axis>>,
+}
+
+impl ActionSummary for WaitForScroll {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        self.axis.parameter_summary(format)
+    }
 }
 
 impl ActionBranches for WaitForScroll {}

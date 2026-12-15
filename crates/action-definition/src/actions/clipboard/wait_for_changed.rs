@@ -3,8 +3,9 @@ use std::time::Duration;
 use macros::action;
 use serde::{Deserialize, Serialize};
 
+use super::ClipboardMode;
 use crate::{
-    actions::{ActionBranches, ParameterAvailability},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter},
     parameters::{Param, duration::DurationValue},
     scriptable::Scriptable,
 };
@@ -23,7 +24,7 @@ pub struct WaitForClipboardChanged {
     pub check_interval: Scriptable<DurationValue>,
 
     #[parameter(only = Linux)]
-    pub selection: Scriptable<bool>,
+    pub mode: Scriptable<ClipboardMode>,
 }
 
 impl Default for WaitForClipboardChanged {
@@ -33,8 +34,14 @@ impl Default for WaitForClipboardChanged {
                 value: Duration::from_millis(200).into(),
             }
             .into(),
-            selection: Param::default(),
+            mode: Param::default(),
         }
+    }
+}
+
+impl ActionSummary for WaitForClipboardChanged {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        super::summarize_mode(format, &self.mode)
     }
 }
 

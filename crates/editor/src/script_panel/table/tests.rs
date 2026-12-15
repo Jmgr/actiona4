@@ -1,0 +1,448 @@
+use action_definition::tree::Error;
+use gpui_kit::px;
+
+use super::ActionRows;
+use crate::{
+    script_panel::{action_drop::ActionDrop, sample::build_sample_tree},
+    settings::ScriptColumnLayout,
+};
+
+#[test]
+fn deletes_only_action_selections_and_removes_selected_subtrees_once() {
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    let (prompt, yes, click, scroll) = (
+        rows.visible[0],
+        rows.visible[1],
+        rows.visible[2],
+        rows.visible[5],
+    );
+    let original = rows.visible.clone();
+
+    assert!(!rows.can_delete_selected_actions());
+    assert!(!rows.delete_selected_actions());
+    for selected in [[yes].into(), [yes, click].into()] {
+        rows.selected = selected;
+        assert!(!rows.can_delete_selected_actions());
+        assert!(!rows.delete_selected_actions());
+        assert_eq!(rows.visible, original);
+    }
+
+    let definition = rows.tree.definition(scroll).unwrap().unwrap();
+    let survivor = rows
+        .tree
+        .append_new_action(definition, rows.tree.root())
+        .unwrap();
+    rows.visible = rows.tree.visible_rows();
+    rows.selected = [prompt, click, scroll].into();
+    rows.anchor = Some(click);
+    assert!(rows.can_delete_selected_actions());
+    assert!(rows.delete_selected_actions());
+    assert_eq!(rows.visible, [survivor]);
+    assert!(rows.tree.node_by_label("click_target").is_none());
+    assert!(rows.anchor.is_none());
+    assert!(!rows.can_delete_selected_actions());
+}
+
+#[test]
+fn moves_selected_actions_one_step_and_keeps_subtrees_and_selection() {
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    let [prompt, yes, click, no, cancel, scroll] = rows.visible.clone().try_into().unwrap();
+    let root = rows.tree.root();
+    let definition = rows.tree.definition(scroll).unwrap().unwrap();
+    let last = rows.tree.append_new_action(definition, root).unwrap();
+    let next_click = rows.tree.append_new_action(definition, yes).unwrap();
+    rows.visible = rows.tree.visible_rows();
+
+    assert!(!rows.can_move_selected_actions(false));
+    rows.selected = [yes].into();
+    assert!(!rows.can_move_selected_actions(true));
+    assert_eq!(rows.move_selected_actions(true), None);
+
+    rows.selected = [prompt, click, scroll].into();
+    rows.anchor = Some(click);
+    assert!(!rows.can_move_selected_actions(false));
+    assert!(rows.can_move_selected_actions(true));
+    assert_eq!(rows.move_selected_actions(true), Some(3));
+    assert_eq!(
+        rows.visible,
+        [last, prompt, yes, click, next_click, no, cancel, scroll]
+    );
+    assert_eq!(rows.selected, [prompt, click, scroll].into());
+    assert!(!rows.can_move_selected_actions(true));
+    assert_eq!(rows.move_selected_actions(false), Some(2));
+    assert_eq!(
+        rows.visible,
+        [prompt, yes, click, next_click, no, cancel, scroll, last]
+    );
+
+    rows.selected = [click, last].into();
+    assert!(rows.can_move_selected_actions(true));
+    assert_eq!(rows.move_selected_actions(true), Some(3));
+    assert_eq!(
+        rows.visible,
+        [prompt, yes, next_click, click, no, cancel, scroll, last]
+    );
+}
+
+#[test]
+fn moves_in_both_directions_through_branches_and_back_to_the_root() {
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    let [prompt, yes, click, no, cancel, scroll] = rows.visible.clone().try_into().unwrap();
+    let root = rows.tree.root();
+    let positions = [
+        (root, [scroll, prompt, yes, click, no, cancel]),
+        (yes, [prompt, yes, scroll, click, no, cancel]),
+        (yes, [prompt, yes, click, scroll, no, cancel]),
+        (no, [prompt, yes, click, no, scroll, cancel]),
+        (cancel, [prompt, yes, click, no, cancel, scroll]),
+        (root, [prompt, yes, click, no, cancel, scroll]),
+    ];
+    rows.selected = [scroll].into();
+    rows.anchor = Some(scroll);
+
+    assert!(!rows.can_move_selected_actions(true));
+    for (&(parent, visible), down) in positions[..positions.len() - 1]
+        .iter()
+        .rev()
+        .map(|position| (position, false))
+        .chain(positions[1..].iter().map(|position| (position, true)))
+    {
+        assert!(rows.can_move_selected_actions(down));
+        let row = rows.move_selected_actions(down).unwrap();
+        assert_eq!(rows.visible, visible);
+        assert_eq!(visible[row], scroll);
+        assert_eq!(rows.tree.ancestors(scroll).next(), Some(parent));
+        let depth = rows.tree.get_node(parent).unwrap().depth() + 1;
+        assert_eq!(rows.tree.get_node(scroll).unwrap().depth(), depth);
+        assert_eq!(rows.selected, [scroll].into());
+    }
+    assert!(!rows.can_move_selected_actions(true));
+}
+
+#[test]
+fn moving_skips_collapsed_actions_and_branches() {
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    let [prompt, yes, click, no, cancel, scroll] = rows.visible.clone().try_into().unwrap();
+    rows.selected = [scroll].into();
+
+    rows.toggle_collapsed(prompt);
+    assert_eq!(rows.move_selected_actions(false), Some(0));
+    assert_eq!(rows.visible, [scroll, prompt]);
+    assert_eq!(rows.move_selected_actions(true), Some(1));
+    assert_eq!(rows.visible, [prompt, scroll]);
+
+    rows.toggle_collapsed(prompt);
+    rows.toggle_collapsed(yes);
+    assert!(rows.move_selected_actions(false).is_some());
+    assert_eq!(rows.tree.ancestors(scroll).next(), Some(cancel));
+    assert!(rows.move_selected_actions(false).is_some());
+    assert_eq!(rows.tree.ancestors(scroll).next(), Some(no));
+    assert_eq!(rows.move_selected_actions(false), Some(0));
+    assert_eq!(rows.visible, [scroll, prompt, yes, no, cancel]);
+    assert!(!rows.can_move_selected_actions(false));
+    assert_eq!(rows.tree.ancestors(click).next(), Some(yes));
+}
+
+#[test]
+fn groups_dragged_actions_and_branch_children_in_tree_order() {
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    let (prompt, yes, click, no, cancel, scroll) = (
+        rows.visible[0],
+        rows.visible[1],
+        rows.visible[2],
+        rows.visible[3],
+        rows.visible[4],
+        rows.visible[5],
+    );
+    rows.selected = [scroll, click, prompt].into();
+    assert_eq!(rows.drag_actions(click), [prompt, scroll]);
+    assert_eq!(rows.drag_actions(yes), [click]);
+    assert!(!rows.can_drag_row(cancel));
+    assert!(rows.drag_actions(cancel).is_empty());
+
+    let definition = rows.tree.definition(scroll).unwrap().unwrap();
+    let no_child = rows.tree.append_new_action(definition, no).unwrap();
+    rows.toggle_collapsed(yes);
+    rows.selected = [no, cancel, yes].into();
+    assert!(rows.can_drag_row(cancel));
+    assert_eq!(rows.drag_actions(cancel), [click, no_child]);
+    assert!(!rows.visible.contains(&click));
+}
+
+#[test]
+fn moves_in_tree_order_and_copies_with_unique_labels() {
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    let (yes, click, no, scroll) = (
+        rows.visible[1],
+        rows.visible[2],
+        rows.visible[3],
+        rows.visible[5],
+    );
+    rows.selected = [scroll, click].into();
+    let sources = rows.drag_actions(scroll);
+    rows.toggle_collapsed(no);
+    rows.drop_existing_actions(&sources, ActionDrop::AppendToBranch(no), false)
+        .unwrap();
+    assert!(rows.tree.get_node(yes).unwrap().children().is_empty());
+    assert_eq!(rows.tree.get_node(no).unwrap().children(), [click, scroll]);
+    assert!(!rows.tree.get_node(no).unwrap().is_collapsed());
+    assert_eq!(rows.selected, [click, scroll].into());
+
+    let row = rows
+        .drop_existing_actions(&[click], ActionDrop::After(scroll), true)
+        .unwrap();
+    let copy = rows.visible[row];
+    assert_ne!(copy, click);
+    assert_eq!(
+        rows.tree.get_node(no).unwrap().children(),
+        [click, scroll, copy]
+    );
+    assert_eq!(rows.selected, [copy].into());
+    assert_eq!(rows.tree.node_by_label("click_target"), Some(click));
+    assert_eq!(rows.tree.node_by_label("click_target_copy"), Some(copy));
+    assert_eq!(
+        rows.tree.get_node(copy).unwrap().comment(),
+        Some("Confirm the selection")
+    );
+}
+
+#[test]
+fn rejects_self_descendant_and_stale_after_targets_for_move_and_copy() {
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    let (prompt, yes, click, scroll) = (
+        rows.visible[0],
+        rows.visible[1],
+        rows.visible[2],
+        rows.visible[5],
+    );
+    let definition = rows.tree.definition(scroll).unwrap().unwrap();
+    rows.tree.append_new_action(definition, yes).unwrap();
+    let original = rows.tree.rows().to_vec();
+    rows.selected = [prompt].into();
+    for copy in [false, true] {
+        for (source, target) in [
+            (prompt, ActionDrop::Before(prompt)),
+            (prompt, ActionDrop::AppendToBranch(yes)),
+            (prompt, ActionDrop::Before(click)),
+            (scroll, ActionDrop::After(click)),
+        ] {
+            assert!(matches!(
+                rows.drop_existing_actions(&[source], target, copy),
+                Err(Error::DropNotAllowed)
+            ));
+        }
+    }
+    assert_eq!(rows.tree.rows(), original);
+    assert_eq!(rows.selected, [prompt].into());
+}
+
+#[test]
+fn inserts_dropped_actions_at_the_requested_positions() {
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    let root = rows.tree.root();
+    let prompt = rows.visible[0];
+    let yes = rows.visible[1];
+    let click = rows.visible[2];
+    let scroll = *rows.visible.last().unwrap();
+    let definition = rows.tree.definition(scroll).unwrap().unwrap();
+
+    for (target, parent, index) in [
+        (ActionDrop::AppendToRoot, root, 2),
+        (ActionDrop::Before(click), yes, 0),
+        (ActionDrop::After(click), yes, 2),
+        (ActionDrop::AppendToBranch(yes), yes, 3),
+    ] {
+        if target == ActionDrop::AppendToBranch(yes) {
+            rows.toggle_collapsed(yes);
+        }
+        let row = rows.insert_dropped_action(definition, target).unwrap();
+        let inserted = rows.visible[row];
+        assert_eq!(
+            rows.tree.get_node(parent).unwrap().children()[index],
+            inserted
+        );
+        assert_eq!(
+            rows.tree.definition(inserted).unwrap().unwrap().id,
+            definition.id
+        );
+        assert_eq!(rows.selected, [inserted].into());
+    }
+    assert_eq!(rows.tree.get_node(root).unwrap().children()[0], prompt);
+    assert!(!rows.tree.get_node(yes).unwrap().is_collapsed());
+}
+
+#[test]
+fn rightmost_column_fills_available_width_without_saving_it() {
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    rows.column_area_width = px(1000.);
+    assert_eq!(rows.displayed_column_width(3), px(450.));
+
+    rows.update_column_widths(&[px(150.), px(200.), px(230.), px(450.)]);
+    assert_eq!(rows.displayed_column_width(3), px(420.));
+    assert_eq!(rows.collect_column_layout()[3].width, 200.);
+
+    rows.columns.rotate_right(1);
+    assert_eq!(rows.displayed_column_width(0), px(200.));
+    assert_eq!(rows.displayed_column_width(3), px(450.));
+
+    rows.column_area_width = px(600.);
+    assert_eq!(rows.displayed_column_width(3), px(230.));
+    rows.update_column_widths(&[px(200.), px(150.), px(200.), px(280.)]);
+    assert_eq!(rows.collect_column_layout()[3].width, 280.);
+}
+
+#[test]
+fn restores_columns_by_key_and_fills_missing_defaults() {
+    let saved = [
+        ScriptColumnLayout {
+            key: "editor-script-parameters".into(),
+            width: 260.,
+        },
+        ScriptColumnLayout {
+            key: "editor-script-comment".into(),
+            width: 280.,
+        },
+        ScriptColumnLayout {
+            key: "unknown-column".into(),
+            width: 50.,
+        },
+        ScriptColumnLayout {
+            key: "editor-script-comment".into(),
+            width: 100.,
+        },
+        ScriptColumnLayout {
+            key: "editor-script-label".into(),
+            width: f32::NAN,
+        },
+    ];
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &saved);
+    let layout = rows.collect_column_layout();
+    let columns: Vec<_> = layout
+        .iter()
+        .map(|column| (column.key.as_str(), px(column.width)))
+        .collect();
+    assert_eq!(
+        columns,
+        [
+            ("editor-script-parameters", px(260.)),
+            ("editor-script-comment", px(280.)),
+            ("editor-script-label", px(120.)),
+            ("editor-script-type", px(200.)),
+        ]
+    );
+
+    rows.update_column_widths(&[px(320.), px(130.), px(200.), px(230.)]);
+    let layout = rows.collect_column_layout();
+    let mut restored = ActionRows::new(build_sample_tree().unwrap(), &layout);
+    let widths: Vec<_> = restored.columns.iter().map(|(_, width)| *width).collect();
+    assert_eq!(widths, [px(320.), px(130.), px(200.), px(230.)]);
+
+    restored.reset_column_layout();
+    let layout = restored.collect_column_layout();
+    let columns: Vec<_> = layout
+        .iter()
+        .map(|column| (column.key.as_str(), px(column.width)))
+        .collect();
+    assert_eq!(
+        columns,
+        [
+            ("editor-script-label", px(120.)),
+            ("editor-script-type", px(200.)),
+            ("editor-script-parameters", px(230.)),
+            ("editor-script-comment", px(200.)),
+        ]
+    );
+}
+
+#[test]
+fn displays_the_summary_column_using_the_saved_key() {
+    use super::columns::ScriptColumn;
+    use crate::translations::Translations;
+
+    let rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    let click = rows.tree.get_node(rows.visible[2]).unwrap();
+    let branch = rows.tree.get_node(rows.visible[1]).unwrap();
+
+    for (locale, title, preview) in [
+        ("en-US", "Summary", "Left · At (320, 180)"),
+        ("fr-FR", "Résumé", "Gauche · En (320, 180)"),
+    ] {
+        let translations = Translations::load(Some(locale)).unwrap();
+        let column = ScriptColumn::Summary;
+        assert_eq!(translations.text(column.properties().0), title);
+        assert_eq!(
+            column
+                .text(click, &translations)
+                .replace(['\u{2068}', '\u{2069}'], ""),
+            preview
+        );
+        assert!(column.text(branch, &translations).is_empty());
+    }
+}
+
+#[test]
+fn navigate_and_expand_or_collapse_active_row() {
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    let expanded = rows.visible.clone();
+
+    assert_eq!(rows.select_adjacent(true), Some(0));
+    rows.set_active_row_collapsed(true);
+    rows.set_active_row_collapsed(true);
+    assert_eq!(rows.visible, [expanded[0], expanded[5]]);
+
+    rows.set_active_row_collapsed(false);
+    assert_eq!(rows.visible, expanded);
+    assert_eq!(rows.select_adjacent(true), Some(1));
+    assert_eq!(rows.select_adjacent(false), Some(0));
+}
+
+#[test]
+fn bulk_selection_uses_visible_rows_of_the_selected_kind() {
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    let ids = rows.visible.clone();
+
+    rows.select_all();
+    assert_eq!(rows.selected, [ids[0], ids[2], ids[5]].into());
+    rows.clear_selection();
+    assert!(rows.selected.is_empty());
+    assert!(rows.anchor.is_none());
+
+    rows.select(1, false, false);
+    rows.invert_selection();
+    assert_eq!(rows.selected, [ids[3], ids[4]].into());
+    rows.select_all();
+    assert_eq!(rows.selected, [ids[1], ids[3], ids[4]].into());
+
+    rows.clear_selection();
+    rows.toggle_collapsed(ids[1]);
+    rows.invert_selection();
+    assert_eq!(rows.selected, [ids[0], ids[5]].into());
+}
+
+#[test]
+fn modified_clicks_keep_selection_to_one_kind() {
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    let [message_box, yes, click, no, cancel, scroll] = rows.visible.as_slice() else {
+        panic!("unexpected sample rows");
+    };
+    let (message_box, yes, click, no, cancel, scroll) =
+        (*message_box, *yes, *click, *no, *cancel, *scroll);
+
+    rows.select(1, false, false);
+    rows.select(2, true, false);
+    assert_eq!(rows.selected, [yes].into());
+
+    rows.select(4, false, true);
+    assert_eq!(rows.selected, [yes, no, cancel].into());
+
+    rows.select(0, false, false);
+    rows.select(5, false, true);
+    assert_eq!(rows.selected, [message_box, click, scroll].into());
+
+    rows.select(2, true, false);
+    assert_eq!(rows.selected, [message_box, scroll].into());
+    rows.select(2, true, false);
+    rows.toggle_collapsed(yes);
+    assert_eq!(rows.selected, [message_box, scroll].into());
+    assert!(!rows.visible.contains(&click));
+}

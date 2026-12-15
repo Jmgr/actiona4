@@ -9,6 +9,17 @@ use crate::{
     parameters::duration::DurationValue,
 };
 
+enum MoveVisit {
+    Node(NodeId),
+    EndOfChildren(NodeId),
+}
+
+struct MovePosition {
+    target: NodeId,
+    mode: DropMode,
+    actions: Vec<NodeId>,
+}
+
 impl ActionTree {
     fn get_action(&self, node_id: NodeId) -> Result<&ActionInstance, Error> {
         self.get_node(node_id)?
@@ -267,13 +278,14 @@ impl ActionTree {
             return Err(Error::DropNotAllowed);
         }
 
-        let moved = selection_ids.to_vec();
-        let new_parent = match mode {
-            DropMode::AppendChild => target_id,
-            DropMode::Before | DropMode::After => self.get_parent(target_id),
-        };
+        self.relocate_actions(selection_ids, target_id, mode);
+        self.update_rows();
+        Ok(())
+    }
 
-        for &node_id in &moved {
+    // The caller has validated the target and rebuilds the row index after relocating.
+    fn relocate_actions(&mut self, actions: &[NodeId], target_id: NodeId, mode: DropMode) {
+        for &node_id in actions {
             let old_parent = self.get_parent(node_id);
             let siblings = &mut self.map[old_parent].children;
             let index = siblings
@@ -283,34 +295,113 @@ impl ActionTree {
             siblings.remove(index);
         }
 
-        let insert_index = match mode {
-            DropMode::AppendChild => self.map[new_parent].children.len(),
-            DropMode::Before | DropMode::After => {
-                let target_index = self.map[new_parent]
-                    .children
-                    .iter()
-                    .position(|&child| child == target_id)
-                    .expect("target not found in new parent's children");
-                target_index + usize::from(mode == DropMode::After)
-            }
-        };
-
-        {
-            let siblings = &mut self.map[new_parent].children;
-            for (offset, &node_id) in moved.iter().enumerate() {
-                siblings.insert(insert_index + offset, node_id);
-            }
-        }
+        let (new_parent, insert_index) =
+            self.placement(target_id, mode).expect("valid move target");
+        drop(
+            self.map[new_parent]
+                .children
+                .splice(insert_index..insert_index, actions.iter().copied()),
+        );
 
         let new_depth = self.map[new_parent].depth() + 1;
-        for &node_id in &moved {
+        for &node_id in actions {
             self.map[node_id].parent_id = Some(new_parent);
             self.update_subtree_depth(node_id, new_depth);
         }
+    }
 
-        self.update_rows();
+    /// Returns whether any selected action can move to the next visible drop position.
+    #[must_use]
+    pub fn can_move_actions_one_step(&self, selected: &HashSet<NodeId>, down: bool) -> bool {
+        self.plan_action_moves(selected, down).next().is_some()
+    }
 
-        Ok(())
+    /// Moves each group of adjacent selected actions one drop position in visible tree order.
+    /// A selected ancestor carries its entire subtree. Returns whether any actions moved.
+    pub fn move_actions_one_step(&mut self, selected: &HashSet<NodeId>, down: bool) -> bool {
+        let mut moved = false;
+        for (actions, target, mode) in self.plan_action_moves(selected, down) {
+            self.relocate_actions(&actions, target, mode);
+            moved = true;
+        }
+        if moved {
+            self.update_rows();
+        }
+        moved
+    }
+
+    fn plan_action_moves(
+        &self,
+        selected: &HashSet<NodeId>,
+        down: bool,
+    ) -> impl Iterator<Item = (Vec<NodeId>, NodeId, DropMode)> + use<> {
+        let mut positions = self.visible_move_positions(selected);
+        if down {
+            positions.reverse();
+        }
+        let mut positions = positions.into_iter();
+        let mut destination = positions.next();
+        // Start at the leading end so a group can move into a position another group vacates.
+        positions.filter_map(move |mut source| {
+            let movement = destination
+                .as_ref()
+                .filter(|position| position.actions.is_empty() && !source.actions.is_empty())
+                .map(|position| {
+                    (
+                        mem::take(&mut source.actions),
+                        position.target,
+                        position.mode,
+                    )
+                });
+            destination = Some(source);
+            movement
+        })
+    }
+
+    fn visible_move_positions(&self, selected: &HashSet<NodeId>) -> Vec<MovePosition> {
+        if selected.is_empty()
+            || !selected
+                .iter()
+                .all(|&id| self.get_node(id).is_ok_and(Node::can_be_moved))
+        {
+            return Vec::new();
+        }
+
+        // Enumerate drop positions as if the selected subtrees were removed.
+        // Consecutive selected siblings then occupy the same position.
+        let mut positions = Vec::new();
+        let mut actions = Vec::new();
+        let mut stack = vec![MoveVisit::Node(self.root)];
+        while let Some(visit) = stack.pop() {
+            match visit {
+                MoveVisit::Node(id) => {
+                    if selected.contains(&id) {
+                        actions.push(id);
+                        continue;
+                    }
+                    let node = &self.map[id];
+                    if node.is_action() {
+                        positions.push(MovePosition {
+                            target: id,
+                            mode: DropMode::Before,
+                            actions: mem::take(&mut actions),
+                        });
+                    }
+                    if node.is_root() || !node.is_collapsed() {
+                        if node.can_have_children() {
+                            stack.push(MoveVisit::EndOfChildren(id));
+                        }
+                        stack.extend(node.children.iter().rev().copied().map(MoveVisit::Node));
+                    }
+                }
+                MoveVisit::EndOfChildren(id) => positions.push(MovePosition {
+                    target: id,
+                    mode: DropMode::AppendChild,
+                    actions: mem::take(&mut actions),
+                }),
+            }
+        }
+        positions
     }
 
     pub fn copy_subtrees(&self, selection_ids: &[NodeId]) -> Result<ClipboardTree, Error> {

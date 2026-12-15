@@ -16,11 +16,13 @@ use tokio::sync::oneshot;
 
 use crate::{
     editor::Editor,
-    settings::{EditorConfig, EditorSettingsSaver},
+    settings::{EditorConfig, EditorSettingsSaver, ScriptColumnLayout},
     theme::ThemePreference,
     translations::Translations,
 };
 
+mod action_drag_preview;
+mod action_icons;
 mod action_list;
 mod editor;
 mod menubar;
@@ -78,13 +80,19 @@ fn restore_x11_position(window: &Window, bounds: Bounds<Pixels>) -> Result<()> {
     Ok(())
 }
 
+struct WindowState {
+    bounds: WindowBounds,
+    script_columns: Vec<ScriptColumnLayout>,
+}
+
 fn run(
     cx: &mut App,
-    output_bounds: Rc<Cell<Option<WindowBounds>>>,
+    output_state: Rc<Cell<Option<WindowState>>>,
     input_bounds: Option<WindowBounds>,
+    script_columns: Vec<ScriptColumnLayout>,
     settings_saver: EditorSettingsSaver,
 ) -> Result<()> {
-    let local_output_bounds = output_bounds.clone();
+    let close_state = output_state.clone();
     let (window, editor) = gpui_kit::open_window(
         WindowOptions {
             window_bounds: input_bounds,
@@ -125,7 +133,7 @@ fn run(
                 })
                 .detach();
 
-            let editor = cx.new(|cx| Editor::new(window, cx, settings_saver));
+            let editor = cx.new(|cx| Editor::new(window, cx, settings_saver, &script_columns));
             let close_editor = editor.clone();
             window.on_window_should_close(cx, move |window, cx| {
                 if !close_editor.update(cx, |editor, cx| editor.confirm_close(window, cx)) {
@@ -133,7 +141,10 @@ fn run(
                 }
 
                 Editor::close_settings(&close_editor, window, cx);
-                local_output_bounds.set(Some(window.window_bounds()));
+                close_state.set(Some(WindowState {
+                    bounds: window.window_bounds(),
+                    script_columns: close_editor.read(cx).collect_script_column_layout(cx),
+                }));
                 true
             });
 
@@ -144,11 +155,14 @@ fn run(
 
     // App-wide quit can bypass the window's close callback.
     cx.on_app_quit(move |cx| {
-        if let Ok(bounds) = window.update(cx, |_, window, cx| {
+        if let Ok(state) = window.update(cx, |_, window, cx| {
             Editor::close_settings(&editor, window, cx);
-            window.window_bounds()
+            WindowState {
+                bounds: window.window_bounds(),
+                script_columns: editor.read(cx).collect_script_column_layout(cx),
+            }
         }) {
-            output_bounds.set(Some(bounds));
+            output_state.set(Some(state));
         }
         ready(())
     })
@@ -161,16 +175,18 @@ fn main() -> Result<()> {
     let _guard = setup_crash_reporting(built_info::PKG_NAME)?;
 
     let config = block_on(Compat::new(EditorConfig::load()))?;
-    let window_bounds = config.state.with(|state| state.window_bounds);
+    let (window_bounds, script_columns) = config
+        .state
+        .with(|state| (state.window_bounds, state.script_columns.clone()));
 
     let (startup_tx, mut startup_rx) = oneshot::channel::<Result<()>>();
-    let output_window_bounds = Rc::new(Cell::new(None));
+    let output_state = Rc::new(Cell::new(None));
 
     let translations = config
         .editor
         .with(|settings| Translations::load(settings.language.as_deref()))?;
 
-    let local_output_window_bounds = output_window_bounds.clone();
+    let local_output_state = output_state.clone();
     let settings_saver = EditorSettingsSaver::new(config.editor, config.common);
     let window_settings_saver = settings_saver.clone();
     application().with_assets(AllAssets).run(move |cx| {
@@ -180,8 +196,9 @@ fn main() -> Result<()> {
 
         let result = run(
             cx,
-            local_output_window_bounds,
+            local_output_state,
             window_bounds.map(WindowBounds::from),
+            script_columns,
             window_settings_saver,
         );
 
@@ -195,10 +212,13 @@ fn main() -> Result<()> {
     startup_rx.try_recv()??;
     block_on(Compat::new(async {
         settings_saver.finish().await;
-        if let Some(bounds) = output_window_bounds.get() {
+        if let Some(window_state) = output_state.take() {
             config
                 .state
-                .with_mut(|state| state.window_bounds = Some(bounds.into()))
+                .with_mut(|state| {
+                    state.window_bounds = Some(window_state.bounds.into());
+                    state.script_columns = window_state.script_columns;
+                })
                 .await?;
         }
         Ok(())

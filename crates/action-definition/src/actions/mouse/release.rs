@@ -1,7 +1,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, MouseButton, ParameterAvailability, action},
+    TranslationKey,
+    actions::{
+        ActionBranches, ActionSummary, MouseButton, ParameterAvailability, SummaryFormatter, action,
+    },
+    parameters::ParameterSummary,
     scriptable::Scriptable,
 };
 
@@ -11,6 +15,15 @@ use crate::{
 pub struct Release {
     #[parameter]
     pub button: Scriptable<Option<MouseButton>>,
+}
+
+impl ActionSummary for Release {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        self.button.summarize(format, |button| match button {
+            Some(button) => button.parameter_summary(format),
+            None => format.resolve(TranslationKey::new("summary-last-button")),
+        })
+    }
 }
 
 impl ActionBranches for Release {}

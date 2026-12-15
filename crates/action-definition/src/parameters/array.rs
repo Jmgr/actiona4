@@ -3,6 +3,9 @@ use macros::Parameter;
 use serde::{Deserialize, Serialize};
 
 /// A JavaScript expression that must evaluate to an array.
+use super::ParameterSummary;
+use crate::actions::SummaryFormatter;
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(transparent)]
 pub struct Array(String);
@@ -33,6 +36,12 @@ impl From<String> for Array {
 impl From<&str> for Array {
     fn from(source: &str) -> Self {
         Self::new(source)
+    }
+}
+
+impl ParameterSummary for Array {
+    fn parameter_summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        format.expression(self.inner())
     }
 }
 

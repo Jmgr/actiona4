@@ -1,6 +1,7 @@
 use action_definition::{actions::WaitForClipboardChanged, post_run::PostRun};
-use actiona_core::api::clipboard::{ClipboardMode, WaitForChangedOptions};
+use actiona_core::api::clipboard::WaitForChangedOptions;
 
+use super::to_core_mode;
 use crate::{
     ExecutionContext, PreparedWait, ResolveParam, RunError, Runnable, Waitable, run_prepared_wait,
 };
@@ -8,14 +9,10 @@ use crate::{
 impl Waitable for WaitForClipboardChanged {
     async fn prepare(&self, context: &ExecutionContext) -> Result<PreparedWait, RunError> {
         let check_interval = self.check_interval.resolve(context).await?;
-        let selection = self.selection.resolve(context).await?;
+        let mode = to_core_mode(self.mode.resolve(context).await?);
         let clipboard = context.runtime.clipboard();
         let options = WaitForChangedOptions {
-            mode: Some(if selection {
-                ClipboardMode::Selection
-            } else {
-                ClipboardMode::Clipboard
-            }),
+            mode: Some(mode),
             interval: check_interval.into(),
         };
 

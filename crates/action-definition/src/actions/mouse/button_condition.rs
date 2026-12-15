@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, MouseButton, ParameterAvailability, action},
+    actions::{
+        ActionBranches, ActionSummary, MouseButton, ParameterAvailability, SummaryFormatter, action,
+    },
+    parameters::ParameterSummary,
     scriptable::Scriptable,
     tree::BranchKind,
 };
@@ -12,6 +15,12 @@ use crate::{
 pub struct ButtonCondition {
     #[parameter(translation = "action-click-button")]
     pub button: Scriptable<MouseButton>,
+}
+
+impl ActionSummary for ButtonCondition {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        self.button.parameter_summary(format)
+    }
 }
 
 impl ActionBranches for ButtonCondition {

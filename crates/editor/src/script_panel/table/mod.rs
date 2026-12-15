@@ -1,0 +1,162 @@
+mod columns;
+mod delegate;
+mod metadata;
+mod selection;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashSet;
+
+use action_definition::{
+    actions::{ActionDefinition, WithDefinition as _},
+    tree::{ActionTree, Error, NodeId},
+};
+use gpui_kit::{App, Pixels, SharedString, component::Icon};
+
+use self::{
+    columns::{ScriptColumn, localized_action_name},
+    metadata::MetadataEditor,
+};
+use super::action_drop::ActionDrop;
+use crate::{
+    action_icons::create_action_icon, settings::ScriptColumnLayout, translations::Translations,
+};
+
+pub(super) struct ActionRows {
+    tree: ActionTree,
+    visible: Vec<NodeId>,
+    columns: Vec<(ScriptColumn, Pixels)>,
+    column_area_width: Pixels,
+    selected: HashSet<NodeId>,
+    metadata_editor: Option<MetadataEditor>,
+    // Starting point for Shift-click ranges and Up/Down navigation. If absent,
+    // use the first selected row in display order, if any.
+    anchor: Option<NodeId>,
+}
+
+impl ActionRows {
+    pub(super) fn new(tree: ActionTree, saved_columns: &[ScriptColumnLayout]) -> Self {
+        let visible = tree.visible_rows();
+        Self {
+            tree,
+            visible,
+            columns: ScriptColumn::restore_layout(saved_columns),
+            column_area_width: Pixels::ZERO,
+            selected: HashSet::new(),
+            metadata_editor: None,
+            anchor: None,
+        }
+    }
+
+    fn can_drag_row(&self, id: NodeId) -> bool {
+        let node = self.tree.get_node(id).expect("visible node exists");
+        node.is_action()
+            || !node.children().is_empty()
+            || self.selected.contains(&id)
+                && self.selected.iter().any(|&selected| {
+                    self.tree
+                        .get_node(selected)
+                        .is_ok_and(|branch| !branch.children().is_empty())
+                })
+    }
+
+    pub(super) fn drag_actions(&self, id: NodeId) -> Vec<NodeId> {
+        let candidates = if self.selected.contains(&id) {
+            self.selected.iter().copied().collect()
+        } else {
+            vec![id]
+        };
+        let mut actions = HashSet::new();
+        for id in candidates {
+            if let Ok(node) = self.tree.get_node(id) {
+                if node.is_action() {
+                    actions.insert(id);
+                } else if node.is_branch() {
+                    actions.extend(node.children());
+                }
+            }
+        }
+
+        self.top_level_actions(&actions)
+    }
+
+    fn top_level_actions(&self, actions: &HashSet<NodeId>) -> Vec<NodeId> {
+        // Moving, copying, or deleting an action already includes its subtree.
+        let mut sources: Vec<_> = actions
+            .iter()
+            .copied()
+            .filter(|&id| {
+                !self
+                    .tree
+                    .ancestors(id)
+                    .any(|ancestor| actions.contains(&ancestor))
+            })
+            .collect();
+        sources.sort_unstable_by_key(|&id| self.tree.node_row(id).expect("action has a row"));
+        sources
+    }
+
+    pub(super) fn accepts_action_drop(&self, sources: &[NodeId], target: ActionDrop) -> bool {
+        target.accepts_existing(&self.tree, sources)
+    }
+
+    pub(super) fn describe_dragged_action(
+        &self,
+        id: NodeId,
+        cx: &App,
+    ) -> Option<(Icon, SharedString)> {
+        let node = self.tree.get_node(id).ok()?;
+        let definition = node.payload().try_as_action_ref()?.definition();
+        let name = localized_action_name(definition, cx.global::<Translations>());
+        let name = match node.label() {
+            Some(label) => format!("{name} · {label}").into(),
+            None => name,
+        };
+        Some((create_action_icon(definition, cx), name))
+    }
+
+    pub(super) fn drop_existing_actions(
+        &mut self,
+        sources: &[NodeId],
+        target: ActionDrop,
+        copy: bool,
+    ) -> Result<usize, Error> {
+        if !self.accepts_action_drop(sources, target) {
+            return Err(Error::DropNotAllowed);
+        }
+        let (id, mode) = target.placement(&self.tree);
+        if copy {
+            let clipboard = self.tree.copy_subtrees(sources)?;
+            let inserted = self.tree.paste_subtrees(&clipboard, id, mode)?;
+            self.reveal_dropped_actions(target, &inserted)
+        } else {
+            self.tree.move_nodes(sources, id, mode)?;
+            self.reveal_dropped_actions(target, sources)
+        }
+    }
+
+    pub(super) fn insert_dropped_action(
+        &mut self,
+        definition: &ActionDefinition,
+        target: ActionDrop,
+    ) -> Result<usize, Error> {
+        let (id, mode) = target.placement(&self.tree);
+        let inserted = self.tree.place_new_action(definition, id, mode)?;
+        self.reveal_dropped_actions(target, &[inserted])
+    }
+
+    fn reveal_dropped_actions(
+        &mut self,
+        target: ActionDrop,
+        inserted: &[NodeId],
+    ) -> Result<usize, Error> {
+        if let ActionDrop::AppendToBranch(branch) = target {
+            self.tree.set_node_collapsed(branch, false)?;
+        }
+        self.visible = self.tree.visible_rows();
+        self.selected = inserted.iter().copied().collect();
+        self.anchor = inserted.first().copied();
+        Ok(self.find_anchor_row().expect("dropped action is visible"))
+    }
+}

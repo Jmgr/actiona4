@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, action},
     tree::BranchKind,
 };
 
@@ -15,6 +15,8 @@ use crate::{
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[allow(clippy::empty_structs_with_brackets)]
 pub struct Loop {}
+
+impl ActionSummary for Loop {}
 
 impl ActionBranches for Loop {
     fn action_branches(&self) -> Vec<BranchKind> {

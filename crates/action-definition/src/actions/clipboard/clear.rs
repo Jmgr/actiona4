@@ -1,11 +1,9 @@
-use macros::ActionEnum;
 use serde::{Deserialize, Serialize};
 
+use super::ClipboardMode;
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
-    parameters::{Param, label::Label, source_code::SourceCode},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
     scriptable::Scriptable,
-    tree::BranchKind,
 };
 
 /// Clears the system clipboard or Linux selection clipboard.
@@ -13,7 +11,13 @@ use crate::{
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct ClearClipboard {
     #[parameter(only = Linux)]
-    pub selection: Scriptable<bool>,
+    pub mode: Scriptable<ClipboardMode>,
+}
+
+impl ActionSummary for ClearClipboard {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        super::summarize_mode(format, &self.mode)
+    }
 }
 
 impl ActionBranches for ClearClipboard {}

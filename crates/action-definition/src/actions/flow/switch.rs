@@ -3,9 +3,9 @@ use std::iter;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
     parameters::{
-        Param,
+        Param, ParameterSummary,
         labelled_branches::{self, LabelledBranch, LabelledBranches},
         value::Value,
     },
@@ -21,6 +21,12 @@ pub struct Switch {
 
     #[parameter]
     pub cases: LabelledBranches,
+}
+
+impl ActionSummary for Switch {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        self.value.parameter_summary(format)
+    }
 }
 
 impl ActionBranches for Switch {

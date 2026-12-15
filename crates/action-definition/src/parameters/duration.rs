@@ -12,6 +12,9 @@ use serde::{
     de::{self, MapAccess, Visitor},
 };
 
+use super::ParameterSummary;
+use crate::actions::SummaryFormatter;
+
 #[derive(Clone, Copy, Debug, Default, Deref, Eq, Ord, PartialEq, PartialOrd)]
 pub struct DurationValue(Duration);
 
@@ -158,6 +161,12 @@ where
 {
     Duration::try_from_secs_f64(milliseconds / 1_000.0)
         .map_err(|_| E::custom("duration number must be finite and greater than or equal to 0"))
+}
+
+impl ParameterSummary for DurationValue {
+    fn parameter_summary(&self, _format: &SummaryFormatter<'_>) -> Option<String> {
+        Some(self.to_string())
+    }
 }
 
 #[derive(ConstDefault, Debug, Parameter)]

@@ -1,44 +1,58 @@
 use std::{collections::HashMap, rc::Rc};
 
-use action_definition::actions::{ACTION_DEFINITIONS, ActionCategory, ActionEffect};
-use convert_case::{Case, Casing};
+use action_definition::actions::{ACTION_DEFINITIONS, ActionCategory, ActionDefinition};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, Hsla, IntoElement, ParentElement, Render, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window,
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement, Pixels, Point, Render,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
     assets::IconName,
     base::StyledExt,
     component::{
-        ActiveTheme as _, Icon, amber, blue,
+        ActiveTheme as _, Icon,
         input::{Input, InputState},
         list::ListItem,
-        red, slate, teal,
         tree::{Tree, TreeEntry, TreeState},
-        violet,
     },
     div,
     prelude::FluentBuilder as _,
 };
-use icons::common::IconType;
 use strum::IntoEnumIterator;
 
 use super::items::category_id;
+use crate::{
+    action_drag_preview::place_action_drag_preview,
+    action_icons::{create_action_icon, to_gpui_icon},
+};
 
 #[derive(Clone)]
-struct DraggedAction {
-    #[expect(dead_code, reason = "Reserved for the script drop handler")]
-    id: SharedString,
+pub struct DraggedAction {
+    pub definition: &'static ActionDefinition,
     icon: Icon,
     label: SharedString,
 }
 
-impl Render for DraggedAction {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
+struct NewActionDragPreview {
+    offset: Point<Pixels>,
+    action: DraggedAction,
+}
+
+impl Render for NewActionDragPreview {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let preview = div()
             .h_flex()
             .gap_2()
+            .px_2()
+            .py_1()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .text_color(theme.popover_foreground)
             .text_sm()
-            .child(self.icon.clone())
-            .child(self.label.clone())
+            .child(self.action.icon.clone().size_4())
+            .child(self.action.label.clone())
+            .child(Icon::new(IconName::Plus).size_4());
+        place_action_drag_preview(preview, self.offset, true)
     }
 }
 
@@ -55,8 +69,9 @@ impl ActionList {
         icons: Rc<ActionListIcons>,
     ) -> Self {
         Self {
-            tree: Tree::new(tree, move |_, entry, _, _, cx| {
+            tree: Tree::new(tree, move |index, entry, _, _, cx| {
                 render_row(entry, &icons, cx)
+                    .when(index % 2 == 1, |row| row.bg(cx.theme().tokens.list_even))
             }),
             search: Input::new(filter),
         }
@@ -83,6 +98,7 @@ impl RenderOnce for ActionList {
 fn render_row(entry: &TreeEntry, icons: &ActionListIcons, cx: &App) -> ListItem {
     let item = entry.item();
     let is_category = entry.is_folder();
+    let definition = (!is_category).then(|| icons.get_action_definition(item.id.as_str()));
     let chevron = is_category.then(|| {
         Icon::new(if entry.is_expanded() {
             IconName::ChevronDown
@@ -90,14 +106,14 @@ fn render_row(entry: &TreeEntry, icons: &ActionListIcons, cx: &App) -> ListItem 
             IconName::ChevronRight
         })
     });
-    let icon = if is_category {
+    let icon = if let Some(definition) = definition {
+        create_action_icon(definition, cx)
+    } else {
         icons
             .categories
             .get(item.id.as_str())
             .unwrap_or_else(|| panic!("category icon: {}", item.id))
             .clone()
-    } else {
-        icons.action_icon(item.id.as_str(), cx)
     };
 
     ListItem::new(item.id.clone())
@@ -106,16 +122,24 @@ fn render_row(entry: &TreeEntry, icons: &ActionListIcons, cx: &App) -> ListItem 
         .px_2()
         .text_sm()
         .when(is_category, |row| row.font_medium())
-        .when(!is_category && !entry.is_disabled(), |row| {
-            row.on_drag(
-                DraggedAction {
-                    id: item.id.clone(),
-                    icon: icon.clone(),
-                    label: item.label.clone(),
-                },
-                |action, _, _, cx| cx.new(|_| action.clone()),
-            )
-        })
+        .when_some(
+            definition.filter(|_| !entry.is_disabled()),
+            |row, definition| {
+                row.on_drag(
+                    DraggedAction {
+                        definition,
+                        icon: icon.clone(),
+                        label: item.label.clone(),
+                    },
+                    |action, offset, _, cx| {
+                        cx.new(|_| NewActionDragPreview {
+                            offset,
+                            action: action.clone(),
+                        })
+                    },
+                )
+            },
+        )
         .child(
             div()
                 .h_flex()
@@ -128,17 +152,17 @@ fn render_row(entry: &TreeEntry, icons: &ActionListIcons, cx: &App) -> ListItem 
 
 pub(super) struct ActionListIcons {
     categories: HashMap<String, Icon>,
-    actions: HashMap<&'static str, (Icon, ActionEffect)>,
+    actions: HashMap<&'static str, &'static ActionDefinition>,
 }
 
 impl ActionListIcons {
     pub(super) fn new() -> Self {
         let categories = ActionCategory::iter()
-            .map(|category| (category_id(category), category.icon().to_gpui_icon()))
+            .map(|category| (category_id(category), to_gpui_icon(category.icon())))
             .collect();
         let actions = ACTION_DEFINITIONS
             .iter()
-            .map(|action| (action.id, (action.icon.to_gpui_icon(), action.effect)))
+            .map(|action| (action.id, action))
             .collect();
 
         Self {
@@ -147,60 +171,10 @@ impl ActionListIcons {
         }
     }
 
-    fn action_icon(&self, id: &str, cx: &App) -> Icon {
-        let (icon, effect) = self
-            .actions
+    fn get_action_definition(&self, id: &str) -> &'static ActionDefinition {
+        self.actions
             .get(id)
-            .unwrap_or_else(|| panic!("action icon: {id}"));
-        icon.clone().text_color(action_effect_color(*effect, cx))
-    }
-}
-
-fn action_effect_color(effect: ActionEffect, cx: &App) -> Hsla {
-    let shade = if cx.theme().is_dark() { 300 } else { 700 };
-    match effect {
-        ActionEffect::ReadState => blue(shade),
-        ActionEffect::ChangeState => amber(shade),
-        ActionEffect::TransformData => teal(shade),
-        ActionEffect::ControlFlow => violet(shade),
-        ActionEffect::ExternalSystem => slate(shade),
-        ActionEffect::Destructive => red(shade),
-    }
-}
-
-trait ToGpuiIcon {
-    fn to_gpui_icon(&self) -> Icon;
-}
-
-impl ToGpuiIcon for IconType {
-    fn to_gpui_icon(&self) -> Icon {
-        Icon::default().path(gpui_icon_path(*self))
-    }
-}
-
-fn gpui_icon_path(icon: IconType) -> String {
-    let name = icon.to_case(Case::Kebab);
-    format!("icons/{name}.svg")
-}
-
-#[cfg(test)]
-mod tests {
-    use gpui_kit::{AssetSource as _, assets::AllAssets};
-
-    use super::*;
-
-    #[test]
-    fn action_and_category_icons_resolve_from_bundled_assets() {
-        let icons = ACTION_DEFINITIONS
-            .iter()
-            .map(|action| action.icon)
-            .chain(ActionCategory::iter().map(|category| category.icon()));
-        for icon in icons {
-            let path = gpui_icon_path(icon);
-            assert!(
-                AllAssets.load(&path).is_ok_and(|asset| asset.is_some()),
-                "missing icon {icon:?} at {path}"
-            );
-        }
+            .copied()
+            .unwrap_or_else(|| panic!("action definition: {id}"))
     }
 }

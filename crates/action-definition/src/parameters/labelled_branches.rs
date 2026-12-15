@@ -4,9 +4,10 @@ use const_default::ConstDefault;
 use macros::Parameter;
 use serde::{Deserialize, Serialize};
 
-use crate::parameters::{Param, value::Value};
-
 /// A named branch together with the value that selects it.
+use crate::actions::SummaryFormatter;
+use crate::parameters::{Param, ParameterSummary, value::Value};
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct LabelledBranch {
     pub name: String,
@@ -61,6 +62,12 @@ impl Deref for LabelledBranches {
 impl DerefMut for LabelledBranches {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
+    }
+}
+
+impl ParameterSummary for LabelledBranches {
+    fn parameter_summary(&self, _format: &SummaryFormatter<'_>) -> Option<String> {
+        None
     }
 }
 

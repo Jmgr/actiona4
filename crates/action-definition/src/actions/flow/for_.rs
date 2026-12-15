@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
     parameters::{Param, variable::Variable},
     scriptable::Scriptable,
     tree::BranchKind,
@@ -29,6 +29,13 @@ impl Default for For {
             count: Param::default(),
             index_variable: Variable::new("i").into(),
         }
+    }
+}
+
+impl ActionSummary for For {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        self.count
+            .summarize(format, |count| format.value("summary-repeat-count", *count))
     }
 }
 

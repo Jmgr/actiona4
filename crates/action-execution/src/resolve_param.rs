@@ -482,7 +482,10 @@ mod tests {
     use std::sync::Arc;
 
     use action_definition::{
-        actions::mouse::click::Click,
+        actions::{
+            clipboard::{ClearClipboard, ClipboardMode},
+            mouse::click::Click,
+        },
         parameters::{Param, ParamName, ParamSpec, ParameterKind, text::TextParameter},
         scriptable::Scriptable,
     };
@@ -569,6 +572,46 @@ mod tests {
         .expect("runtime should run parameter resolution test");
 
         result.lock().take().expect("test should resolve parameter")
+    }
+
+    #[tokio::test]
+    async fn resolves_static_and_scripted_clipboard_modes() {
+        let platform =
+            RuntimePlatformSetup::new(false).expect("RuntimePlatformSetup::new should succeed");
+
+        Runtime::run(
+            platform,
+            |runtime, script_engine| async move {
+                let context =
+                    ExecutionContext::new(CancellationToken::new(), runtime, script_engine);
+                let mut action = ClearClipboard::default();
+                assert_eq!(
+                    action.mode.resolve(&context).await?,
+                    ClipboardMode::Clipboard,
+                );
+
+                action.mode = Scriptable::new_static(ClipboardMode::Selection).into();
+                assert_eq!(
+                    action.mode.resolve(&context).await?,
+                    ClipboardMode::Selection
+                );
+
+                action.mode = Scriptable::new_script("ClipboardMode.Clipboard").into();
+                assert_eq!(
+                    action.mode.resolve(&context).await?,
+                    ClipboardMode::Clipboard,
+                );
+                Ok(())
+            },
+            RuntimeOptions {
+                install_ctrl_c_handler: false,
+                show_tray_icon: false,
+                discover_extensions: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("runtime should resolve clipboard modes");
     }
 
     #[tokio::test]

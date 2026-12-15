@@ -1,11 +1,10 @@
-use macros::ActionEnum;
 use serde::{Deserialize, Serialize};
 
+use super::ClipboardMode;
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
-    parameters::{Param, label::Label, source_code::SourceCode, variable::Variable},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
+    parameters::{ParameterSummary, variable::Variable},
     scriptable::Scriptable,
-    tree::BranchKind,
 };
 
 /// Stores clipboard text in a script variable.
@@ -16,7 +15,16 @@ pub struct GetClipboardText {
     pub result: Variable,
 
     #[parameter(only = Linux)]
-    pub selection: Scriptable<bool>,
+    pub mode: Scriptable<ClipboardMode>,
+}
+
+impl ActionSummary for GetClipboardText {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        format.join([
+            format.label("summary-destination", self.result.parameter_summary(format)),
+            super::summarize_mode(format, &self.mode),
+        ])
+    }
 }
 
 impl ActionBranches for GetClipboardText {}

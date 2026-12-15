@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 use types::Point;
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
-    parameters::duration::DurationValue,
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
+    parameters::{ParameterSummary, duration::DurationValue},
     scriptable::Scriptable,
 };
 
@@ -40,6 +40,19 @@ pub struct Click {
 
     #[parameter]
     pub duration: Scriptable<Option<DurationValue>>,
+}
+
+impl ActionSummary for Click {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        let count = self.amount.summarize(format, |amount| {
+            format.value("summary-click-count", amount.as_ref()?.to_string())
+        });
+        format.join([
+            self.button.parameter_summary(format),
+            super::summarize_position(format, &self.position, Some(&self.relative_position)),
+            count,
+        ])
+    }
 }
 
 impl ActionBranches for Click {}

@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
-    parameters::{Param, duration::DurationValue},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
+    parameters::{Param, ParameterSummary, duration::DurationValue},
     post_run::PostRun,
     scriptable::Scriptable,
     tree::BranchKind,
@@ -29,6 +29,15 @@ impl Default for Test {
             duration: Param::default(),
             post_run: PostRun::default(),
         }
+    }
+}
+
+impl ActionSummary for Test {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        let chance = self.percent.summarize(format, |percent| {
+            format.value("summary-percent", percent.to_string())
+        });
+        format.join([chance, self.duration.parameter_summary(format)])
     }
 }
 

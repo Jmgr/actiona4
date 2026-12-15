@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
-    parameters::{Param, array::Array, variable::Variable},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
+    parameters::{Param, ParameterSummary, array::Array, variable::Variable},
 };
 
 /// Stores one randomly selected item from an array.
@@ -22,6 +22,15 @@ impl Default for RandomItem {
             array: Param::default(),
             result: Variable::new("random_item").into(),
         }
+    }
+}
+
+impl ActionSummary for RandomItem {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        format.join([
+            self.array.parameter_summary(format),
+            format.label("summary-destination", self.result.parameter_summary(format)),
+        ])
     }
 }
 

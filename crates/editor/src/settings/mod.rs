@@ -157,6 +157,13 @@ where
 pub struct EditorState {
     pub recent_files: Vec<PathBuf>,
     pub window_bounds: Option<WindowBounds>,
+    pub script_columns: Vec<ScriptColumnLayout>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ScriptColumnLayout {
+    pub key: String,
+    pub width: f32,
 }
 
 impl EditorState {

@@ -1,11 +1,10 @@
-use macros::ActionEnum;
 use serde::{Deserialize, Serialize};
 
+use super::ClipboardMode;
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
-    parameters::{Param, label::Label, source_code::SourceCode},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
+    parameters::ParameterSummary,
     scriptable::Scriptable,
-    tree::BranchKind,
 };
 
 /// Replaces the clipboard contents with text.
@@ -16,7 +15,16 @@ pub struct SetClipboardText {
     pub text: Scriptable<String>,
 
     #[parameter(only = Linux)]
-    pub selection: Scriptable<bool>,
+    pub mode: Scriptable<ClipboardMode>,
+}
+
+impl ActionSummary for SetClipboardText {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        format.join([
+            self.text.parameter_summary(format),
+            super::summarize_mode(format, &self.mode),
+        ])
+    }
 }
 
 impl ActionBranches for SetClipboardText {}

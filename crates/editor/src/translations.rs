@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use action_definition::TranslationKey;
 use color_eyre::{Result, eyre::eyre};
-use fluent::{FluentBundle, FluentResource};
+use fluent::{FluentArgs, FluentBundle, FluentResource};
 use fluent_langneg::{NegotiationStrategy, negotiate_languages};
 use gpui_kit::{Global, SharedString};
 use unic_langid::{LanguageIdentifier, langid};
@@ -112,10 +112,18 @@ impl Translations {
     }
 
     pub fn resolve(&self, key: TranslationKey) -> Option<Cow<'_, str>> {
+        self.resolve_with_args(key, None)
+    }
+
+    pub fn resolve_with_args(
+        &self,
+        key: TranslationKey,
+        args: Option<&FluentArgs<'_>>,
+    ) -> Option<Cow<'_, str>> {
         self.localized
             .as_ref()
-            .and_then(|bundle| key.resolve(bundle))
-            .or_else(|| key.resolve(&self.fallback))
+            .and_then(|bundle| key.resolve_with_args(bundle, args))
+            .or_else(|| key.resolve_with_args(&self.fallback, args))
     }
 
     pub fn text(&self, message: &'static str) -> SharedString {
@@ -127,6 +135,7 @@ impl Translations {
 #[cfg(test)]
 mod tests {
     use action_definition::TranslationKey;
+    use fluent::FluentArgs;
     use unic_langid::langid;
 
     use super::{BUNDLED_LOCALES, Locale, Translations, select_locale};
@@ -185,6 +194,27 @@ mod tests {
         let access_key = TranslationKey::with_attribute("editor-menu-file", "accesskey");
         assert_eq!(translations.resolve(label).as_deref(), Some("Fichier"));
         assert_eq!(translations.resolve(access_key).as_deref(), Some("F"));
+    }
+
+    #[test]
+    fn falls_back_when_a_summary_fragment_has_a_formatting_error() {
+        let partial_french = Locale {
+            id: FRENCH.id.clone(),
+            actions: "summary-offset = Décalage { $wrong }",
+            ..FRENCH
+        };
+        let translations = Translations::from_locale(&partial_french, &BUNDLED_LOCALES[0])
+            .expect("load partial French and bundled English");
+        let args = FluentArgs::from_iter([("value", "(10, 20)")]);
+        let key = TranslationKey::new("summary-offset");
+        let text = translations
+            .resolve_with_args(key, Some(&args))
+            .expect("English fallback");
+        assert_eq!(
+            text.replace(['\u{2068}', '\u{2069}'], ""),
+            "Offset (10, 20)"
+        );
+        assert_eq!(translations.resolve(key), None);
     }
 
     #[test]

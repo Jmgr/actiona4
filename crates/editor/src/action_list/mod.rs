@@ -14,6 +14,7 @@ use gpui_kit::{
     div,
 };
 
+pub use self::view::DraggedAction;
 use self::{
     items::action_items,
     view::{ActionList, ActionListIcons},

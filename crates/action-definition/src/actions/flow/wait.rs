@@ -2,8 +2,9 @@ use macros::ActionEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
-    parameters::duration::DurationValue,
+    TranslationKey,
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
+    parameters::{ParameterSummary, duration::DurationValue, enumeration::EnumParameterValue},
     post_run::PostRun,
     scriptable::Scriptable,
     tree::BranchKind,
@@ -45,6 +46,25 @@ impl Default for Wait {
                 value: WaitUnit::Milliseconds,
             }
             .into(),
+        }
+    }
+}
+
+impl ActionSummary for Wait {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        let amount = self.duration.parameter_summary(format);
+        let unit = self.unit.summarize(format, |unit| {
+            format.resolve(TranslationKey::with_attribute(
+                "summary-wait-unit",
+                unit.variant().id,
+            ))
+        });
+        match (amount, unit) {
+            (Some(amount), Some(unit)) => format.format(
+                "summary-duration",
+                [("amount", amount.into()), ("unit", unit.into())],
+            ),
+            (amount, unit) => amount.or(unit),
         }
     }
 }

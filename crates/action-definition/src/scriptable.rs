@@ -3,6 +3,8 @@ use std::fmt::{self, Display};
 use serde::{Deserialize, Serialize};
 use strum::EnumIs;
 
+use crate::{actions::SummaryFormatter, parameters::ParameterSummary};
+
 #[derive(Clone, Debug, Deserialize, EnumIs, Serialize)]
 #[serde(tag = "mode", rename_all = "camelCase")]
 pub enum Scriptable<T> {
@@ -27,7 +29,24 @@ impl<T: Display> Display for Scriptable<T> {
     }
 }
 
+impl<T: ParameterSummary> ParameterSummary for Scriptable<T> {
+    fn parameter_summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        self.summarize(format, |value| value.parameter_summary(format))
+    }
+}
+
 impl<T> Scriptable<T> {
+    pub(crate) fn summarize(
+        &self,
+        format: &SummaryFormatter<'_>,
+        literal: impl FnOnce(&T) -> Option<String>,
+    ) -> Option<String> {
+        match self {
+            Self::Static { value } => literal(value),
+            Self::Script { source } => format.expression(source),
+        }
+    }
+
     pub fn new_static(value: impl Into<T>) -> Self {
         Self::Static {
             value: value.into(),

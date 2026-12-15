@@ -2,7 +2,10 @@ use macros::{ActionEnum, action};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, MouseButton, ParameterAvailability},
+    actions::{
+        ActionBranches, ActionSummary, MouseButton, ParameterAvailability, SummaryFormatter,
+    },
+    parameters::ParameterSummary,
     scriptable::Scriptable,
 };
 
@@ -29,6 +32,15 @@ pub struct WaitForButton {
 
     #[parameter]
     pub direction: Scriptable<Option<ButtonDirection>>,
+}
+
+impl ActionSummary for WaitForButton {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        format.join([
+            self.button.parameter_summary(format),
+            self.direction.parameter_summary(format),
+        ])
+    }
 }
 
 impl ActionBranches for WaitForButton {}

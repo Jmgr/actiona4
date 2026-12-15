@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
     parameters::{
-        Param,
+        Param, ParameterSummary,
         branches::{self, Branches},
         source_code::SourceCode,
     },
@@ -34,6 +34,12 @@ impl Code {
     pub fn with_branches(mut self, branches: Vec<String>) -> Self {
         self.branches = branches.into();
         self
+    }
+}
+
+impl ActionSummary for Code {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        self.source.parameter_summary(format)
     }
 }
 

@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
+    parameters::ParameterSummary,
     scriptable::Scriptable,
     tree::BranchKind,
 };
@@ -17,6 +18,12 @@ use crate::{
 pub struct While {
     #[parameter]
     pub condition: Scriptable<bool>,
+}
+
+impl ActionSummary for While {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        self.condition.parameter_summary(format)
+    }
 }
 
 impl ActionBranches for While {

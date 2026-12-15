@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability, action},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, action},
     parameters::action_list::ActionList,
 };
 
@@ -12,6 +12,8 @@ pub struct And {
     #[parameter]
     pub inputs: ActionList,
 }
+
+impl ActionSummary for And {}
 
 impl ActionBranches for And {}
 

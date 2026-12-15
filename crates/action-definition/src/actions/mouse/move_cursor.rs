@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use types::Point;
 
 use crate::{
-    actions::{ActionBranches, ParameterAvailability},
+    actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter},
     parameters::duration::DurationValue,
     scriptable::Scriptable,
 };
@@ -69,6 +69,12 @@ pub struct MoveCursor {
 
     #[parameter]
     pub interval: Scriptable<Option<DurationValue>>,
+}
+
+impl ActionSummary for MoveCursor {
+    fn summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        super::summarize_position(format, &self.position, None)
+    }
 }
 
 impl ActionBranches for MoveCursor {}
