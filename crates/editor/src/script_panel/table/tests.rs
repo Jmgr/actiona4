@@ -1,11 +1,196 @@
-use action_definition::tree::Error;
-use gpui_kit::px;
+use action_definition::tree::{Error, NodeId};
+use gpui_kit::{
+    AppContext as _, Bounds, Context, Entity, IntoElement, Modifiers, MouseButton,
+    ParentElement as _, Pixels, Point, Render, Styled as _, TestAppContext, VisualTestContext,
+    Window, WindowBounds, WindowOptions, component::table, div, point, px, size,
+    test::TestWindowExt as _,
+};
 
 use super::{ActionRows, HistoryEdit};
 use crate::{
-    script_panel::{action_drop::ActionDrop, sample::build_sample_tree},
+    action_list::ActionListPanel,
+    script_panel::{ScriptPanel, action_drop::ActionDrop, sample::build_sample_tree},
     settings::ScriptColumnLayout,
+    translations::Translations,
 };
+
+struct BranchDragFixture {
+    actions: Entity<ActionListPanel>,
+    script: Entity<ScriptPanel>,
+}
+
+impl Render for BranchDragFixture {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .size_full()
+            .child(
+                div()
+                    .w(px(200.))
+                    .h_full()
+                    .flex_shrink_0()
+                    .child(self.actions.clone()),
+            )
+            .child(div().flex_1().min_w_0().h_full().child(self.script.clone()))
+    }
+}
+
+fn branch_drag_fixture(
+    cx: &TestAppContext,
+) -> (
+    Entity<table::TableState<ActionRows>>,
+    NodeId,
+    VisualTestContext,
+) {
+    let (window, table, branch) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_global(Translations::load(Some("en-US")).unwrap());
+        let (window, fixture) = gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(1000.), px(700.)),
+                    cx,
+                ))),
+                ..WindowOptions::default()
+            },
+            cx,
+            |window, cx| {
+                let actions = cx.new(|cx| ActionListPanel::new(window, cx));
+                let script = cx.new(|cx| ScriptPanel::new(window, cx, &[], 10));
+                cx.new(|_| BranchDragFixture { actions, script })
+            },
+        )
+        .unwrap();
+        let table = fixture.read(cx).script.read(cx).table.clone();
+        let branch = table.update(cx, |table, cx| {
+            let rows = table.delegate_mut();
+            let branch = rows.visible[1];
+            rows.toggle_collapsed(branch);
+            cx.notify();
+            branch
+        });
+        (window, table, branch)
+    });
+    let mut cx = VisualTestContext::from_window(window, cx);
+    cx.update(|window, cx| window.render_frame(cx));
+    (table, branch, cx)
+}
+
+fn move_drag(cx: &mut VisualTestContext, position: Point<Pixels>) {
+    cx.simulate_mouse_move(position, MouseButton::Left, Modifiers::default());
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.run_until_parked();
+}
+
+fn start_drag(cx: &mut VisualTestContext, source: Point<Pixels>, target: Point<Pixels>) {
+    cx.simulate_mouse_move(source, None, Modifiers::default());
+    cx.simulate_mouse_down(source, MouseButton::Left, Modifiers::default());
+    cx.update(|window, cx| window.render_frame(cx));
+    move_drag(cx, target);
+    assert!(cx.cx.read(|cx| cx.has_active_drag()));
+}
+
+fn branch_is_collapsed(
+    cx: &VisualTestContext,
+    table: &Entity<table::TableState<ActionRows>>,
+    branch: NodeId,
+) -> bool {
+    cx.cx.read(|cx| {
+        table
+            .read(cx)
+            .delegate()
+            .tree
+            .get_node(branch)
+            .unwrap()
+            .is_collapsed()
+    })
+}
+
+#[gpui_kit::test]
+fn drag_hover_immediately_expands_a_branch_for_new_and_existing_actions(cx: &TestAppContext) {
+    let (table, branch, mut cx) = branch_drag_fixture(cx);
+    let (catalog_action, target) = cx.update(|window, _| {
+        (
+            window.find("click").bounds().center(),
+            window.find(("script-row", 1_usize)).bounds().center(),
+        )
+    });
+    let original_child = cx.cx.read(|cx| {
+        table
+            .read(cx)
+            .delegate()
+            .tree
+            .get_node(branch)
+            .unwrap()
+            .children()[0]
+    });
+
+    start_drag(&mut cx, catalog_action, target);
+    assert!(!branch_is_collapsed(&cx, &table, branch));
+    cx.cx.read(|cx| {
+        assert!(cx.has_active_drag());
+        assert!(!table.read(cx).delegate().can_undo());
+    });
+
+    let child_drop = cx.update(|window, cx| {
+        window.render_frame(cx);
+        let bounds = window.find(("script-row", 2_usize)).bounds();
+        point(bounds.center().x, bounds.top() + px(4.))
+    });
+    move_drag(&mut cx, child_drop);
+    cx.simulate_mouse_up(child_drop, MouseButton::Left, Modifiers::default());
+    let (scroll, existing) = cx.update(|window, cx| {
+        let (scroll, index) = table.update(cx, |table, cx| {
+            let rows = table.delegate_mut();
+            let children = rows.tree.get_node(branch).unwrap().children();
+            assert_eq!(children.len(), 2);
+            assert_eq!(children[1], original_child);
+            let scroll = *rows.visible.last().unwrap();
+            rows.toggle_collapsed(branch);
+            cx.notify();
+            (scroll, rows.visible.len() - 1)
+        });
+        window.render_frame(cx);
+        (scroll, window.find(("script-row", index)).bounds().center())
+    });
+
+    start_drag(&mut cx, existing, target);
+    assert!(!branch_is_collapsed(&cx, &table, branch));
+    cx.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
+    cx.cx.read(|cx| {
+        let rows = table.read(cx).delegate();
+        assert_eq!(
+            rows.tree.get_node(branch).unwrap().children().last(),
+            Some(&scroll)
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn drag_hover_skips_invalid_targets_and_keeps_revealed_branches_open(cx: &TestAppContext) {
+    let (table, branch, mut cx) = branch_drag_fixture(cx);
+    let (ancestor, target, existing) = cx.update(|window, _| {
+        let row = |index: usize| window.find(("script-row", index)).bounds().center();
+        (row(0), row(1), row(4))
+    });
+
+    // The branch belongs to the dragged action, so this is an invalid target.
+    start_drag(&mut cx, ancestor, target);
+    assert!(branch_is_collapsed(&cx, &table, branch));
+    cx.update(|window, cx| window.press("escape", cx));
+    assert!(!cx.cx.read(|cx| cx.has_active_drag()));
+
+    start_drag(&mut cx, existing, ancestor);
+    assert!(branch_is_collapsed(&cx, &table, branch));
+    move_drag(&mut cx, target);
+    assert!(!branch_is_collapsed(&cx, &table, branch));
+    let outside = point(px(100.), target.y);
+    move_drag(&mut cx, outside);
+    cx.simulate_mouse_up(outside, MouseButton::Left, Modifiers::default());
+    assert!(!branch_is_collapsed(&cx, &table, branch));
+    assert!(!cx.cx.read(|cx| table.read(cx).delegate().can_undo()));
+}
 
 #[test]
 fn undo_restores_deleted_subtrees_and_redo_removes_them_together() {

@@ -105,6 +105,20 @@ impl ActionRows {
         target.accepts_existing(&self.tree, sources)
     }
 
+    pub(super) fn can_expand_dragged_over_branch(&self, id: NodeId) -> bool {
+        self.tree.get_node(id).is_ok_and(|node| {
+            node.is_branch() && node.is_collapsed() && !node.children().is_empty()
+        })
+    }
+
+    pub(super) fn expand_dragged_over_branch(&mut self, id: NodeId) -> bool {
+        if !self.can_expand_dragged_over_branch(id) || !self.visible.contains(&id) {
+            return false;
+        }
+        self.toggle_collapsed(id);
+        true
+    }
+
     pub(super) fn describe_dragged_action(
         &self,
         id: NodeId,

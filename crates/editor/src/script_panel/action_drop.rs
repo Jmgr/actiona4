@@ -6,7 +6,7 @@ use action_definition::{
 };
 use fluent::FluentArgs;
 use gpui_kit::{
-    App, AppContext as _, Context, Div, EntityId, Focusable as _, InteractiveElement as _,
+    App, AppContext as _, Context, Div, Entity, EntityId, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, Point, Render, SharedString, Stateful,
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window,
     assets::IconName,
@@ -164,7 +164,30 @@ impl ActionDrop {
             && (!matches!(self, Self::After(_)) || Self::for_row(tree, target).1 == Some(self))
     }
 
-    fn highlight(self, style: StyleRefinement, cx: &App) -> StyleRefinement {
+    fn drag_over_style(
+        self,
+        style: StyleRefinement,
+        table: &Entity<TableState<ActionRows>>,
+        cx: &mut App,
+    ) -> StyleRefinement {
+        if let Self::AppendToBranch(branch) = self
+            && table
+                .read(cx)
+                .delegate()
+                .can_expand_dragged_over_branch(branch)
+        {
+            // Apply the expansion after GPUI finishes painting the drop targets.
+            let table = table.downgrade();
+            cx.defer(move |cx| {
+                if cx.has_active_drag() {
+                    let _ = table.update(cx, |table, cx| {
+                        if table.delegate_mut().expand_dragged_over_branch(branch) {
+                            cx.notify();
+                        }
+                    });
+                }
+            });
+        }
         let theme = cx.theme();
         match self {
             Self::AppendToBranch(_) => style.bg(theme.tokens.drop_target),
@@ -193,53 +216,56 @@ impl ActionDrop {
         )
     }
 
-    pub(super) fn register(self, area: Div, cx: &Context<TableState<ActionRows>>) -> Div {
+    fn register(self, area: Div, cx: &Context<TableState<ActionRows>>) -> Div {
         let table = cx.entity();
         let table_id = cx.entity_id();
-        area.drag_over::<DraggedAction>(move |style, _, _, cx| self.highlight(style, cx))
-            .drag_over::<ScriptActionDrag>(move |style, drag, _, cx| {
-                if drag.actions_from(table_id).is_some_and(|sources| {
-                    table.read(cx).delegate().accepts_action_drop(sources, self)
-                }) {
-                    self.highlight(style, cx)
-                } else {
-                    style
+        let new_action_table = table.clone();
+        area.drag_over::<DraggedAction>(move |style, _, _, cx| {
+            self.drag_over_style(style, &new_action_table, cx)
+        })
+        .drag_over::<ScriptActionDrag>(move |style, drag, _, cx| {
+            if drag
+                .actions_from(table_id)
+                .is_some_and(|sources| table.read(cx).delegate().accepts_action_drop(sources, self))
+            {
+                self.drag_over_style(style, &table, cx)
+            } else {
+                style
+            }
+        })
+        .on_drop(
+            cx.listener(move |table, action: &DraggedAction, window, cx| {
+                let rows = table.delegate_mut();
+                if rows.commit_metadata_edit(cx) {
+                    match rows.insert_dropped_action(action.definition, self) {
+                        Ok(row) => {
+                            table.focus_handle(cx).focus(window, cx);
+                            table.scroll_to_row(row, cx);
+                        }
+                        Err(error) => eprintln!("Failed to insert dropped action: {error}"),
+                    }
                 }
-            })
-            .on_drop(
-                cx.listener(move |table, action: &DraggedAction, window, cx| {
-                    let rows = table.delegate_mut();
-                    if rows.commit_metadata_edit(cx) {
-                        match rows.insert_dropped_action(action.definition, self) {
-                            Ok(row) => {
-                                table.focus_handle(cx).focus(window, cx);
-                                table.scroll_to_row(row, cx);
-                            }
-                            Err(error) => eprintln!("Failed to insert dropped action: {error}"),
+                cx.notify();
+            }),
+        )
+        .on_drop(
+            cx.listener(move |table, drag: &ScriptActionDrag, window, cx| {
+                let Some(sources) = drag.actions_from(table_id) else {
+                    return;
+                };
+                let rows = table.delegate_mut();
+                if rows.accepts_action_drop(sources, self) && rows.commit_metadata_edit(cx) {
+                    match rows.drop_existing_actions(sources, self, window.modifiers().control) {
+                        Ok(row) => {
+                            table.focus_handle(cx).focus(window, cx);
+                            table.scroll_to_row(row, cx);
                         }
+                        Err(error) => eprintln!("Failed to drop script actions: {error}"),
                     }
-                    cx.notify();
-                }),
-            )
-            .on_drop(
-                cx.listener(move |table, drag: &ScriptActionDrag, window, cx| {
-                    let Some(sources) = drag.actions_from(table_id) else {
-                        return;
-                    };
-                    let rows = table.delegate_mut();
-                    if rows.accepts_action_drop(sources, self) && rows.commit_metadata_edit(cx) {
-                        match rows.drop_existing_actions(sources, self, window.modifiers().control)
-                        {
-                            Ok(row) => {
-                                table.focus_handle(cx).focus(window, cx);
-                                table.scroll_to_row(row, cx);
-                            }
-                            Err(error) => eprintln!("Failed to drop script actions: {error}"),
-                        }
-                    }
-                    cx.notify();
-                }),
-            )
+                }
+                cx.notify();
+            }),
+        )
     }
 }
 
