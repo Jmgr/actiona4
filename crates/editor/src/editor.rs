@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use file_format::database::ReadWriteDatabase;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyBinding, ModifiersChangedEvent, MouseButton, MouseDownEvent, ParentElement as _,
-    PromptButton, PromptLevel, Render, Styled as _, TaskExt, Window,
+    ModifiersChangedEvent, MouseButton, MouseDownEvent, ParentElement as _, PromptButton,
+    PromptLevel, Render, Styled as _, TaskExt, Window,
     assets::IconName,
     base::StyledExt,
     component::{
@@ -25,6 +25,7 @@ use crate::{
         EditorSettingsSaver, ScriptColumnLayout,
         dialog::{SettingsDialog, UndoHistoryLimitChanged},
     },
+    shortcuts::{EDITOR_CONTEXT, dialog::ShortcutDialog},
     translations::Translations,
 };
 
@@ -54,6 +55,7 @@ gpui_kit::actions!(
         MoveDown,
         // Tools
         OpenCommandPalette,
+        OpenKeyboardShortcuts,
         Settings,
         // Script
         Parameters,
@@ -79,6 +81,7 @@ pub struct Editor {
     menu_bar: Entity<MenuBar>,
     focus: FocusHandle,
     settings_dialog: Entity<SettingsDialog>,
+    shortcut_dialog: Entity<ShortcutDialog>,
     command_palette: Entity<CommandPalette>,
     script_panel: Entity<ScriptPanel>,
     dock_area: Entity<DockArea>,
@@ -91,6 +94,7 @@ impl Render for Editor {
         div()
             .v_flex()
             .size_full()
+            .key_context(EDITOR_CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|_, _: &OpenScript, _, _| {
                 // open
@@ -146,6 +150,13 @@ impl Render for Editor {
                     .settings_dialog
                     .update(cx, |dialog, cx| dialog.open(window, cx));
             }))
+            .on_action(
+                cx.listener(|editor, _: &OpenKeyboardShortcuts, window, cx| {
+                    editor
+                        .shortcut_dialog
+                        .update(cx, |dialog, cx| dialog.open(window, cx));
+                }),
+            )
             .on_action(cx.listener(|editor, _: &OpenCommandPalette, window, cx| {
                 editor
                     .command_palette
@@ -308,24 +319,6 @@ impl Editor {
         settings_saver: EditorSettingsSaver,
         script_columns: &[ScriptColumnLayout],
     ) -> Self {
-        let script_context = Some(ScriptPanel::KEY_CONTEXT);
-        cx.bind_keys([
-            KeyBinding::new("ctrl-n", NewScript, None),
-            KeyBinding::new("ctrl-o", OpenScript, None),
-            KeyBinding::new("ctrl-s", SaveScript, None),
-            KeyBinding::new("ctrl-q", Quit, None),
-            KeyBinding::new("ctrl-z", Undo, script_context),
-            KeyBinding::new("ctrl-y", Redo, script_context),
-            KeyBinding::new("ctrl-a", SelectAll, script_context),
-            KeyBinding::new("ctrl-shift-a", SelectNone, script_context),
-            KeyBinding::new("ctrl-i", InvertSelection, script_context),
-            KeyBinding::new("delete", DeleteAction, script_context),
-            KeyBinding::new("pageup", MoveUp, script_context),
-            KeyBinding::new("pagedown", MoveDown, script_context),
-            KeyBinding::new("ctrl-,", Settings, None),
-            KeyBinding::new("ctrl-shift-p", OpenCommandPalette, None),
-        ]);
-
         let focus = cx.focus_handle();
         focus.focus(window, cx);
 
@@ -335,6 +328,8 @@ impl Editor {
             .with(|settings| settings.undo_history_limit);
         let script_panel =
             cx.new(|cx| ScriptPanel::new(window, cx, script_columns, undo_history_limit));
+        let shortcut_dialog =
+            cx.new(|cx| ShortcutDialog::new(settings_saver.editor.clone(), window, cx));
         let settings_dialog = cx.new(|cx| SettingsDialog::new(settings_saver, window, cx));
         cx.subscribe(
             &settings_dialog,
@@ -364,6 +359,7 @@ impl Editor {
             menu_bar,
             focus,
             settings_dialog,
+            shortcut_dialog,
             command_palette,
             script_panel,
             dock_area,
@@ -475,6 +471,13 @@ impl Editor {
                         translations,
                         OpenCommandPalette,
                     ),
+                    MenuBarItem::new(
+                        "editor-menu-tools-keyboard-shortcuts",
+                        translations,
+                        OpenKeyboardShortcuts,
+                    )
+                    .with_icon(IconName::Keyboard)
+                    .in_palette(),
                     MenuBarItem::new("editor-menu-tools-settings", translations, Settings)
                         .in_palette(),
                 ],

@@ -23,7 +23,7 @@ use gpui_kit::{
     px,
 };
 
-use crate::translations::Translations;
+use crate::{shortcuts::EDITOR_CONTEXT, translations::Translations};
 
 fn menu_label(message: &'static str, translations: &Translations) -> SharedString {
     translations
@@ -326,10 +326,7 @@ pub fn command_shortcut(
     context: Option<&str>,
     window: &Window,
 ) -> Option<Kbd> {
-    match context {
-        Some(context) => Kbd::binding_for_action(action, Some(context), window),
-        None => Kbd::global_binding_for_action(action, window),
-    }
+    Kbd::binding_for_action(action, Some(context.unwrap_or(EDITOR_CONTEXT)), window)
 }
 
 pub struct MenuBarEntry {

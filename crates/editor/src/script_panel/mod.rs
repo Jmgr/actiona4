@@ -7,10 +7,7 @@ use gpui_kit::{
     App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    base::actions::{
-        Cancel, SelectDown, SelectNextColumn, SelectPageDown, SelectPageUp, SelectPrevColumn,
-        SelectUp,
-    },
+    base::actions::{Cancel, SelectDown, SelectNextColumn, SelectPrevColumn, SelectUp},
     component::{
         ElementExt as _,
         dock::{BasePanel, Panel, PanelEvent},
@@ -30,6 +27,7 @@ pub struct ScriptPanel {
 
 impl ScriptPanel {
     pub const KEY_CONTEXT: &str = "ScriptPanel";
+    pub const SHORTCUT_CONTEXT: &str = "(ScriptPanel || (ScriptPanel > DataTable)) && !Input";
 
     pub fn new(
         window: &mut Window,
@@ -194,13 +192,6 @@ impl ScriptPanel {
             cx.notify();
         });
     }
-
-    fn on_move_shortcut(&self, down: bool, window: &Window, cx: &mut Context<Self>) {
-        if self.has_navigation_focus(window, cx) {
-            self.move_selected_actions(down, cx);
-            cx.stop_propagation();
-        }
-    }
 }
 
 impl Render for ScriptPanel {
@@ -236,13 +227,6 @@ impl Render for ScriptPanel {
             }))
             .capture_action(cx.listener(|panel, _: &SelectDown, window, cx| {
                 panel.select_adjacent(true, window, cx);
-            }))
-            // The focused DataTable binds these keys in its own, deeper context.
-            .capture_action(cx.listener(|panel, _: &SelectPageUp, window, cx| {
-                panel.on_move_shortcut(false, window, cx);
-            }))
-            .capture_action(cx.listener(|panel, _: &SelectPageDown, window, cx| {
-                panel.on_move_shortcut(true, window, cx);
             }))
             .capture_action(cx.listener(|panel, _: &SelectPrevColumn, window, cx| {
                 panel.set_active_row_collapsed(true, window, cx);

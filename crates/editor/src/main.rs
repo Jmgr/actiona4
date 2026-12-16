@@ -30,6 +30,7 @@ mod menubar;
 mod script;
 mod script_panel;
 mod settings;
+mod shortcuts;
 mod theme;
 mod translations;
 
@@ -192,6 +193,9 @@ fn main() -> Result<()> {
     let window_settings_saver = settings_saver.clone();
     application().with_assets(AllAssets).run(move |cx| {
         init(cx);
+        window_settings_saver.editor.with(|settings| {
+            shortcuts::KeyboardShortcuts::load(&settings.keyboard_shortcuts, cx).install(cx);
+        });
 
         cx.set_global(translations);
 

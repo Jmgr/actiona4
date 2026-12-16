@@ -1,7 +1,6 @@
-#[cfg(target_os = "linux")]
-use std::fs::File;
 use std::{
     collections::HashMap,
+    fs::File,
     io::{self, Write},
     path::{Path, PathBuf},
     sync::Arc,
@@ -101,7 +100,7 @@ pub type Attachments = HashMap<Uuid, Attachment>;
 
 trait ScriptDocumentContent {}
 
-#[derive(Clone, Default, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct ScriptContent {
     actions: ActionTree,
     attachments: Attachments,

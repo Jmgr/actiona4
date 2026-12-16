@@ -10,7 +10,7 @@ use futures::{
 use gpui_kit::{Bounds, Pixels, WindowBounds as GpuiWindowBounds};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::theme::ThemePreference;
+use crate::{shortcuts::ShortcutOverrides, theme::ThemePreference};
 
 pub mod dialog;
 
@@ -59,6 +59,8 @@ pub struct EditorSettings {
     pub undo_history_limit: usize,
     pub language: Option<String>,
     pub theme: ThemePreference,
+    #[serde(skip_serializing_if = "ShortcutOverrides::is_empty")]
+    pub keyboard_shortcuts: ShortcutOverrides,
 }
 
 impl Default for EditorSettings {
@@ -68,6 +70,7 @@ impl Default for EditorSettings {
             undo_history_limit: DEFAULT_UNDO_HISTORY_LIMIT,
             language: None,
             theme: ThemePreference::System,
+            keyboard_shortcuts: ShortcutOverrides::new(),
         }
     }
 }
@@ -220,8 +223,44 @@ mod tests {
     use super::{
         DEFAULT_UNDO_HISTORY_LIMIT, EDITOR_SETTINGS_FILE, EditorSettings, EditorSettingsSaver,
     };
-    use crate::theme::ThemePreference;
+    use crate::{shortcuts::ShortcutOverrides, theme::ThemePreference};
 
+    #[test]
+    fn shortcut_overrides_round_trip_with_other_editor_settings() {
+        let directory = tempdir().expect("create settings directory");
+        let path = directory.path();
+        fs::write(path.join(EDITOR_SETTINGS_FILE), "max_recent_files = 15")
+            .expect("write settings without shortcuts");
+        let editor = Store::<EditorSettings>::new(path.to_path_buf(), EDITOR_SETTINGS_FILE);
+        let reloaded = Store::<EditorSettings>::new(path.to_path_buf(), EDITOR_SETTINGS_FILE);
+        let saver = EditorSettingsSaver::new(
+            editor.clone(),
+            Store::new(path.to_path_buf(), "settings.toml"),
+        );
+
+        block_on(Compat::new(async {
+            editor.load().await.expect("load existing editor settings");
+            assert!(editor.with(|settings| settings.keyboard_shortcuts.is_empty()));
+            let overrides = [
+                ("editor::SaveScript".to_owned(), "ctrl-alt-s".to_owned()),
+                ("editor::MoveUp".to_owned(), String::new()),
+            ]
+            .into_iter()
+            .collect::<ShortcutOverrides>();
+            let replacement = overrides.clone();
+            assert!(
+                saver
+                    .editor
+                    .edit(move |settings| settings.keyboard_shortcuts = replacement)
+                    .await
+            );
+            reloaded.load().await.expect("reload persisted settings");
+            reloaded.with(|settings| {
+                assert_eq!(settings.keyboard_shortcuts, overrides);
+                assert_eq!(settings.max_recent_files, 15);
+            });
+        }));
+    }
     #[test]
     fn undo_history_limit_defaults_and_round_trips() {
         let directory = tempdir().expect("create settings directory");
