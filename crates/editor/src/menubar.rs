@@ -60,6 +60,13 @@ impl MnemonicLabel {
         Self::new(menu_label(message, translations), access_key.as_deref())
     }
 
+    fn resolve(&self, dynamic_label: Option<&CommandLabel>, cx: &App) -> Self {
+        dynamic_label.and_then(|resolve| resolve(cx)).map_or_else(
+            || self.clone(),
+            |text| Self::new(text, self.mnemonic_text()),
+        )
+    }
+
     fn mnemonic_text(&self) -> Option<&str> {
         self.text.get(self.mnemonic.clone()?)
     }
@@ -97,8 +104,22 @@ impl MnemonicLabel {
 pub struct MenuBarItem(MenuBarItemKind);
 
 type SubmenuItems = Rc<dyn Fn(&App) -> Vec<MenuBarItem>>;
-type CommandEnabled = Box<dyn Fn(&App) -> bool>;
+type CommandEnabled = Rc<dyn Fn(&App) -> bool>;
 type CommandLabel = Box<dyn Fn(&App) -> Option<SharedString>>;
+
+pub struct PaletteCommand {
+    pub label: SharedString,
+    pub action: Box<dyn Action>,
+    pub icon: Option<IconName>,
+    pub shortcut_context: Option<&'static str>,
+    enabled: Option<CommandEnabled>,
+}
+
+impl PaletteCommand {
+    pub fn is_enabled(&self, cx: &App) -> bool {
+        self.enabled.as_ref().is_none_or(|predicate| predicate(cx))
+    }
+}
 
 enum MenuBarItemKind {
     Command {
@@ -108,6 +129,7 @@ enum MenuBarItemKind {
         icon: Option<IconName>,
         shortcut_context: Option<&'static str>,
         enabled: Option<CommandEnabled>,
+        in_palette: bool,
     },
     Submenu {
         label: SharedString,
@@ -134,6 +156,7 @@ impl MenuBarItem {
             icon: None,
             shortcut_context: None,
             enabled: None,
+            in_palette: false,
         })
     }
 
@@ -182,9 +205,39 @@ impl MenuBarItem {
 
     pub fn enabled_when(mut self, predicate: impl Fn(&App) -> bool + 'static) -> Self {
         if let MenuBarItemKind::Command { enabled, .. } = &mut self.0 {
-            *enabled = Some(Box::new(predicate));
+            *enabled = Some(Rc::new(predicate));
         }
         self
+    }
+
+    pub const fn in_palette(mut self) -> Self {
+        if let MenuBarItemKind::Command { in_palette, .. } = &mut self.0 {
+            *in_palette = true;
+        }
+        self
+    }
+
+    fn palette_command(&self, cx: &App) -> Option<PaletteCommand> {
+        let MenuBarItemKind::Command {
+            label,
+            dynamic_label,
+            action,
+            icon,
+            shortcut_context,
+            enabled,
+            in_palette: true,
+        } = &self.0
+        else {
+            return None;
+        };
+
+        Some(PaletteCommand {
+            label: label.resolve(dynamic_label.as_ref(), cx).text,
+            action: action.boxed_clone(),
+            icon: *icon,
+            shortcut_context: *shortcut_context,
+            enabled: enabled.clone(),
+        })
     }
 
     fn is_enabled(&self, cx: &App) -> bool {
@@ -220,16 +273,12 @@ impl MenuBarItem {
                 icon,
                 shortcut_context,
                 ..
-            } => {
-                let label = dynamic_label
-                    .as_ref()
-                    .and_then(|resolve| resolve(cx))
-                    .map_or_else(
-                        || label.clone(),
-                        |text| MnemonicLabel::new(text, label.mnemonic_text()),
-                    );
-                (label, action, icon, *shortcut_context)
-            }
+            } => (
+                label.resolve(dynamic_label.as_ref(), cx),
+                action,
+                icon,
+                *shortcut_context,
+            ),
             MenuBarItemKind::Separator => return popup.separator(),
             MenuBarItemKind::Submenu { label, items } => {
                 let items = items.clone();
@@ -246,12 +295,7 @@ impl MenuBarItem {
         } else {
             let shortcut_action = action.boxed_clone();
             PopupMenuItem::element(move |window, _| {
-                let shortcut = match shortcut_context {
-                    Some(context) => {
-                        Kbd::binding_for_action(shortcut_action.as_ref(), Some(context), window)
-                    }
-                    None => Kbd::global_binding_for_action(shortcut_action.as_ref(), window),
-                };
+                let shortcut = command_shortcut(shortcut_action.as_ref(), shortcut_context, window);
 
                 div()
                     .flex()
@@ -274,6 +318,17 @@ impl MenuBarItem {
             .action(action.boxed_clone())
             .disabled(!self.is_enabled(cx));
         popup.item(item.when_some(*icon, PopupMenuItem::icon))
+    }
+}
+
+pub fn command_shortcut(
+    action: &dyn Action,
+    context: Option<&str>,
+    window: &Window,
+) -> Option<Kbd> {
+    match context {
+        Some(context) => Kbd::binding_for_action(action, Some(context), window),
+        None => Kbd::global_binding_for_action(action, window),
     }
 }
 
@@ -311,6 +366,14 @@ pub struct MenuBar {
 }
 
 impl MenuBar {
+    pub fn palette_commands(&self, cx: &App) -> Vec<PaletteCommand> {
+        self.entries
+            .iter()
+            .flat_map(|entry| &entry.items)
+            .filter_map(|item| item.palette_command(cx))
+            .collect()
+    }
+
     pub fn new(
         window: &mut Window,
         cx: &mut App,

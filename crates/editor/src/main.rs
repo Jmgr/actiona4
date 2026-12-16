@@ -24,6 +24,7 @@ use crate::{
 mod action_drag_preview;
 mod action_icons;
 mod action_list;
+mod command_palette;
 mod editor;
 mod menubar;
 mod script;

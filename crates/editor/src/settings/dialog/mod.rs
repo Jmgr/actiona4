@@ -2,8 +2,7 @@ mod general;
 mod updates;
 
 use gpui_kit::{
-    App, AsyncApp, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
-    Styled as _, Window,
+    AsyncApp, Context, EventEmitter, IntoElement, ParentElement as _, Render, Styled as _, Window,
     base::StyledExt as _,
     component::{ActiveTheme as _, WindowExt as _, setting::Settings},
     div,
@@ -62,12 +61,13 @@ impl SettingsDialog {
         }
     }
 
-    pub fn open(view: Entity<Self>, window: &mut Window, cx: &mut App) {
+    pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if window.has_active_dialog(cx) {
             return;
         }
 
-        view.update(cx, |view, _| view.is_open = true);
+        self.is_open = true;
+        let view = cx.entity();
         window.open_dialog(cx, move |dialog, _, cx| {
             let close_view = view.clone();
             let view = view.clone();

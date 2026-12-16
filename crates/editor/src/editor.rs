@@ -18,6 +18,7 @@ use gpui_kit::{
 
 use crate::{
     action_list::ActionListPanel,
+    command_palette::CommandPalette,
     menubar::{MenuBar, MenuBarEntry, MenuBarItem},
     script_panel::ScriptPanel,
     settings::{
@@ -52,6 +53,7 @@ gpui_kit::actions!(
         MoveUp,
         MoveDown,
         // Tools
+        OpenCommandPalette,
         Settings,
         // Script
         Parameters,
@@ -77,6 +79,7 @@ pub struct Editor {
     menu_bar: Entity<MenuBar>,
     focus: FocusHandle,
     settings_dialog: Entity<SettingsDialog>,
+    command_palette: Entity<CommandPalette>,
     script_panel: Entity<ScriptPanel>,
     dock_area: Entity<DockArea>,
     edited: bool,
@@ -139,7 +142,14 @@ impl Render for Editor {
                     .update(cx, |panel, cx| panel.move_selected_actions(true, cx));
             }))
             .on_action(cx.listener(|editor, _: &Settings, window, cx| {
-                SettingsDialog::open(editor.settings_dialog.clone(), window, cx);
+                editor
+                    .settings_dialog
+                    .update(cx, |dialog, cx| dialog.open(window, cx));
+            }))
+            .on_action(cx.listener(|editor, _: &OpenCommandPalette, window, cx| {
+                editor
+                    .command_palette
+                    .update(cx, |dialog, cx| dialog.open(window, cx));
             }))
             .on_modifiers_changed(cx.listener(|editor, _: &ModifiersChangedEvent, _, cx| {
                 editor.menu_bar.update(cx, |_, cx| cx.notify());
@@ -313,6 +323,7 @@ impl Editor {
             KeyBinding::new("pageup", MoveUp, script_context),
             KeyBinding::new("pagedown", MoveDown, script_context),
             KeyBinding::new("ctrl-,", Settings, None),
+            KeyBinding::new("ctrl-shift-p", OpenCommandPalette, None),
         ]);
 
         let focus = cx.focus_handle();
@@ -338,6 +349,7 @@ impl Editor {
         let menu_bar = MenuBar::new(window, cx, move |translations| {
             Self::menu_entries(translations, &menu_script_panel)
         });
+        let command_palette = cx.new(|_| CommandPalette::new(menu_bar.clone(), focus.clone()));
         let (dock_area, _) = DockSkin::dock_area("actiona-editor", None, window, cx);
         dock_area.update(cx, |area, cx| {
             let center = DockLayout::tabs().panel_view(panel_handle(script_panel.clone()), cx);
@@ -352,6 +364,7 @@ impl Editor {
             menu_bar,
             focus,
             settings_dialog,
+            command_palette,
             script_panel,
             dock_area,
             edited: false,
@@ -376,17 +389,20 @@ impl Editor {
                 translations,
                 [
                     MenuBarItem::new("editor-menu-file-new", translations, NewScript)
-                        .with_icon(IconName::FilePlus),
+                        .with_icon(IconName::FilePlus)
+                        .in_palette(),
                     MenuBarItem::new("editor-menu-file-open", translations, OpenScript)
                         .with_icon(IconName::FolderOpen),
                     MenuBarItem::submenu("editor-menu-file-recent", translations, |_| vec![]),
                     MenuBarItem::new("editor-menu-file-save", translations, SaveScript)
-                        .with_icon(IconName::Save),
+                        .with_icon(IconName::Save)
+                        .in_palette(),
                     MenuBarItem::new("editor-menu-file-save-as", translations, SaveScriptAs)
                         .with_icon(IconName::Save),
                     MenuBarItem::separator(),
                     MenuBarItem::new("editor-menu-file-quit", translations, Quit)
-                        .with_icon(IconName::LogOut),
+                        .with_icon(IconName::LogOut)
+                        .in_palette(),
                 ],
             ),
             MenuBarEntry::new(
@@ -399,57 +415,69 @@ impl Editor {
                         .with_dynamic_label(move |cx| {
                             undo_label_panel.read(cx).history_label(false, cx)
                         })
-                        .enabled_when(move |cx| undo_panel.read(cx).can_undo(cx)),
+                        .enabled_when(move |cx| undo_panel.read(cx).can_undo(cx))
+                        .in_palette(),
                     MenuBarItem::new("editor-menu-edit-redo", translations, Redo)
                         .with_icon(IconName::Redo)
                         .with_shortcut_context(ScriptPanel::KEY_CONTEXT)
                         .with_dynamic_label(move |cx| {
                             redo_label_panel.read(cx).history_label(true, cx)
                         })
-                        .enabled_when(move |cx| redo_panel.read(cx).can_redo(cx)),
+                        .enabled_when(move |cx| redo_panel.read(cx).can_redo(cx))
+                        .in_palette(),
                     MenuBarItem::separator(),
                     MenuBarItem::new("editor-menu-edit-select-all", translations, SelectAll)
                         .with_icon(IconName::SquareCheck)
-                        .with_shortcut_context(ScriptPanel::KEY_CONTEXT),
+                        .with_shortcut_context(ScriptPanel::KEY_CONTEXT)
+                        .in_palette(),
                     MenuBarItem::new("editor-menu-edit-select-none", translations, SelectNone)
                         .with_icon(IconName::SquareDashed)
-                        .with_shortcut_context(ScriptPanel::KEY_CONTEXT),
+                        .with_shortcut_context(ScriptPanel::KEY_CONTEXT)
+                        .in_palette(),
                     MenuBarItem::new(
                         "editor-menu-edit-invert-selection",
                         translations,
                         InvertSelection,
                     )
                     .with_icon(IconName::ArrowLeftRight)
-                    .with_shortcut_context(ScriptPanel::KEY_CONTEXT),
+                    .with_shortcut_context(ScriptPanel::KEY_CONTEXT)
+                    .in_palette(),
                     MenuBarItem::separator(),
                     MenuBarItem::new("editor-menu-edit-delete-action", translations, DeleteAction)
                         .with_icon(IconName::Trash)
                         .with_shortcut_context(ScriptPanel::KEY_CONTEXT)
                         .enabled_when(move |cx| {
                             delete_panel.read(cx).can_delete_selected_actions(cx)
-                        }),
+                        })
+                        .in_palette(),
                     MenuBarItem::new("editor-menu-edit-move-up", translations, MoveUp)
                         .with_icon(IconName::ArrowUp)
                         .with_shortcut_context(ScriptPanel::KEY_CONTEXT)
                         .enabled_when(move |cx| {
                             move_up_panel.read(cx).can_move_selected_actions(false, cx)
-                        }),
+                        })
+                        .in_palette(),
                     MenuBarItem::new("editor-menu-edit-move-down", translations, MoveDown)
                         .with_icon(IconName::ArrowDown)
                         .with_shortcut_context(ScriptPanel::KEY_CONTEXT)
                         .enabled_when(move |cx| {
                             move_down_panel.read(cx).can_move_selected_actions(true, cx)
-                        }),
+                        })
+                        .in_palette(),
                 ],
             ),
             MenuBarEntry::new(
                 "editor-menu-tools",
                 translations,
-                [MenuBarItem::new(
-                    "editor-menu-tools-settings",
-                    translations,
-                    Settings,
-                )],
+                [
+                    MenuBarItem::new(
+                        "editor-menu-tools-command-palette",
+                        translations,
+                        OpenCommandPalette,
+                    ),
+                    MenuBarItem::new("editor-menu-tools-settings", translations, Settings)
+                        .in_palette(),
+                ],
             ),
             MenuBarEntry::new("editor-menu-script", translations, []),
             MenuBarEntry::new("editor-menu-window", translations, []),

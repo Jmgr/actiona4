@@ -86,9 +86,16 @@ editor-menu-tools =
     .label = Tools
     .accesskey = T
 
+editor-menu-tools-command-palette =
+    .label = Command Palette…
+    .accesskey = C
+
 editor-menu-tools-settings =
     .label = Settings…
     .accesskey = S
+
+editor-command-palette-placeholder = Search commands…
+editor-command-palette-empty = No matching commands
 
 editor-menu-script =
     .label = Script
