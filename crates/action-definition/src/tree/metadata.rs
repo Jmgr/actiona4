@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::{ActionTree, Error, NodeId};
 
 impl ActionTree {
@@ -69,8 +71,13 @@ impl ActionTree {
 
     /// Sets whether the node's children are hidden (collapsed) in the UI.
     pub fn set_node_collapsed(&mut self, node_id: NodeId, collapsed: bool) -> Result<(), Error> {
-        let node = self.get_node_mut(node_id)?;
-        node.metadata.collapsed = collapsed;
+        let node = self
+            .map
+            .get_mut(node_id)
+            .ok_or(Error::InvalidNode(node_id))?;
+        if node.is_collapsed() != collapsed {
+            Arc::make_mut(node).metadata.collapsed = collapsed;
+        }
 
         Ok(())
     }

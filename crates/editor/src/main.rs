@@ -128,7 +128,7 @@ fn run(
             window
                 .observe_window_appearance(move |window, cx| {
                     if editor_settings.with(|settings| settings.theme == ThemePreference::System) {
-                        ThemePreference::System.update_palette(window, cx);
+                        ThemePreference::System.apply(window, cx);
                     }
                 })
                 .detach();

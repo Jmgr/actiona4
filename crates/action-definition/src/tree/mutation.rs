@@ -1,4 +1,4 @@
-use std::{collections::HashSet, mem};
+use std::{collections::HashSet, mem, sync::Arc};
 
 use super::{
     ActionTree, BranchKind, ClipboardNode, ClipboardTree, DropMode, Error, Metadata, Node, NodeId,
@@ -103,15 +103,15 @@ impl ActionTree {
                 ..Default::default()
             },
         };
-        let action_id = self.map.insert(action);
+        let action_id = self.map.insert(Arc::new(action));
 
         let branches = branches
             .into_iter()
             .map(|kind| Node::new_branch(kind, action_id, action_depth + 1))
-            .map(|node| self.map.insert(node))
+            .map(|node| self.map.insert(Arc::new(node)))
             .collect::<Vec<_>>();
 
-        self.map[action_id].children = branches;
+        Arc::make_mut(&mut self.map[action_id]).children = branches;
 
         let start_row = match self.next_sibling_or_ancestor(parent_id) {
             Some(after) => self.row_of[after],
@@ -151,16 +151,18 @@ impl ActionTree {
                 ..Default::default()
             },
         };
-        let action_id = self.map.insert(action);
+        let action_id = self.map.insert(Arc::new(action));
 
         let branch_ids = branches
             .into_iter()
             .map(|kind| Node::new_branch(kind, action_id, action_depth + 1))
-            .map(|node| self.map.insert(node))
+            .map(|node| self.map.insert(Arc::new(node)))
             .collect::<Vec<_>>();
 
-        self.map[action_id].children = branch_ids;
-        self.map[parent_id].children.insert(insert_index, action_id);
+        Arc::make_mut(&mut self.map[action_id]).children = branch_ids;
+        Arc::make_mut(&mut self.map[parent_id])
+            .children
+            .insert(insert_index, action_id);
         self.update_rows();
 
         Ok(action_id)
@@ -287,7 +289,7 @@ impl ActionTree {
     fn relocate_actions(&mut self, actions: &[NodeId], target_id: NodeId, mode: DropMode) {
         for &node_id in actions {
             let old_parent = self.get_parent(node_id);
-            let siblings = &mut self.map[old_parent].children;
+            let siblings = &mut Arc::make_mut(&mut self.map[old_parent]).children;
             let index = siblings
                 .iter()
                 .position(|&child| child == node_id)
@@ -298,14 +300,16 @@ impl ActionTree {
         let (new_parent, insert_index) =
             self.placement(target_id, mode).expect("valid move target");
         drop(
-            self.map[new_parent]
+            Arc::make_mut(&mut self.map[new_parent])
                 .children
                 .splice(insert_index..insert_index, actions.iter().copied()),
         );
 
         let new_depth = self.map[new_parent].depth() + 1;
         for &node_id in actions {
-            self.map[node_id].parent_id = Some(new_parent);
+            if self.map[node_id].parent_id != Some(new_parent) {
+                Arc::make_mut(&mut self.map[node_id]).parent_id = Some(new_parent);
+            }
             self.update_subtree_depth(node_id, new_depth);
         }
     }
@@ -319,12 +323,21 @@ impl ActionTree {
     /// Moves each group of adjacent selected actions one drop position in visible tree order.
     /// A selected ancestor carries its entire subtree. Returns whether any actions moved.
     pub fn move_actions_one_step(&mut self, selected: &HashSet<NodeId>, down: bool) -> bool {
-        let mut moved = false;
+        self.move_actions_one_step_with_count(selected, down) != 0
+    }
+
+    /// Moves selected groups one step and counts the selected subtree roots moved.
+    pub fn move_actions_one_step_with_count(
+        &mut self,
+        selected: &HashSet<NodeId>,
+        down: bool,
+    ) -> usize {
+        let mut moved = 0;
         for (actions, target, mode) in self.plan_action_moves(selected, down) {
             self.relocate_actions(&actions, target, mode);
-            moved = true;
+            moved += actions.len();
         }
-        if moved {
+        if moved > 0 {
             self.update_rows();
         }
         moved
@@ -462,7 +475,7 @@ impl ActionTree {
 
         for (offset, clipboard_node) in clipboard.roots.iter().enumerate() {
             let new_id = self.insert_clipboard_node(clipboard_node, parent_id, depth);
-            self.map[parent_id]
+            Arc::make_mut(&mut self.map[parent_id])
                 .children
                 .insert(insert_index + offset, new_id);
             roots.push(new_id);
@@ -494,14 +507,14 @@ impl ActionTree {
             self.row_of.remove(node_id);
             if let Some(removed) = self.map.remove(node_id) {
                 stack.extend(removed.children.iter().rev().copied());
-                if let Some(label) = removed.metadata.label {
-                    self.label_map.remove(&label);
+                if let Some(label) = removed.label() {
+                    self.label_map.remove(label);
                 }
             }
         }
 
         // Detach from parent's children.
-        let siblings = &mut self.map[parent_id].children;
+        let siblings = &mut Arc::make_mut(&mut self.map[parent_id]).children;
         if let Some(pos) = siblings
             .iter()
             .position(|&sibling_id| sibling_id == node_id)
@@ -538,8 +551,13 @@ impl ActionTree {
     }
 
     fn update_subtree_depth(&mut self, root_id: NodeId, depth: usize) {
-        self.map[root_id].metadata.depth = depth;
-        let children = self.map[root_id].children.clone();
+        let node = &mut self.map[root_id];
+        if node.depth() == depth {
+            return;
+        }
+        let node = Arc::make_mut(node);
+        node.metadata.depth = depth;
+        let children = node.children.clone();
         for child in children {
             self.update_subtree_depth(child, depth + 1);
         }
@@ -623,7 +641,7 @@ impl ActionTree {
             payload: clipboard_node.payload.clone(),
             metadata,
         };
-        let node_id = self.map.insert(node);
+        let node_id = self.map.insert(Arc::new(node));
 
         if let Some(label) = self.map[node_id].metadata.label.clone() {
             self.label_map.insert(label, node_id);
@@ -634,7 +652,7 @@ impl ActionTree {
             .iter()
             .map(|child| self.insert_clipboard_node(child, node_id, depth + 1))
             .collect();
-        self.map[node_id].children = children;
+        Arc::make_mut(&mut self.map[node_id]).children = children;
 
         node_id
     }
@@ -642,7 +660,7 @@ impl ActionTree {
     fn reconcile_action_branches(&mut self, node_id: NodeId) -> Result<(), Error> {
         let desired = { self.get_action(node_id)?.branches() };
         let depth = self.map[node_id].depth() + 1;
-        let mut existing = mem::take(&mut self.map[node_id].children);
+        let mut existing = mem::take(&mut Arc::make_mut(&mut self.map[node_id]).children);
         let mut children = Vec::with_capacity(desired.len());
 
         for kind in desired {
@@ -653,11 +671,11 @@ impl ActionTree {
 
             let branch_id = match existing_index {
                 Some(index) => existing.remove(index),
-                None => self.map.insert(Node::new_branch(kind, node_id, depth)),
+                None => self
+                    .map
+                    .insert(Arc::new(Node::new_branch(kind, node_id, depth))),
             };
 
-            self.map[branch_id].parent_id = Some(node_id);
-            self.update_subtree_depth(branch_id, depth);
             children.push(branch_id);
         }
 
@@ -665,7 +683,7 @@ impl ActionTree {
             self.remove_subtree(stale_branch);
         }
 
-        self.map[node_id].children = children;
+        Arc::make_mut(&mut self.map[node_id]).children = children;
         self.update_rows();
 
         Ok(())
@@ -685,8 +703,8 @@ impl ActionTree {
             self.row_of.remove(node_id);
             if let Some(removed) = self.map.remove(node_id) {
                 stack.extend(removed.children.iter().rev().copied());
-                if let Some(label) = removed.metadata.label {
-                    self.label_map.remove(&label);
+                if let Some(label) = removed.label() {
+                    self.label_map.remove(label);
                 }
             }
         }

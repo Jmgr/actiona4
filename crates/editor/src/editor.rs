@@ -20,7 +20,10 @@ use crate::{
     action_list::ActionListPanel,
     menubar::{MenuBar, MenuBarEntry, MenuBarItem},
     script_panel::ScriptPanel,
-    settings::{EditorSettingsSaver, ScriptColumnLayout, dialog::SettingsDialog},
+    settings::{
+        EditorSettingsSaver, ScriptColumnLayout,
+        dialog::{SettingsDialog, UndoHistoryLimitChanged},
+    },
     translations::Translations,
 };
 
@@ -95,6 +98,16 @@ impl Render for Editor {
             .on_action(cx.listener(Self::on_new_script))
             .on_action(cx.listener(Self::on_save_script))
             .on_action(cx.listener(Self::on_quit))
+            .on_action(cx.listener(|editor, _: &Undo, _, cx| {
+                editor
+                    .script_panel
+                    .update(cx, |panel, cx| panel.restore_history(false, cx));
+            }))
+            .on_action(cx.listener(|editor, _: &Redo, _, cx| {
+                editor
+                    .script_panel
+                    .update(cx, |panel, cx| panel.restore_history(true, cx));
+            }))
             .on_action(cx.listener(|editor, _: &SelectAll, _, cx| {
                 editor
                     .script_panel
@@ -281,26 +294,21 @@ impl Editor {
 
     pub fn new(
         window: &mut Window,
-        cx: &mut App,
+        cx: &mut Context<Self>,
         settings_saver: EditorSettingsSaver,
         script_columns: &[ScriptColumnLayout],
     ) -> Self {
-        let [select_all, select_none, invert_selection] = if cx.platform_info().is_mac() {
-            ["cmd-a", "cmd-shift-a", "cmd-i"]
-        } else {
-            ["ctrl-a", "ctrl-shift-a", "ctrl-i"]
-        };
         let script_context = Some(ScriptPanel::KEY_CONTEXT);
         cx.bind_keys([
             KeyBinding::new("ctrl-n", NewScript, None),
             KeyBinding::new("ctrl-o", OpenScript, None),
             KeyBinding::new("ctrl-s", SaveScript, None),
             KeyBinding::new("ctrl-q", Quit, None),
-            KeyBinding::new("ctrl-z", Undo, None),
-            KeyBinding::new("ctrl-y", Redo, None),
-            KeyBinding::new(select_all, SelectAll, script_context),
-            KeyBinding::new(select_none, SelectNone, script_context),
-            KeyBinding::new(invert_selection, InvertSelection, script_context),
+            KeyBinding::new("ctrl-z", Undo, script_context),
+            KeyBinding::new("ctrl-y", Redo, script_context),
+            KeyBinding::new("ctrl-a", SelectAll, script_context),
+            KeyBinding::new("ctrl-shift-a", SelectNone, script_context),
+            KeyBinding::new("ctrl-i", InvertSelection, script_context),
             KeyBinding::new("delete", DeleteAction, script_context),
             KeyBinding::new("pageup", MoveUp, script_context),
             KeyBinding::new("pagedown", MoveDown, script_context),
@@ -311,7 +319,21 @@ impl Editor {
         focus.focus(window, cx);
 
         let actions = cx.new(|cx| ActionListPanel::new(window, cx));
-        let script_panel = cx.new(|cx| ScriptPanel::new(window, cx, script_columns));
+        let undo_history_limit = settings_saver
+            .editor
+            .with(|settings| settings.undo_history_limit);
+        let script_panel =
+            cx.new(|cx| ScriptPanel::new(window, cx, script_columns, undo_history_limit));
+        let settings_dialog = cx.new(|cx| SettingsDialog::new(settings_saver, window, cx));
+        cx.subscribe(
+            &settings_dialog,
+            |editor, _, event: &UndoHistoryLimitChanged, cx| {
+                editor
+                    .script_panel
+                    .update(cx, |panel, cx| panel.set_undo_history_limit(event.0, cx));
+            },
+        )
+        .detach();
         let menu_script_panel = script_panel.clone();
         let menu_bar = MenuBar::new(window, cx, move |translations| {
             Self::menu_entries(translations, &menu_script_panel)
@@ -329,7 +351,7 @@ impl Editor {
         Self {
             menu_bar,
             focus,
-            settings_dialog: cx.new(|cx| SettingsDialog::new(settings_saver, window, cx)),
+            settings_dialog,
             script_panel,
             dock_area,
             edited: false,
@@ -344,6 +366,10 @@ impl Editor {
         let delete_panel = script_panel.clone();
         let move_up_panel = script_panel.clone();
         let move_down_panel = script_panel.clone();
+        let undo_panel = script_panel.clone();
+        let redo_panel = script_panel.clone();
+        let undo_label_panel = script_panel.clone();
+        let redo_label_panel = script_panel.clone();
         vec![
             MenuBarEntry::new(
                 "editor-menu-file",
@@ -368,9 +394,19 @@ impl Editor {
                 translations,
                 [
                     MenuBarItem::new("editor-menu-edit-undo", translations, Undo)
-                        .with_icon(IconName::Undo),
+                        .with_icon(IconName::Undo)
+                        .with_shortcut_context(ScriptPanel::KEY_CONTEXT)
+                        .with_dynamic_label(move |cx| {
+                            undo_label_panel.read(cx).history_label(false, cx)
+                        })
+                        .enabled_when(move |cx| undo_panel.read(cx).can_undo(cx)),
                     MenuBarItem::new("editor-menu-edit-redo", translations, Redo)
-                        .with_icon(IconName::Redo),
+                        .with_icon(IconName::Redo)
+                        .with_shortcut_context(ScriptPanel::KEY_CONTEXT)
+                        .with_dynamic_label(move |cx| {
+                            redo_label_panel.read(cx).history_label(true, cx)
+                        })
+                        .enabled_when(move |cx| redo_panel.read(cx).can_redo(cx)),
                     MenuBarItem::separator(),
                     MenuBarItem::new("editor-menu-edit-select-all", translations, SelectAll)
                         .with_icon(IconName::SquareCheck)

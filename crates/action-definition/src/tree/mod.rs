@@ -7,7 +7,10 @@ mod traversal;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 pub use error::Error;
 pub use node::{BranchKind, Metadata, Node, NodeId, NodePayload, Static};
@@ -42,7 +45,7 @@ pub enum DropMode {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ActionTree {
-    map: SlotMap<NodeId, Node>,
+    map: SlotMap<NodeId, Arc<Node>>,
 
     root: NodeId,
 
@@ -58,7 +61,7 @@ pub struct ActionTree {
 
 #[derive(Deserialize)]
 struct SerializedActionTree {
-    map: SlotMap<NodeId, Node>,
+    map: SlotMap<NodeId, Arc<Node>>,
     root: NodeId,
 }
 
@@ -84,7 +87,7 @@ impl Default for ActionTree {
     fn default() -> Self {
         let mut map = SlotMap::default();
 
-        let root_id = map.insert(Node::new_root());
+        let root_id = map.insert(Arc::new(Node::new_root()));
 
         let mut row_of = SecondaryMap::default();
         row_of.insert(root_id, 0);
@@ -137,8 +140,7 @@ impl ActionTree {
 
             let (label, children) = {
                 let node = self
-                    .map
-                    .get_mut(node_id)
+                    .get_node_mut(node_id)
                     .expect("node existence checked above");
                 if node.parent_id != expected_parent {
                     return Err(format!("node {node_id:?} has an inconsistent parent"));

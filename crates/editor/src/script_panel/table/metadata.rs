@@ -13,7 +13,7 @@ use gpui_kit::{
     deferred, div, px,
 };
 
-use super::ActionRows;
+use super::{ActionRows, HistoryEdit};
 use crate::translations::Translations;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -220,10 +220,23 @@ impl ActionRows {
         field: MetadataField,
         value: &str,
     ) -> Result<(), Error> {
-        match field {
-            MetadataField::Label => self.tree.set_node_label(id, value),
-            MetadataField::Comment => self.tree.set_node_comment(id, value),
+        if self.read_metadata(id, field)?.unwrap_or_default() == value {
+            return Ok(());
         }
+        self.edit_tree(|_, tree| {
+            let edit = match field {
+                MetadataField::Label => {
+                    tree.set_node_label(id, value)?;
+                    HistoryEdit::EditLabel
+                }
+                MetadataField::Comment => {
+                    tree.set_node_comment(id, value)?;
+                    HistoryEdit::EditComment
+                }
+            };
+            Ok(Some(((), edit)))
+        })?;
+        Ok(())
     }
 
     fn begin_metadata_edit(
@@ -339,6 +352,27 @@ pub(super) fn render_metadata_cell(
 mod tests {
     use super::{ActionRows, Error, MetadataField};
     use crate::script_panel::sample::build_sample_tree;
+
+    #[test]
+    fn undo_restores_labels_and_invalid_or_unchanged_edits_preserve_redo() {
+        let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+        let prompt = rows.visible[0];
+        let click = rows.visible[2];
+
+        rows.write_metadata(click, MetadataField::Label, "renamed")
+            .unwrap();
+        assert!(rows.restore_history(false));
+        assert_eq!(rows.tree.node_by_label("click_target"), Some(click));
+        assert!(
+            rows.write_metadata(prompt, MetadataField::Label, "click_target")
+                .is_err()
+        );
+        rows.write_metadata(click, MetadataField::Label, "click_target")
+            .unwrap();
+        assert!(!rows.can_undo());
+        assert!(rows.restore_history(true));
+        assert_eq!(rows.tree.node_by_label("renamed"), Some(click));
+    }
 
     #[test]
     fn edits_unique_labels_and_allows_duplicate_comments() {

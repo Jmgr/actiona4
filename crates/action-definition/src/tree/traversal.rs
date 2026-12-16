@@ -1,4 +1,4 @@
-use std::iter;
+use std::{iter, sync::Arc};
 
 use super::{ActionTree, Error, Node, NodeId};
 use crate::actions::ActionInstance;
@@ -84,7 +84,11 @@ impl ActionTree {
 
     fn actions_mut(&mut self) -> impl Iterator<Item = (NodeId, &'_ mut ActionInstance)> + '_ {
         self.map.iter_mut().filter_map(|(node_id, node)| {
-            node.payload
+            if !node.is_action() {
+                return None;
+            }
+            Arc::make_mut(node)
+                .payload
                 .try_as_action_mut()
                 .map(|action_instance| (node_id, action_instance))
         })
@@ -106,12 +110,18 @@ impl ActionTree {
 
     /// Returns a reference to a node by id.
     pub fn get_node(&self, node_id: NodeId) -> Result<&Node, Error> {
-        self.map.get(node_id).ok_or(Error::InvalidNode(node_id))
+        self.map
+            .get(node_id)
+            .map(Arc::as_ref)
+            .ok_or(Error::InvalidNode(node_id))
     }
 
     /// Returns a mutable reference to a node by id.
     pub(super) fn get_node_mut(&mut self, node_id: NodeId) -> Result<&mut Node, Error> {
-        self.map.get_mut(node_id).ok_or(Error::InvalidNode(node_id))
+        self.map
+            .get_mut(node_id)
+            .map(Arc::make_mut)
+            .ok_or(Error::InvalidNode(node_id))
     }
 
     /// Returns the next node after `id` in a preorder traversal, or `None` at the end of the tree.

@@ -1,6 +1,6 @@
 use action_definition::tree::{Node, NodeId};
 
-use super::ActionRows;
+use super::{ActionRows, HistoryEdit};
 
 impl ActionRows {
     pub(super) fn find_anchor_row(&self) -> Option<usize> {
@@ -98,11 +98,15 @@ impl ActionRows {
             return false;
         }
 
-        for id in self.top_level_actions(&self.selected).into_iter().rev() {
-            self.tree
-                .remove(id)
-                .expect("selected action can be removed");
-        }
+        self.edit_tree(|rows, tree| {
+            let actions = rows.top_level_actions(&rows.selected);
+            let count = actions.len();
+            for id in actions.into_iter().rev() {
+                tree.remove(id)?;
+            }
+            Ok(Some(((), HistoryEdit::Delete(count))))
+        })
+        .expect("selected actions can be removed");
         if self
             .metadata_editor
             .as_ref()
@@ -110,7 +114,6 @@ impl ActionRows {
         {
             self.cancel_metadata_edit();
         }
-        self.visible = self.tree.visible_rows();
         self.clear_selection();
         true
     }
@@ -120,10 +123,11 @@ impl ActionRows {
     }
 
     pub(in crate::script_panel) fn move_selected_actions(&mut self, down: bool) -> Option<usize> {
-        if !self.tree.move_actions_one_step(&self.selected, down) {
-            return None;
-        }
-        self.visible = self.tree.visible_rows();
+        self.edit_tree(|rows, tree| {
+            let count = tree.move_actions_one_step_with_count(&rows.selected, down);
+            Ok((count > 0).then_some(((), HistoryEdit::Move(count))))
+        })
+        .expect("moving actions one step is infallible")?;
         self.find_anchor_row()
     }
 

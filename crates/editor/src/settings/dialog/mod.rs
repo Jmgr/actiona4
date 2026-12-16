@@ -2,17 +2,20 @@ mod general;
 mod updates;
 
 use gpui_kit::{
-    App, AsyncApp, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, Window,
+    App, AsyncApp, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
+    Styled as _, Window,
     base::StyledExt as _,
-    component::{ActiveTheme as _, WindowExt as _, input::InputState, setting::Settings},
+    component::{ActiveTheme as _, WindowExt as _, setting::Settings},
     div,
     prelude::FluentBuilder as _,
     px,
 };
 use strum::EnumIs;
 
-use self::updates::UpdateCheckStatus;
+use self::{
+    general::{LimitInput, LimitSetting},
+    updates::UpdateCheckStatus,
+};
 use crate::{
     settings::{EditorSettingsSaver, SaveTask},
     translations::Translations,
@@ -28,15 +31,18 @@ enum SaveStatus {
 
 pub struct SettingsDialog {
     settings_saver: EditorSettingsSaver,
-    recent_files: Entity<InputState>,
+    recent_files: LimitInput,
+    undo_history: LimitInput,
     is_open: bool,
-    recent_files_save: SaveStatus,
     update_check_save: SaveStatus,
     update_check_status: UpdateCheckStatus,
     language_save: SaveStatus,
     theme_save: SaveStatus,
-    _recent_files_subscriptions: [Subscription; 2],
 }
+
+pub struct UndoHistoryLimitChanged(pub usize);
+
+impl EventEmitter<UndoHistoryLimitChanged> for SettingsDialog {}
 
 impl SettingsDialog {
     pub fn new(
@@ -44,19 +50,15 @@ impl SettingsDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (recent_files, recent_files_subscriptions) =
-            Self::new_recent_files_input(&settings_saver, window, cx);
-
         Self {
+            recent_files: LimitInput::new(LimitSetting::RecentFiles, &settings_saver, window, cx),
+            undo_history: LimitInput::new(LimitSetting::UndoHistory, &settings_saver, window, cx),
             settings_saver,
-            recent_files,
             is_open: false,
-            recent_files_save: SaveStatus::default(),
             update_check_save: SaveStatus::default(),
             update_check_status: UpdateCheckStatus::default(),
             language_save: SaveStatus::default(),
             theme_save: SaveStatus::default(),
-            _recent_files_subscriptions: recent_files_subscriptions,
         }
     }
 
@@ -87,7 +89,8 @@ impl SettingsDialog {
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_open {
             self.is_open = false;
-            self.commit_recent_file_limit(window, cx);
+            self.commit_limit(LimitSetting::RecentFiles, window, cx);
+            self.commit_limit(LimitSetting::UndoHistory, window, cx);
         }
     }
 
@@ -142,7 +145,8 @@ impl Render for SettingsDialog {
                 ),
             )
             .when(
-                self.recent_files_save.is_failed()
+                self.recent_files.save.is_failed()
+                    || self.undo_history.save.is_failed()
                     || self.update_check_save.is_failed()
                     || self.language_save.is_failed()
                     || self.theme_save.is_failed(),

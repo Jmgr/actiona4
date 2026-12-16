@@ -9,21 +9,54 @@ use gpui_kit::{
 };
 use strum::IntoEnumIterator as _;
 
-use super::{SaveStatus, SettingsDialog};
+use super::{SaveStatus, SettingsDialog, UndoHistoryLimitChanged};
 use crate::{
-    settings::EditorSettingsSaver,
+    settings::{EditorSettings, EditorSettingsSaver},
     theme::ThemePreference,
     translations::{BUNDLED_LOCALES, Translations, bundled_locale},
 };
 
-impl SettingsDialog {
-    pub(super) fn general_page(&self, window: &Window, cx: &Context<Self>) -> SettingPage {
-        let translations = cx.global::<Translations>();
-        let label = translations.text("editor-settings-recent-files");
+#[derive(Clone, Copy)]
+pub(super) enum LimitSetting {
+    RecentFiles,
+    UndoHistory,
+}
+
+impl LimitSetting {
+    const fn get(self, settings: &EditorSettings) -> usize {
+        match self {
+            Self::RecentFiles => settings.max_recent_files,
+            Self::UndoHistory => settings.undo_history_limit,
+        }
+    }
+
+    const fn set(self, settings: &mut EditorSettings, limit: usize) {
+        match self {
+            Self::RecentFiles => settings.max_recent_files = limit,
+            Self::UndoHistory => settings.undo_history_limit = limit,
+        }
+    }
+
+    fn save_status(self) -> fn(&mut SettingsDialog) -> &mut SaveStatus {
+        match self {
+            Self::RecentFiles => |dialog| &mut dialog.recent_files.save,
+            Self::UndoHistory => |dialog| &mut dialog.undo_history.save,
+        }
+    }
+}
+
+pub(super) struct LimitInput {
+    input: Entity<InputState>,
+    pub(super) save: SaveStatus,
+    _subscriptions: [Subscription; 2],
+}
+
+impl LimitInput {
+    fn item(&self, label: SharedString, description: SharedString) -> SettingItem {
         let input_label = label.clone();
-        let input = self.recent_files.clone();
-        let saving = self.recent_files_save.is_saving();
-        let recent_files = SettingField::render(move |options, _, _| {
+        let input = self.input.clone();
+        let saving = self.save.is_saving();
+        let field = SettingField::render(move |options, _, _| {
             NumberInput::new(&input)
                 .accessibility_label(input_label.clone())
                 .with_size(options.size())
@@ -31,6 +64,13 @@ impl SettingsDialog {
                 .w_48()
                 .max_w_full()
         });
+        SettingItem::new(label, field).description(description)
+    }
+}
+
+impl SettingsDialog {
+    pub(super) fn general_page(&self, window: &Window, cx: &Context<Self>) -> SettingPage {
+        let translations = cx.global::<Translations>();
         let mut languages = vec![(
             SharedString::default(),
             translations.text("editor-settings-language-system"),
@@ -128,10 +168,14 @@ impl SettingsDialog {
             .icon(IconName::Settings)
             .group(
                 SettingGroup::new()
-                    .item(
-                        SettingItem::new(label, recent_files)
-                            .description(translations.text("editor-settings-recent-files-help")),
-                    )
+                    .item(self.recent_files.item(
+                        translations.text("editor-settings-recent-files"),
+                        translations.text("editor-settings-recent-files-help"),
+                    ))
+                    .item(self.undo_history.item(
+                        translations.text("editor-settings-undo-history-limit"),
+                        translations.text("editor-settings-undo-history-limit-help"),
+                    ))
                     .item(
                         SettingItem::new(translations.text("editor-settings-theme"), theme)
                             .disabled(self.theme_save.is_saving()),
@@ -142,61 +186,79 @@ impl SettingsDialog {
                     ),
             )
     }
+}
 
-    pub(super) fn new_recent_files_input(
+impl LimitInput {
+    pub(super) fn new(
+        setting: LimitSetting,
         settings_saver: &EditorSettingsSaver,
         window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (Entity<InputState>, [Subscription; 2]) {
+        cx: &mut Context<SettingsDialog>,
+    ) -> Self {
         let value = settings_saver
             .editor
-            .with(|settings| settings.max_recent_files.to_string());
-        let recent_files = cx.new(|cx| {
+            .with(|settings| setting.get(settings).to_string());
+        let input = cx.new(|cx| {
             let mut input = InputState::new(window, cx)
                 .default_value(value)
-                .validate(|value, _| value.is_empty() || recent_file_limit(value).is_some());
+                .validate(|value, _| value.is_empty() || limit_value(value).is_some());
             // Ask NumberInput to emit step events so we can use integer arithmetic.
             input.set_step(None, window, cx);
             input
         });
         let subscription = cx.subscribe_in(
-            &recent_files,
+            &input,
             window,
-            |dialog, _, event: &InputEvent, window, cx| {
+            move |dialog, _, event: &InputEvent, window, cx| {
                 if dialog.is_open
                     && matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur)
                 {
-                    dialog.commit_recent_file_limit(window, cx);
+                    dialog.commit_limit(setting, window, cx);
                 }
             },
         );
         let step_subscription = cx.subscribe_in(
-            &recent_files,
+            &input,
             window,
-            |dialog, _, event: &NumberInputEvent, window, cx| {
+            move |dialog, _, event: &NumberInputEvent, window, cx| {
                 let NumberInputEvent::Step(action) = event;
-                dialog.step_recent_file_limit(*action, window, cx);
+                dialog.step_limit(setting, *action, window, cx);
             },
         );
 
-        (recent_files, [subscription, step_subscription])
+        Self {
+            input,
+            save: SaveStatus::default(),
+            _subscriptions: [subscription, step_subscription],
+        }
+    }
+}
+
+impl SettingsDialog {
+    const fn limit_input(&self, setting: LimitSetting) -> &LimitInput {
+        match setting {
+            LimitSetting::RecentFiles => &self.recent_files,
+            LimitSetting::UndoHistory => &self.undo_history,
+        }
     }
 
-    fn step_recent_file_limit(
+    fn step_limit(
         &mut self,
+        setting: LimitSetting,
         action: StepAction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.is_open || self.recent_files_save.is_saving() {
+        let field = self.limit_input(setting);
+        if !self.is_open || field.save.is_saving() {
             return;
         }
 
-        let value = self.recent_files.read(cx).value();
-        let current = recent_file_limit(&value).unwrap_or_else(|| {
+        let value = field.input.read(cx).value();
+        let current = limit_value(&value).unwrap_or_else(|| {
             self.settings_saver
                 .editor
-                .with(|settings| settings.max_recent_files)
+                .with(|settings| setting.get(settings))
         });
         // Keep steps exact across the full range supported by the integer validator.
         let next = match action {
@@ -206,47 +268,62 @@ impl SettingsDialog {
             StepAction::Decrement => current.checked_sub(1),
         };
         if let Some(next) = next {
-            self.recent_files.update(cx, |input, cx| {
+            field.input.update(cx, |input, cx| {
                 input.replace_all(next.to_string(), window, cx);
             });
-            self.commit_recent_file_limit(window, cx);
+            self.commit_limit(setting, window, cx);
         }
     }
 
-    pub(super) fn commit_recent_file_limit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.recent_files_save.is_saving() {
+    pub(super) fn commit_limit(
+        &mut self,
+        setting: LimitSetting,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let status = setting.save_status();
+        if status(self).is_saving() {
             return;
         }
 
-        if self.recent_files_save.is_failed() {
-            self.recent_files_save = SaveStatus::Idle;
+        if status(self).is_failed() {
+            *status(self) = SaveStatus::Idle;
             cx.notify();
         }
 
         let editor = &self.settings_saver.editor;
-        let value = self.recent_files.read(cx).value();
+        let input = &self.limit_input(setting).input;
+        let value = input.read(cx).value();
         if value.is_empty() {
-            let saved = editor.with(|settings| settings.max_recent_files.to_string());
-            self.recent_files
-                .update(cx, |input, cx| input.set_value(saved, window, cx));
+            let saved = editor.with(|settings| setting.get(settings).to_string());
+            input.update(cx, |input, cx| input.set_value(saved, window, cx));
             return;
         }
 
-        let Some(limit) = recent_file_limit(&value) else {
+        let Some(limit) = limit_value(&value) else {
             return;
         };
-        if editor.with(|settings| settings.max_recent_files == limit) {
+        if editor.with(|settings| setting.get(settings) == limit) {
             return;
         }
 
-        let save = editor.edit(move |settings| settings.max_recent_files = limit);
-        self.recent_files
-            .update(cx, |input, cx| input.set_disabled(true, cx));
-        self.observe_save(save, |dialog| &mut dialog.recent_files_save, cx);
+        let save = editor.edit(move |settings| setting.set(settings, limit));
+        input.update(cx, |input, cx| input.set_disabled(true, cx));
+        let dialog = cx.weak_entity();
+        self.observe_save_with(
+            save,
+            status,
+            move |cx| {
+                if matches!(setting, LimitSetting::UndoHistory) {
+                    let _ = dialog.update(cx, |_, cx| cx.emit(UndoHistoryLimitChanged(limit)));
+                }
+            },
+            cx,
+        );
     }
 }
 
-fn recent_file_limit(value: &str) -> Option<usize> {
+fn limit_value(value: &str) -> Option<usize> {
     if !value.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }

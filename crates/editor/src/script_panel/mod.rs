@@ -6,7 +6,7 @@ mod table;
 use gpui_kit::{
     App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
-    StatefulInteractiveElement as _, Styled as _, Window,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     base::actions::{
         Cancel, SelectDown, SelectNextColumn, SelectPageDown, SelectPageUp, SelectPrevColumn,
         SelectUp,
@@ -35,11 +35,13 @@ impl ScriptPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
         columns: &[ScriptColumnLayout],
+        undo_history_limit: usize,
     ) -> Self {
-        let rows = ActionRows::new(
+        let mut rows = ActionRows::new(
             build_sample_tree().expect("valid sample action tree"),
             columns,
         );
+        rows.set_undo_history_limit(undo_history_limit);
         let table = cx.new(|cx| {
             TableState::new(rows, window, cx)
                 .row_selectable(false)
@@ -77,6 +79,38 @@ impl ScriptPanel {
 
     pub fn collect_column_layout(&self, cx: &App) -> Vec<ScriptColumnLayout> {
         self.table.read(cx).delegate().collect_column_layout()
+    }
+
+    pub fn set_undo_history_limit(&self, limit: usize, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, _| {
+            table.delegate_mut().set_undo_history_limit(limit);
+        });
+    }
+
+    pub fn can_undo(&self, cx: &App) -> bool {
+        self.table.read(cx).delegate().can_undo()
+    }
+
+    pub fn can_redo(&self, cx: &App) -> bool {
+        self.table.read(cx).delegate().can_redo()
+    }
+
+    pub fn history_label(&self, redo: bool, cx: &App) -> Option<SharedString> {
+        self.table
+            .read(cx)
+            .delegate()
+            .history_edit(redo)?
+            .menu_label(redo, cx.global::<Translations>())
+    }
+
+    pub fn restore_history(&self, redo: bool, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            let rows = table.delegate_mut();
+            if rows.commit_metadata_edit(cx) && rows.restore_history(redo) {
+                table.refresh(cx);
+            }
+            cx.notify();
+        });
     }
 
     fn has_navigation_focus(&self, window: &Window, cx: &App) -> bool {

@@ -1,5 +1,6 @@
 mod columns;
 mod delegate;
+mod history;
 mod metadata;
 mod selection;
 
@@ -16,6 +17,7 @@ use gpui_kit::{App, Pixels, SharedString, component::Icon};
 
 use self::{
     columns::{ScriptColumn, localized_action_name},
+    history::{HistoryEdit, TreeHistory},
     metadata::MetadataEditor,
 };
 use super::action_drop::ActionDrop;
@@ -25,6 +27,7 @@ use crate::{
 
 pub(super) struct ActionRows {
     tree: ActionTree,
+    history: TreeHistory,
     visible: Vec<NodeId>,
     columns: Vec<(ScriptColumn, Pixels)>,
     column_area_width: Pixels,
@@ -40,6 +43,7 @@ impl ActionRows {
         let visible = tree.visible_rows();
         Self {
             tree,
+            history: TreeHistory::default(),
             visible,
             columns: ScriptColumn::restore_layout(saved_columns),
             column_area_width: Pixels::ZERO,
@@ -126,14 +130,22 @@ impl ActionRows {
             return Err(Error::DropNotAllowed);
         }
         let (id, mode) = target.placement(&self.tree);
-        if copy {
-            let clipboard = self.tree.copy_subtrees(sources)?;
-            let inserted = self.tree.paste_subtrees(&clipboard, id, mode)?;
-            self.reveal_dropped_actions(target, &inserted)
-        } else {
-            self.tree.move_nodes(sources, id, mode)?;
-            self.reveal_dropped_actions(target, sources)
-        }
+        let inserted = self.edit_tree(|rows, tree| {
+            if copy {
+                let clipboard = rows.tree.copy_subtrees(sources)?;
+                let inserted = tree.paste_subtrees(&clipboard, id, mode)?;
+                let count = inserted.len();
+                return Ok(Some((inserted, HistoryEdit::Copy(count))));
+            }
+
+            tree.move_nodes(sources, id, mode)?;
+            let changed = rows.tree.rows() != tree.rows()
+                || sources
+                    .iter()
+                    .any(|&id| rows.tree.ancestors(id).next() != tree.ancestors(id).next());
+            Ok(changed.then(|| (sources.to_vec(), HistoryEdit::Move(sources.len()))))
+        })?;
+        self.reveal_dropped_actions(target, inserted.as_deref().unwrap_or(sources))
     }
 
     pub(super) fn insert_dropped_action(
@@ -142,7 +154,12 @@ impl ActionRows {
         target: ActionDrop,
     ) -> Result<usize, Error> {
         let (id, mode) = target.placement(&self.tree);
-        let inserted = self.tree.place_new_action(definition, id, mode)?;
+        let inserted = self
+            .edit_tree(|_, tree| {
+                let inserted = tree.place_new_action(definition, id, mode)?;
+                Ok(Some((inserted, HistoryEdit::Insert)))
+            })?
+            .expect("inserting an action creates a node");
         self.reveal_dropped_actions(target, &[inserted])
     }
 

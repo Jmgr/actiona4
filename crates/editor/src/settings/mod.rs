@@ -50,11 +50,13 @@ impl From<WindowBounds> for GpuiWindowBounds {
 const EDITOR_SETTINGS_FILE: &str = "editor-settings.toml";
 const EDITOR_STATE_FILE: &str = "editor-state.toml";
 const DEFAULT_RECENT_FILE_LIMIT: usize = 10;
+pub const DEFAULT_UNDO_HISTORY_LIMIT: usize = 50;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 pub struct EditorSettings {
     pub max_recent_files: usize,
+    pub undo_history_limit: usize,
     pub language: Option<String>,
     pub theme: ThemePreference,
 }
@@ -63,6 +65,7 @@ impl Default for EditorSettings {
     fn default() -> Self {
         Self {
             max_recent_files: DEFAULT_RECENT_FILE_LIMIT,
+            undo_history_limit: DEFAULT_UNDO_HISTORY_LIMIT,
             language: None,
             theme: ThemePreference::System,
         }
@@ -214,8 +217,39 @@ mod tests {
     use futures::executor::block_on;
     use tempfile::tempdir;
 
-    use super::{EDITOR_SETTINGS_FILE, EditorSettings, EditorSettingsSaver};
+    use super::{
+        DEFAULT_UNDO_HISTORY_LIMIT, EDITOR_SETTINGS_FILE, EditorSettings, EditorSettingsSaver,
+    };
     use crate::theme::ThemePreference;
+
+    #[test]
+    fn undo_history_limit_defaults_and_round_trips() {
+        let directory = tempdir().expect("create settings directory");
+        let path = directory.path();
+        fs::write(path.join(EDITOR_SETTINGS_FILE), "max_recent_files = 15")
+            .expect("write settings without a history limit");
+        let editor = Store::<EditorSettings>::new(path.to_path_buf(), EDITOR_SETTINGS_FILE);
+        let reloaded = Store::<EditorSettings>::new(path.to_path_buf(), EDITOR_SETTINGS_FILE);
+        let common = Store::new(path.to_path_buf(), "settings.toml");
+        let saver = EditorSettingsSaver::new(editor.clone(), common);
+
+        block_on(Compat::new(async {
+            editor.load().await.expect("load existing editor settings");
+            assert_eq!(
+                editor.with(|settings| settings.undo_history_limit),
+                DEFAULT_UNDO_HISTORY_LIMIT
+            );
+            assert!(
+                saver
+                    .editor
+                    .edit(|settings| settings.undo_history_limit = 0)
+                    .await
+            );
+            reloaded.load().await.expect("reload persisted settings");
+            assert_eq!(reloaded.with(|settings| settings.undo_history_limit), 0);
+            assert_eq!(reloaded.with(|settings| settings.max_recent_files), 15);
+        }));
+    }
 
     #[test]
     fn theme_defaults_to_system_and_round_trips() {

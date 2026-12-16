@@ -37,16 +37,6 @@ impl ThemePreference {
     }
 
     pub fn apply(self, window: &Window, cx: &mut App) {
-        // GPUI can match native window chrome to the selected theme on macOS.
-        cx.set_window_appearance(match self {
-            Self::System => None,
-            Self::Light => Some(WindowAppearance::Light),
-            Self::Dark => Some(WindowAppearance::Dark),
-        });
-        self.update_palette(window, cx);
-    }
-
-    pub fn update_palette(self, window: &Window, cx: &mut App) {
         let mode = self.mode(window.appearance());
         if cx.theme().mode != mode {
             Theme::change(mode, None, cx);
@@ -70,9 +60,7 @@ mod tests {
     fn resolves_system_and_explicit_modes() {
         for (appearance, mode) in [
             (WindowAppearance::Light, ThemeMode::Light),
-            (WindowAppearance::VibrantLight, ThemeMode::Light),
             (WindowAppearance::Dark, ThemeMode::Dark),
-            (WindowAppearance::VibrantDark, ThemeMode::Dark),
         ] {
             assert_eq!(ThemePreference::System.mode(appearance), mode);
             assert_eq!(ThemePreference::Light.mode(appearance), ThemeMode::Light);

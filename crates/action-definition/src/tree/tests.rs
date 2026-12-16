@@ -37,6 +37,36 @@ fn append_action_links_into_parent_and_indexes_row() {
 }
 
 #[test]
+fn cloned_trees_share_nodes_until_an_edit_changes_them() {
+    let mut tree = ActionTree::default();
+    let action = tree
+        .append_new_action(&Test::DEFINITION, tree.root)
+        .unwrap();
+    let branch = tree.map[action].children[0];
+    let nested = tree.append_new_action(&Click::DEFINITION, branch).unwrap();
+    let sibling = tree
+        .append_new_action(&Scroll::DEFINITION, tree.root)
+        .unwrap();
+    let mut draft = tree.clone();
+
+    draft.set_node_collapsed(action, false).unwrap();
+    draft
+        .move_nodes(&[action], sibling, DropMode::After)
+        .unwrap();
+    assert_eq!(tree.map[tree.root].children, [action, sibling]);
+    assert_eq!(draft.map[draft.root].children, [sibling, action]);
+    for id in [action, branch, nested, sibling] {
+        assert!(Arc::ptr_eq(&tree.map[id], &draft.map[id]));
+    }
+
+    draft.set_node_comment(nested, "edited").unwrap();
+    assert!(!Arc::ptr_eq(&tree.map[nested], &draft.map[nested]));
+    assert_eq!(tree.map[nested].comment(), None);
+    assert_eq!(draft.map[nested].comment(), Some("edited"));
+    assert!(Arc::ptr_eq(&tree.map[branch], &draft.map[branch]));
+}
+
+#[test]
 fn set_node_label_updates_node_and_label_lookup() {
     let mut tree = ActionTree::default();
     let action = tree
@@ -149,6 +179,12 @@ fn action_tree_serializes_only_persistent_state() {
 
 #[test]
 fn action_tree_deserialization_rebuilds_indexes_and_depths() {
+    #[derive(Deserialize, Serialize)]
+    struct InlineTree {
+        map: SlotMap<NodeId, Node>,
+        root: NodeId,
+    }
+
     let mut tree = ActionTree::default();
     let action = tree
         .append_new_action(&Test::DEFINITION, tree.root)
@@ -163,7 +199,10 @@ fn action_tree_deserialization_rebuilds_indexes_and_depths() {
     tree.set_node_label(nested, "click_target").unwrap();
     tree.set_node_collapsed(action, true).unwrap();
 
-    let mut json = serde_json::to_value(&tree).expect("serialize tree");
+    let shared = serde_json::to_value(&tree).expect("serialize shared nodes");
+    let inline: InlineTree = serde_json::from_value(shared.clone()).expect("read as inline nodes");
+    let mut json = serde_json::to_value(inline).expect("serialize inline nodes");
+    assert_eq!(shared, json);
     inject_legacy_depth_fields(&mut json, 99);
 
     let deserialized: ActionTree = serde_json::from_value(json).expect("deserialize tree");

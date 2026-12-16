@@ -20,7 +20,7 @@ derive_more.workspace = true
 fluent.workspace = true
 icons.workspace = true
 jiff.workspace = true
-serde = { workspace = true, features = ["derive"] }
+serde = { workspace = true, features = ["derive", "rc"] }
 serde_json.workspace = true
 slotmap = { workspace = true, features = ["serde"] }
 static-dispatch.workspace = true

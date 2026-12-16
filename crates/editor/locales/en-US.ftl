@@ -31,11 +31,32 @@ editor-menu-edit =
 
 editor-menu-edit-undo =
     .label = Undo
+    .history-label = { editor-menu-edit-undo.label } { $edit }
     .accesskey = U
 
 editor-menu-edit-redo =
     .label = Redo
+    .history-label = { editor-menu-edit-redo.label } { $edit }
     .accesskey = R
+
+editor-history-insert = inserting an action
+editor-history-move =
+    { $count ->
+        [one] moving an action
+       *[other] moving { $count } actions
+    }
+editor-history-copy =
+    { $count ->
+        [one] copying an action
+       *[other] copying { $count } actions
+    }
+editor-history-delete =
+    { $count ->
+        [one] deleting an action
+       *[other] deleting { $count } actions
+    }
+editor-history-edit-label = editing a label
+editor-history-edit-comment = editing a comment
 
 editor-menu-edit-select-all =
     .label = Select All
@@ -92,6 +113,8 @@ editor-settings-general = General
 editor-settings-updates = Updates
 editor-settings-recent-files = Maximum recent files
 editor-settings-recent-files-help = Set to 0 to stop recording recent files.
+editor-settings-undo-history-limit = Undo history limit
+editor-settings-undo-history-limit-help = Maximum number of script edits kept for undo and redo. Set to 0 to disable the history.
 editor-settings-update-check = Check for updates automatically
 editor-settings-update-check-help = Checks if a new version of Actiona is available.
 editor-settings-update-check-now = Check for Updates Now

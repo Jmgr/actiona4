@@ -1,11 +1,93 @@
 use action_definition::tree::Error;
 use gpui_kit::px;
 
-use super::ActionRows;
+use super::{ActionRows, HistoryEdit};
 use crate::{
     script_panel::{action_drop::ActionDrop, sample::build_sample_tree},
     settings::ScriptColumnLayout,
 };
+
+#[test]
+fn undo_restores_deleted_subtrees_and_redo_removes_them_together() {
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    let original = rows.visible.clone();
+    let prompt = original[0];
+    let scroll = original[5];
+    rows.selected = [prompt, scroll].into();
+
+    assert!(rows.delete_selected_actions());
+    assert!(rows.visible.is_empty());
+    assert_eq!(rows.history_edit(false), Some(HistoryEdit::Delete(2)));
+    assert!(rows.restore_history(false));
+    assert_eq!(rows.visible, original);
+    assert_eq!(rows.tree.node_by_label("click_target"), Some(original[2]));
+    assert!(!rows.can_undo());
+    assert_eq!(rows.history_edit(true), Some(HistoryEdit::Delete(2)));
+
+    rows.select(2, false, false);
+    assert!(rows.restore_history(true));
+    assert!(rows.visible.is_empty());
+    assert!(rows.selected.is_empty());
+    assert!(rows.anchor.is_none());
+    assert!(!rows.can_redo());
+}
+
+#[test]
+fn no_op_move_preserves_redo_and_restoring_keeps_expansion_state() {
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    let prompt = rows.visible[0];
+    let scroll = rows.visible[5];
+    let definition = rows.tree.definition(scroll).unwrap().unwrap();
+    let inserted = rows
+        .insert_dropped_action(definition, ActionDrop::AppendToRoot)
+        .unwrap();
+    let inserted = rows.visible[inserted];
+    rows.toggle_collapsed(prompt);
+
+    assert!(rows.restore_history(false));
+    assert_eq!(rows.visible, [prompt, scroll]);
+    rows.drop_existing_actions(&[prompt], ActionDrop::Before(scroll), false)
+        .unwrap();
+    assert!(!rows.can_undo());
+    assert_eq!(rows.history_edit(true), Some(HistoryEdit::Insert));
+    assert!(rows.restore_history(true));
+    assert_eq!(rows.visible, [prompt, scroll, inserted]);
+
+    assert!(rows.restore_history(false));
+    rows.drop_existing_actions(&[scroll], ActionDrop::Before(prompt), false)
+        .unwrap();
+    assert!(!rows.can_redo());
+    assert!(rows.restore_history(false));
+    assert_eq!(rows.visible, [prompt, scroll]);
+}
+
+#[test]
+fn limits_snapshots_and_can_disable_history_without_disabling_edits() {
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    let scroll = rows.visible[5];
+    let definition = rows.tree.definition(scroll).unwrap().unwrap();
+    rows.set_undo_history_limit(2);
+    for _ in 0..3 {
+        rows.insert_dropped_action(definition, ActionDrop::AppendToRoot)
+            .unwrap();
+    }
+
+    assert!(rows.restore_history(false));
+    assert!(rows.restore_history(false));
+    assert!(!rows.can_undo());
+    assert_eq!(rows.visible.len(), 7);
+    rows.set_undo_history_limit(1);
+    assert!(rows.restore_history(true));
+    assert!(!rows.can_redo());
+    assert_eq!(rows.visible.len(), 8);
+
+    rows.set_undo_history_limit(0);
+    rows.insert_dropped_action(definition, ActionDrop::AppendToRoot)
+        .unwrap();
+    assert_eq!(rows.visible.len(), 9);
+    assert!(!rows.can_undo());
+    assert!(!rows.can_redo());
+}
 
 #[test]
 fn deletes_only_action_selections_and_removes_selected_subtrees_once() {
@@ -38,6 +120,7 @@ fn deletes_only_action_selections_and_removes_selected_subtrees_once() {
     assert!(rows.can_delete_selected_actions());
     assert!(rows.delete_selected_actions());
     assert_eq!(rows.visible, [survivor]);
+    assert_eq!(rows.history_edit(false), Some(HistoryEdit::Delete(2)));
     assert!(rows.tree.node_by_label("click_target").is_none());
     assert!(rows.anchor.is_none());
     assert!(!rows.can_delete_selected_actions());
@@ -63,6 +146,7 @@ fn moves_selected_actions_one_step_and_keeps_subtrees_and_selection() {
     assert!(!rows.can_move_selected_actions(false));
     assert!(rows.can_move_selected_actions(true));
     assert_eq!(rows.move_selected_actions(true), Some(3));
+    assert_eq!(rows.history_edit(false), Some(HistoryEdit::Move(2)));
     assert_eq!(
         rows.visible,
         [last, prompt, yes, click, next_click, no, cancel, scroll]
@@ -78,6 +162,7 @@ fn moves_selected_actions_one_step_and_keeps_subtrees_and_selection() {
     rows.selected = [click, last].into();
     assert!(rows.can_move_selected_actions(true));
     assert_eq!(rows.move_selected_actions(true), Some(3));
+    assert_eq!(rows.history_edit(false), Some(HistoryEdit::Move(1)));
     assert_eq!(
         rows.visible,
         [prompt, yes, next_click, click, no, cancel, scroll, last]

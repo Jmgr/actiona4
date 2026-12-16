@@ -31,11 +31,32 @@ editor-menu-edit =
 
 editor-menu-edit-undo =
     .label = Annuler
+    .history-label = { editor-menu-edit-undo.label } { $edit }
     .accesskey = A
 
 editor-menu-edit-redo =
     .label = Rétablir
+    .history-label = { editor-menu-edit-redo.label } { $edit }
     .accesskey = R
+
+editor-history-insert = l’insertion d’une action
+editor-history-move =
+    { $count ->
+        [one] le déplacement d’une action
+       *[other] le déplacement de { $count } actions
+    }
+editor-history-copy =
+    { $count ->
+        [one] la copie d’une action
+       *[other] la copie de { $count } actions
+    }
+editor-history-delete =
+    { $count ->
+        [one] la suppression d’une action
+       *[other] la suppression de { $count } actions
+    }
+editor-history-edit-label = la modification d’une étiquette
+editor-history-edit-comment = la modification d’un commentaire
 
 editor-menu-edit-select-all =
     .label = Tout sélectionner
@@ -92,6 +113,8 @@ editor-settings-general = Général
 editor-settings-updates = Mises à jour
 editor-settings-recent-files = Nombre maximal de fichiers récents
 editor-settings-recent-files-help = Indiquez 0 pour désactiver l’historique des fichiers récents.
+editor-settings-undo-history-limit = Taille maximale de l’historique d’annulation
+editor-settings-undo-history-limit-help = Nombre maximal de modifications du script conservées pour l’annulation et le rétablissement. Indiquez 0 pour désactiver cet historique.
 editor-settings-update-check = Rechercher automatiquement les mises à jour
 editor-settings-update-check-help = Vérifie si une nouvelle version d’Actiona est disponible.
 editor-settings-update-check-now = Rechercher les mises à jour

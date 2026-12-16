@@ -60,16 +60,17 @@ impl MnemonicLabel {
         Self::new(menu_label(message, translations), access_key.as_deref())
     }
 
+    fn mnemonic_text(&self) -> Option<&str> {
+        self.text.get(self.mnemonic.clone()?)
+    }
+
     fn matches_mnemonic(&self, key: &str) -> bool {
-        self.mnemonic
-            .as_ref()
-            .and_then(|range| self.text.get(range.clone()))
-            .is_some_and(|mnemonic| {
-                mnemonic
-                    .chars()
-                    .flat_map(char::to_lowercase)
-                    .eq(key.chars().flat_map(char::to_lowercase))
-            })
+        self.mnemonic_text().is_some_and(|mnemonic| {
+            mnemonic
+                .chars()
+                .flat_map(char::to_lowercase)
+                .eq(key.chars().flat_map(char::to_lowercase))
+        })
     }
 
     fn render(&self, show_mnemonic: bool) -> StyledText {
@@ -97,10 +98,12 @@ pub struct MenuBarItem(MenuBarItemKind);
 
 type SubmenuItems = Rc<dyn Fn(&App) -> Vec<MenuBarItem>>;
 type CommandEnabled = Box<dyn Fn(&App) -> bool>;
+type CommandLabel = Box<dyn Fn(&App) -> Option<SharedString>>;
 
 enum MenuBarItemKind {
     Command {
         label: MnemonicLabel,
+        dynamic_label: Option<CommandLabel>,
         action: Box<dyn Action>,
         icon: Option<IconName>,
         shortcut_context: Option<&'static str>,
@@ -126,6 +129,7 @@ impl MenuBarItem {
     fn command(label: MnemonicLabel, action: impl Action) -> Self {
         Self(MenuBarItemKind::Command {
             label,
+            dynamic_label: None,
             action: Box::new(action),
             icon: None,
             shortcut_context: None,
@@ -165,6 +169,17 @@ impl MenuBarItem {
         Self(MenuBarItemKind::Separator)
     }
 
+    /// Supplies a label when the menu opens, using the command's existing access key.
+    pub fn with_dynamic_label(
+        mut self,
+        label: impl Fn(&App) -> Option<SharedString> + 'static,
+    ) -> Self {
+        if let MenuBarItemKind::Command { dynamic_label, .. } = &mut self.0 {
+            *dynamic_label = Some(Box::new(label));
+        }
+        self
+    }
+
     pub fn enabled_when(mut self, predicate: impl Fn(&App) -> bool + 'static) -> Self {
         if let MenuBarItemKind::Command { enabled, .. } = &mut self.0 {
             *enabled = Some(Box::new(predicate));
@@ -200,11 +215,21 @@ impl MenuBarItem {
         let (label, action, icon, shortcut_context) = match &self.0 {
             MenuBarItemKind::Command {
                 label,
+                dynamic_label,
                 action,
                 icon,
                 shortcut_context,
                 ..
-            } => (label, action, icon, *shortcut_context),
+            } => {
+                let label = dynamic_label
+                    .as_ref()
+                    .and_then(|resolve| resolve(cx))
+                    .map_or_else(
+                        || label.clone(),
+                        |text| MnemonicLabel::new(text, label.mnemonic_text()),
+                    );
+                (label, action, icon, *shortcut_context)
+            }
             MenuBarItemKind::Separator => return popup.separator(),
             MenuBarItemKind::Submenu { label, items } => {
                 let items = items.clone();
@@ -217,9 +242,8 @@ impl MenuBarItem {
         };
 
         let item = if label.mnemonic.is_none() {
-            PopupMenuItem::new(label.text.clone())
+            PopupMenuItem::new(label.text)
         } else {
-            let label = label.clone();
             let shortcut_action = action.boxed_clone();
             PopupMenuItem::element(move |window, _| {
                 let shortcut = match shortcut_context {
