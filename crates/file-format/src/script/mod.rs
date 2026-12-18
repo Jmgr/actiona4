@@ -37,9 +37,9 @@ pub enum Error {
     Persist(#[from] tempfile::PersistError),
     #[error("choose a destination before saving an untitled script")]
     Untitled,
-    #[error("can't save a copy over current file")]
-    StagingAttachment,
     #[error("attachment is staging")]
+    StagingAttachment,
+    #[error("can't save a copy over current file")]
     CopyOverCurrentFile,
     #[error("invalid save destination: {}", .0.display())]
     InvalidDestination(PathBuf),
@@ -177,7 +177,7 @@ pub struct Script {
 
 pub enum SaveProgress {
     Serializing,
-    Copying { copied_pages: u32, total_pages: u32 },
+    Copying(CopyProgress),
     Writing,
 }
 
@@ -267,6 +267,31 @@ impl Script {
         Ok(())
     }
 
+    /// Also recognizes links and alternate spellings of the open file.
+    async fn is_current_file(&self, destination: &Path) -> Result<bool, Error> {
+        let Some(source) = self.path() else {
+            return Ok(false);
+        };
+        if source == destination {
+            return Ok(true);
+        }
+        let source = source.to_owned();
+        let destination = destination.to_owned();
+        spawn_blocking(move || {
+            // A new destination has no identity yet. Propagate other errors
+            // rather than treating an inaccessible file as safe to overwrite.
+            match destination.metadata() {
+                Ok(metadata) if metadata.is_file() => {
+                    Ok(same_file::is_same_file(source, destination)?)
+                }
+                Ok(_) => Err(Error::InvalidDestination(destination)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+                Err(error) => Err(error.into()),
+            }
+        })
+        .await?
+    }
+
     pub async fn save_as(
         &mut self,
         path: &Path,
@@ -274,7 +299,7 @@ impl Script {
         metadata: Metadata,
         progress: mpsc::UnboundedSender<SaveProgress>,
     ) -> Result<(), Error> {
-        if self.path() == Some(path) {
+        if self.is_current_file(path).await? {
             // Saving back to the current path still needs the in-place conflict check.
             return self.save(metadata, progress).await;
         }
@@ -293,7 +318,7 @@ impl Script {
         metadata: Metadata,
         progress: mpsc::UnboundedSender<SaveProgress>,
     ) -> Result<(), Error> {
-        if self.path() == Some(path) {
+        if self.is_current_file(path).await? {
             return Err(Error::CopyOverCurrentFile);
         }
 
@@ -414,11 +439,8 @@ impl Script {
                 let source = Database::open_read_only(&source_path)?;
                 source.backup_to(
                     file.path(),
-                    Some(&|copy: CopyProgress| {
-                        let _ = progress.send(SaveProgress::Copying {
-                            copied_pages: copy.copied_pages,
-                            total_pages: copy.total_pages,
-                        });
+                    Some(&|copy| {
+                        let _ = progress.send(SaveProgress::Copying(copy));
                     }),
                 )?;
                 Database::open_read_write(file.path())?

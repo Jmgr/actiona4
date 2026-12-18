@@ -288,12 +288,12 @@ async fn save_as_preserves_attachments_and_switches_to_the_copy() {
     assert!(
         copying
             .iter()
-            .all(|event| matches!(event, SaveProgress::Copying { .. }))
+            .all(|event| matches!(event, SaveProgress::Copying(_)))
     );
     assert!(matches!(
         copying.last(),
-        Some(SaveProgress::Copying { copied_pages, total_pages })
-            if *total_pages > 0 && copied_pages == total_pages
+        Some(SaveProgress::Copying(copy))
+            if copy.total_bytes == source.metadata().unwrap().len() && copy.copied_bytes == copy.total_bytes
     ));
 }
 
@@ -313,27 +313,31 @@ async fn save_as_to_the_source_path_checks_for_conflicts() {
         .set_document(&external)
         .unwrap();
 
-    let (sender, receiver) = mpsc::unbounded_channel();
-    let error = script
-        .save_as(&path, true, save_metadata("test"), sender)
-        .await
-        .unwrap_err();
+    let alias = directory.path().join("link.actiona");
+    fs::hard_link(&path, &alias).unwrap();
+    for destination in [&path, &alias] {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let error = script
+            .save_as(destination, true, save_metadata("test"), sender)
+            .await
+            .unwrap_err();
 
-    assert!(matches!(
-        error,
-        Error::Database(database::Error::DocumentConflict)
-    ));
-    assert_eq!(read_document(&path), external);
-    assert_eq!(script.metadata().unwrap().program, "original-app");
-    assert_eq!(
-        script.saved_file.as_ref().unwrap().document_json.as_ref(),
-        &original
-    );
-    assert!(script.actions().node_by_label("local_edit").is_some());
-    assert!(matches!(
-        progress_events(receiver).as_slice(),
-        [SaveProgress::Serializing, SaveProgress::Writing]
-    ));
+        assert!(matches!(
+            error,
+            Error::Database(database::Error::DocumentConflict)
+        ));
+        assert_eq!(read_document(&path), external);
+        assert_eq!(script.metadata().unwrap().program, "original-app");
+        assert_eq!(
+            script.saved_file.as_ref().unwrap().document_json.as_ref(),
+            &original
+        );
+        assert!(script.actions().node_by_label("local_edit").is_some());
+        assert!(matches!(
+            progress_events(receiver).as_slice(),
+            [SaveProgress::Serializing, SaveProgress::Writing]
+        ));
+    }
 }
 
 #[tokio::test]
@@ -379,14 +383,49 @@ async fn save_copy_as_rejects_the_source_path() {
 
     let mut script = load_script(&path).await;
     append_labeled_action(script.actions_mut(), "edited");
-    let (sender, receiver) = mpsc::unbounded_channel();
+    let subdir = directory.path().join("subdir");
+    fs::create_dir(&subdir).unwrap();
+    let alias = subdir.join("..").join("script.actiona");
+    let link = directory.path().join("link.actiona");
+    fs::hard_link(&path, &link).unwrap();
+    for destination in [&path, &alias, &link] {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        assert!(matches!(
+            script
+                .save_copy_as(destination, true, save_metadata("test"), sender)
+                .await,
+            Err(Error::CopyOverCurrentFile)
+        ));
+        assert_eq!(read_document(&path), original);
+        assert!(progress_events(receiver).is_empty());
+    }
+}
 
+#[tokio::test]
+async fn save_as_through_a_hard_link_updates_the_original_in_place() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("script.actiona");
+    let alias = directory.path().join("link.actiona");
+    create_script(&path);
+    fs::hard_link(&path, &alias).unwrap();
+    let mut script = load_script(&path).await;
+    append_labeled_action(script.actions_mut(), "edited");
+    script
+        .save_as(
+            &alias,
+            true,
+            save_metadata("test"),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap();
+    assert_eq!(script.path(), Some(path.as_path()));
+    assert!(same_file::is_same_file(&path, &alias).unwrap());
     assert!(
-        script
-            .save_copy_as(&path, true, save_metadata("test"), sender)
+        load_script(&path)
             .await
-            .is_err()
+            .actions()
+            .node_by_label("edited")
+            .is_some()
     );
-    assert_eq!(read_document(&path), original);
-    assert!(progress_events(receiver).is_empty());
 }

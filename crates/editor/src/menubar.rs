@@ -4,23 +4,25 @@ use action_definition::TranslationKey;
 use gpui_kit::{
     Action, App, AppContext as _, ClickEvent, Context, DismissEvent, Entity, FocusHandle,
     Focusable as _, HighlightStyle, InputPreference, InteractiveElement as _, IntoElement,
-    KeystrokeEvent, Modifiers, MouseButton, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, UnderlineStyle, Window,
-    anchored,
+    KeystrokeEvent, Modifiers, MouseButton, ParentElement as _, Render, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, Subscription,
+    UnderlineStyle, Window, anchored,
     assets::IconName,
     base::{
         Selectable,
         actions::{SelectLeft, SelectRight},
     },
     component::{
-        Sizable, WindowExt as _,
+        ActiveTheme as _, Disableable as _, Sizable, WindowExt as _,
         button::{Button, ButtonVariants},
         kbd::Kbd,
         menu::{PopupMenu, PopupMenuItem},
+        separator::Separator,
+        toolbar::{Toolbar, ToolbarGroup},
     },
     deferred, div,
     prelude::FluentBuilder,
-    px,
+    px, rems,
 };
 
 use crate::{shortcuts::EDITOR_CONTEXT, translations::Translations};
@@ -104,7 +106,7 @@ impl MnemonicLabel {
 pub struct MenuBarItem(MenuBarItemKind);
 
 type SubmenuItems = Rc<dyn Fn(&App) -> Vec<MenuBarItem>>;
-type CommandEnabled = Rc<dyn Fn(&App) -> bool>;
+type CommandPredicate = Rc<dyn Fn(&App) -> bool>;
 type CommandLabel = Box<dyn Fn(&App) -> Option<SharedString>>;
 
 pub struct PaletteCommand {
@@ -112,7 +114,7 @@ pub struct PaletteCommand {
     pub action: Box<dyn Action>,
     pub icon: Option<IconName>,
     pub shortcut_context: Option<&'static str>,
-    enabled: Option<CommandEnabled>,
+    enabled: Option<CommandPredicate>,
 }
 
 impl PaletteCommand {
@@ -128,8 +130,10 @@ enum MenuBarItemKind {
         action: Box<dyn Action>,
         icon: Option<IconName>,
         shortcut_context: Option<&'static str>,
-        enabled: Option<CommandEnabled>,
+        enabled: Option<CommandPredicate>,
+        checked: Option<CommandPredicate>,
         in_palette: bool,
+        in_toolbar: bool,
     },
     Submenu {
         label: SharedString,
@@ -143,8 +147,7 @@ impl MenuBarItem {
         Self::command(MnemonicLabel::localized(message, translations), action)
     }
 
-    #[cfg(test)]
-    fn literal(label: impl Into<SharedString>, action: impl Action) -> Self {
+    pub fn literal(label: impl Into<SharedString>, action: impl Action) -> Self {
         Self::command(MnemonicLabel::new(label.into(), None), action)
     }
 
@@ -156,7 +159,9 @@ impl MenuBarItem {
             icon: None,
             shortcut_context: None,
             enabled: None,
+            checked: None,
             in_palette: false,
+            in_toolbar: false,
         })
     }
 
@@ -210,6 +215,20 @@ impl MenuBarItem {
         self
     }
 
+    pub fn checked_when(mut self, predicate: impl Fn(&App) -> bool + 'static) -> Self {
+        if let MenuBarItemKind::Command { checked, .. } = &mut self.0 {
+            *checked = Some(Rc::new(predicate));
+        }
+        self
+    }
+
+    pub const fn in_toolbar(mut self) -> Self {
+        if let MenuBarItemKind::Command { in_toolbar, .. } = &mut self.0 {
+            *in_toolbar = true;
+        }
+        self
+    }
+
     pub const fn in_palette(mut self) -> Self {
         if let MenuBarItemKind::Command { in_palette, .. } = &mut self.0 {
             *in_palette = true;
@@ -226,6 +245,7 @@ impl MenuBarItem {
             shortcut_context,
             enabled,
             in_palette: true,
+            ..
         } = &self.0
         else {
             return None;
@@ -238,6 +258,38 @@ impl MenuBarItem {
             shortcut_context: *shortcut_context,
             enabled: enabled.clone(),
         })
+    }
+
+    fn toolbar_button(&self, editor_focus: &FocusHandle, cx: &App) -> Option<Button> {
+        let MenuBarItemKind::Command {
+            label,
+            dynamic_label,
+            action,
+            icon: Some(icon),
+            shortcut_context,
+            in_toolbar: true,
+            ..
+        } = &self.0
+        else {
+            return None;
+        };
+
+        let label = label.resolve(dynamic_label.as_ref(), cx).text;
+        let action = action.boxed_clone();
+        let focus = editor_focus.clone();
+        Some(
+            Button::new(action.name())
+                .ghost()
+                .icon(*icon)
+                .accessibility_label(label.clone())
+                .tooltip_with_action(
+                    label,
+                    action.as_ref(),
+                    Some(shortcut_context.unwrap_or(EDITOR_CONTEXT)),
+                )
+                .disabled(!self.is_enabled(cx))
+                .on_click(move |_, window, cx| focus.dispatch_action(action.as_ref(), window, cx)),
+        )
     }
 
     fn is_enabled(&self, cx: &App) -> bool {
@@ -265,33 +317,47 @@ impl MenuBarItem {
         window: &mut Window,
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
-        let (label, action, icon, shortcut_context) = match &self.0 {
+        let (label, action, icon, shortcut_context, checked) = match &self.0 {
             MenuBarItemKind::Command {
                 label,
                 dynamic_label,
                 action,
                 icon,
                 shortcut_context,
+                checked,
                 ..
             } => (
                 label.resolve(dynamic_label.as_ref(), cx),
                 action,
                 icon,
                 *shortcut_context,
+                checked,
             ),
             MenuBarItemKind::Separator => return popup.separator(),
             MenuBarItemKind::Submenu { label, items } => {
-                let items = items.clone();
+                let items = items(cx);
+                if items.is_empty() {
+                    return popup.item(PopupMenuItem::new(label.clone()).disabled(true));
+                }
                 return popup.submenu(label.clone(), window, cx, move |menu, window, cx| {
-                    items(cx)
-                        .iter()
-                        .fold(menu, |menu, item| item.add_to_popup(menu, window, cx))
+                    items.iter().fold(menu.scrollable(true), |menu, item| {
+                        item.add_to_popup(menu, window, cx)
+                    })
                 });
             }
         };
 
         let item = if label.mnemonic.is_none() {
-            PopupMenuItem::new(label.text)
+            PopupMenuItem::element(move |_, _| {
+                div()
+                    .id("menu-label")
+                    .max_w(rems(28.))
+                    .truncate()
+                    .text_ellipsis_middle()
+                    .role(Role::Label)
+                    .aria_label(label.text.clone())
+                    .child(label.text.clone())
+            })
         } else {
             let shortcut_action = action.boxed_clone();
             PopupMenuItem::element(move |window, _| {
@@ -316,6 +382,7 @@ impl MenuBarItem {
 
         let item = item
             .action(action.boxed_clone())
+            .checked(checked.as_ref().is_some_and(|predicate| predicate(cx)))
             .disabled(!self.is_enabled(cx));
         popup.item(item.when_some(*icon, PopupMenuItem::icon))
     }
@@ -344,6 +411,42 @@ impl MenuBarEntry {
             label: MnemonicLabel::localized(message, translations),
             items: items.into_iter().collect(),
         }
+    }
+}
+
+#[derive(IntoElement)]
+pub struct CommandToolbar {
+    pub menu_bar: Entity<MenuBar>,
+    pub editor_focus: FocusHandle,
+}
+
+impl RenderOnce for CommandToolbar {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let mut toolbar = Toolbar::new("editor-toolbar")
+            .w_full()
+            .border_b_1()
+            .border_color(cx.theme().border);
+        let mut first = true;
+        for (index, entry) in self.menu_bar.read(cx).entries.iter().enumerate() {
+            let mut buttons = entry
+                .items
+                .iter()
+                .filter_map(|item| item.toolbar_button(&self.editor_focus, cx))
+                .peekable();
+            if buttons.peek().is_none() {
+                continue;
+            }
+            if !first {
+                toolbar = toolbar.content(Separator::vertical().h_4());
+            }
+            first = false;
+            toolbar = toolbar.child(
+                ToolbarGroup::new(("toolbar-group", index))
+                    .label(entry.label.text.clone())
+                    .children(buttons),
+            );
+        }
+        toolbar
     }
 }
 

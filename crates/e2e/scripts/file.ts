@@ -37,6 +37,16 @@ await assertRejectsContains(
 );
 
 const handle2 = await File.open(testFile, { read: true });
+const alias = await File.open(tmp + "/./" + testFile.slice(testFile.lastIndexOf("/") + 1));
+assert(handle2.equals(alias), "different paths to the same file should compare equal");
+await File.rename(testFile, renamedFile);
+await File.writeText(testFile, "replacement");
+const replacement = await File.open(testFile);
+assert(!handle2.equals(replacement), "reusing a path should not change an open handle's identity");
+replacement.close();
+alias.close();
+await File.remove(testFile);
+await File.rename(renamedFile, testFile);
 const fromHandle = await handle2.readText();
 handle2.close();
 assertEq(fromHandle, "via handle", "file handle write/read roundtrip");

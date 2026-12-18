@@ -22,6 +22,7 @@ winrt-toast-reborn.workspace = true
 
 [dependencies]
 eyre.workspace = true
+same-file.workspace = true
 
 [dev-dependencies]
 serial_test.workspace = true

@@ -216,8 +216,11 @@ impl TableDelegate for ActionRows {
             .flex()
             .items_center()
             .justify_center()
-            .text_color(cx.theme().muted_foreground.opacity(0.6))
+            .flex_col()
+            .gap_2()
+            .text_color(cx.theme().muted_foreground)
             .child(Icon::new(IconName::Inbox).size_12())
+            .child(cx.global::<Translations>().text("editor-script-empty"))
             .child(ActionDrop::register_root_area(
                 div().absolute().inset_0(),
                 Pixels::ZERO,

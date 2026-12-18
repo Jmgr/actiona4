@@ -119,7 +119,7 @@ impl MetadataEditor {
     ) {
         match event {
             InputEvent::PressEnter { secondary, shift } if *secondary || !shift => {
-                Self::apply(table, window, cx);
+                ActionRows::finish_metadata_edit(table, window, cx);
             }
             InputEvent::Blur => {
                 table.delegate_mut().commit_metadata_edit(cx);
@@ -128,17 +128,6 @@ impl MetadataEditor {
             InputEvent::Change if table.delegate_mut().clear_metadata_error() => cx.notify(),
             _ => {}
         }
-    }
-
-    fn apply(
-        table: &mut TableState<ActionRows>,
-        window: &mut Window,
-        cx: &mut Context<TableState<ActionRows>>,
-    ) {
-        if table.delegate_mut().commit_metadata_edit(cx) {
-            table.focus_handle(cx).focus(window, cx);
-        }
-        cx.notify();
     }
 
     fn render(&self, cx: &Context<TableState<ActionRows>>) -> impl IntoElement + use<> {
@@ -196,7 +185,7 @@ impl MetadataEditor {
                 .on_click(|_, _, cx| cx.stop_propagation())
                 .on_mouse_down_out(cx.listener(|table, event: &MouseDownEvent, window, cx| {
                     if event.button == MouseButton::Left {
-                        Self::apply(table, window, cx);
+                        ActionRows::finish_metadata_edit(table, window, cx);
                     }
                 }))
                 .on_action(cx.listener(|table, _: &Escape, window, cx| {
@@ -270,6 +259,24 @@ impl ActionRows {
         rows.metadata_editor = Some(editor);
         cx.notify();
         window.on_next_frame(move |window, cx| focus.focus(window, cx));
+    }
+
+    pub(in crate::script_panel) fn finish_metadata_edit(
+        table: &mut TableState<Self>,
+        window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> bool {
+        if table.delegate().metadata_editor.is_none() {
+            return true;
+        }
+        let valid = table.delegate_mut().commit_metadata_edit(cx);
+        if let Some(editor) = &table.delegate().metadata_editor {
+            editor.focus_handle(cx).focus(window, cx);
+        } else {
+            table.focus_handle(cx).focus(window, cx);
+        }
+        cx.notify();
+        valid
     }
 
     pub(in crate::script_panel) fn commit_metadata_edit(&mut self, cx: &App) -> bool {

@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use strum::IntoEnumIterator as _;
 
-use super::{SaveStatus, SettingsDialog, UndoHistoryLimitChanged};
+use super::{LimitChanged, SaveStatus, SettingsDialog};
 use crate::{
     settings::{EditorSettings, EditorSettingsSaver},
     theme::ThemePreference,
@@ -314,9 +314,11 @@ impl SettingsDialog {
             save,
             status,
             move |cx| {
-                if matches!(setting, LimitSetting::UndoHistory) {
-                    let _ = dialog.update(cx, |_, cx| cx.emit(UndoHistoryLimitChanged(limit)));
-                }
+                let event = match setting {
+                    LimitSetting::RecentFiles => LimitChanged::RecentFiles(limit),
+                    LimitSetting::UndoHistory => LimitChanged::UndoHistory(limit),
+                };
+                let _ = dialog.update(cx, |_, cx| cx.emit(event));
             },
             cx,
         );

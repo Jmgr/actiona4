@@ -456,9 +456,9 @@ impl Database {
 }
 
 pub struct CopyProgress {
-    /// Pages copied in the current pass. This can decrease if SQLite restarts the backup.
-    pub copied_pages: u32,
-    pub total_pages: u32,
+    /// Bytes copied in the current pass. This can decrease if SQLite restarts the backup.
+    pub copied_bytes: u64,
+    pub total_bytes: u64,
 }
 
 pub struct ReadOnlyDatabase {
@@ -490,17 +490,20 @@ impl ReadOnlyDatabase {
         destination: &Path,
         progress: Option<&F>,
     ) -> Result<(), Error> {
-        self.inner.connection.lock().backup(
+        let connection = self.inner.connection.lock();
+        let page_size = connection
+            .pragma_query_value(None, "page_size", |row| row.get::<_, u32>(0).map(u64::from))?;
+        connection.backup(
             MAIN_DB,
             destination,
             progress.map(|report| {
                 move |progress: Progress| {
-                    let total_pages = u32::try_from(progress.pagecount).unwrap_or_default();
-                    let remaining = u32::try_from(progress.remaining).unwrap_or_default();
+                    let total_pages = u64::try_from(progress.pagecount).unwrap_or_default();
+                    let remaining = u64::try_from(progress.remaining).unwrap_or_default();
 
                     report(CopyProgress {
-                        copied_pages: total_pages.saturating_sub(remaining),
-                        total_pages,
+                        copied_bytes: total_pages.saturating_sub(remaining) * page_size,
+                        total_bytes: total_pages * page_size,
                     });
                 }
             }),
@@ -720,27 +723,23 @@ mod tests {
     }
 
     #[test]
-    fn backup_to_reports_progress_across_page_batches() {
+    fn backup_to_reports_bytes_using_the_source_page_size() {
         let directory = tempfile::tempdir().unwrap();
         let source_path = directory.path().join("source.actiona");
         let source = Database::create(&source_path).unwrap();
-        let page_size: i64 = source
+        // Use a non-default page size so a hardcoded 4 KiB conversion would fail.
+        source
             .inner
             .connection
             .lock()
-            .pragma_query_value(None, "page_size", |row| row.get(0))
+            .execute_batch("PRAGMA page_size = 8192; VACUUM;")
             .unwrap();
-        let attachment = vec![0xA5; 101 * usize::try_from(page_size).unwrap()];
+        let attachment = vec![0xA5; 101 * 8192];
         source
             .write_attachment(attachment.as_slice(), None::<&fn(u64)>)
             .unwrap();
-        let page_count: u32 = source
-            .inner
-            .connection
-            .lock()
-            .pragma_query_value(None, "page_count", |row| row.get(0))
-            .unwrap();
         drop(source);
+        let source_size = source_path.metadata().unwrap().len();
 
         let source = Database::open_read_only(&source_path).unwrap();
         let destination = directory.path().join("copy.actiona");
@@ -756,18 +755,18 @@ mod tests {
 
         let updates = updates.into_inner();
         let first = updates.first().unwrap();
-        assert!(first.copied_pages > 0 && first.copied_pages < page_count);
+        assert!(first.copied_bytes > 0 && first.copied_bytes < source_size);
         assert!(
             updates
                 .iter()
-                .all(|update| update.total_pages == page_count)
+                .all(|update| update.total_bytes == source_size)
         );
         assert!(
             updates
                 .windows(2)
-                .all(|pair| pair[0].copied_pages <= pair[1].copied_pages)
+                .all(|pair| pair[0].copied_bytes <= pair[1].copied_bytes)
         );
-        assert_eq!(updates.last().unwrap().copied_pages, page_count);
+        assert_eq!(updates.last().unwrap().copied_bytes, source_size);
     }
 
     #[test]

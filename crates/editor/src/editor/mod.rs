@@ -1,29 +1,36 @@
 #![allow(clippy::derive_partial_eq_without_eq)] // due to gpui_kit::actions!
 
-use std::path::{Path, PathBuf};
+mod open;
+mod recent;
+mod save;
 
-use file_format::database::ReadWriteDatabase;
+use std::path::PathBuf;
+
+use file_format::Script;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ModifiersChangedEvent, MouseButton, MouseDownEvent, ParentElement as _, PromptButton,
-    PromptLevel, Render, Styled as _, TaskExt, Window,
+    App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle, InteractiveElement as _,
+    IntoElement, ModifiersChangedEvent, MouseButton, MouseDownEvent, ParentElement as _,
+    PlatformInput, Render, Styled as _, WeakEntity, Window,
     assets::IconName,
     base::StyledExt,
     component::{
         dock::{DockArea, DockLayout, DockPlacement, DockSkin, panel_handle},
         status_bar::StatusBar,
     },
-    div, px,
+    div,
+    prelude::FluentBuilder as _,
+    px,
 };
 
+use self::recent::RecentScripts;
 use crate::{
     action_list::ActionListPanel,
     command_palette::CommandPalette,
-    menubar::{MenuBar, MenuBarEntry, MenuBarItem},
+    menubar::{CommandToolbar, MenuBar, MenuBarEntry, MenuBarItem},
     script_panel::ScriptPanel,
     settings::{
-        EditorSettingsSaver, ScriptColumnLayout,
-        dialog::{SettingsDialog, UndoHistoryLimitChanged},
+        EditorSettingsSaver, EditorState,
+        dialog::{LimitChanged, SettingsDialog},
     },
     shortcuts::{EDITOR_CONTEXT, dialog::ShortcutDialog},
     translations::Translations,
@@ -35,6 +42,7 @@ gpui_kit::actions!(
         // File
         NewScript,
         OpenScript,
+        ClearRecentScripts,
         SaveScript,
         SaveScriptAs,
         SaveScriptCopyAs,
@@ -79,14 +87,19 @@ struct OpenRecentScript {
 
 pub struct Editor {
     menu_bar: Entity<MenuBar>,
+    toolbar_hidden: bool,
     focus: FocusHandle,
     settings_dialog: Entity<SettingsDialog>,
     shortcut_dialog: Entity<ShortcutDialog>,
     command_palette: Entity<CommandPalette>,
     script_panel: Entity<ScriptPanel>,
     dock_area: Entity<DockArea>,
-    edited: bool,
-    close_prompt_open: bool,
+    script: Script,
+    recent: Entity<RecentScripts>,
+    saved_revision: u64,
+    pending_save: Option<save::PendingSave>,
+    opening: bool,
+    unsaved_prompt_open: bool,
 }
 
 impl Render for Editor {
@@ -96,14 +109,48 @@ impl Render for Editor {
             .size_full()
             .key_context(EDITOR_CONTEXT)
             .track_focus(&self.focus)
-            .on_action(cx.listener(|_, _: &OpenScript, _, _| {
-                // open
+            // GPUI leaves keyboard hover suppression active on native file drags.
+            // Forward the first move as pointer input so on_drop can hit-test the editor.
+            .on_drag_move::<ExternalPaths>(|event, window, cx| {
+                if window.last_input_was_keyboard() {
+                    let movement = event.event.clone();
+                    window.defer(cx, move |window, cx| {
+                        if cx.has_active_drag() {
+                            window.dispatch_event(PlatformInput::MouseMove(movement), cx);
+                        }
+                    });
+                }
+            })
+            .on_drop(cx.listener(Self::on_file_drop))
+            .on_action(cx.listener(|editor, _: &NewScript, window, cx| {
+                if editor.can_replace(window, cx) {
+                    editor.request_replace(open::Replacement::default(), window, cx);
+                }
             }))
-            .on_action(cx.listener(|_, _: &OpenRecentScript, _, _| {
-                // open recent
+            .on_action(cx.listener(|editor, _: &ClearRecentScripts, _, cx| {
+                editor.recent.update(cx, |recent, _| recent.paths.clear());
             }))
-            .on_action(cx.listener(Self::on_new_script))
-            .on_action(cx.listener(Self::on_save_script))
+            .on_action(cx.listener(|editor, _: &OpenScript, window, cx| {
+                editor.open_script(None, window, cx);
+            }))
+            .on_action(
+                cx.listener(|editor, action: &OpenRecentScript, window, cx| {
+                    editor.open_script(Some(action.path.clone()), window, cx);
+                }),
+            )
+            .on_action(cx.listener(|editor, _: &SaveScript, window, cx| {
+                editor.save_script(save::SaveMode::Save, None, window, cx);
+            }))
+            .on_action(cx.listener(|editor, _: &SaveScriptAs, window, cx| {
+                editor.save_script(save::SaveMode::SaveAs, None, window, cx);
+            }))
+            .on_action(cx.listener(|editor, _: &SaveScriptCopyAs, window, cx| {
+                editor.save_script(save::SaveMode::CopyAs, None, window, cx);
+            }))
+            .on_action(cx.listener(|editor, _: &ToolbarWindow, _, cx| {
+                editor.toolbar_hidden = !editor.toolbar_hidden;
+                cx.notify();
+            }))
             .on_action(cx.listener(Self::on_quit))
             .on_action(cx.listener(|editor, _: &Undo, _, cx| {
                 editor
@@ -172,6 +219,12 @@ impl Render for Editor {
                     .flex_shrink_0()
                     .child(self.menu_bar.clone()),
             )
+            .when(!self.toolbar_hidden, |editor| {
+                editor.child(CommandToolbar {
+                    menu_bar: self.menu_bar.clone(),
+                    editor_focus: self.focus.clone(),
+                })
+            })
             .child(
                 div()
                     .v_flex()
@@ -187,69 +240,14 @@ impl Render for Editor {
                         }
                     }))
                     .child(div().flex_1().min_h_0().child(self.dock_area.clone()))
-                    .child(
-                        StatusBar::new()
-                            .left(cx.global::<Translations>().text("editor-status-sample"))
-                            .flex_shrink_0(),
-                    ),
+                    .child(StatusBar::new().left(self.file_status(cx)).flex_shrink_0()),
             )
     }
 }
 
 impl Editor {
-    fn mark_document_as_edited(&mut self, edited: bool, cx: &mut Context<Self>) {
-        self.edited = edited;
-        cx.notify();
-    }
-
-    fn on_new_script(
-        _editor: &mut Self,
-        _action: &NewScript,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // TMP
-        cx.spawn(async move |editor, task_cx| -> gpui_kit::Result<()> {
-            editor.update(task_cx, |editor, cx: &mut Context<Self>| {
-                editor.mark_document_as_edited(true, cx);
-            })?;
-
-            Ok(())
-        })
-        .detach_and_log_err(cx);
-        // TODO
-    }
-
-    fn on_save_script(
-        _editor: &mut Self,
-        _action: &SaveScript,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let selection = cx.prompt_for_new_path(Path::new("."), Some("Untitled.actiona"));
-
-        cx.spawn(async move |editor, task_cx| -> gpui_kit::Result<()> {
-            match selection.await {
-                Ok(Ok(Some(path))) => {
-                    // Pass this path to your Save As code.
-                    println!("Save destination: {}", path.display());
-                    let _ = editor.update(task_cx, |editor, cx| {
-                        editor.edited = false;
-                        cx.notify();
-                    });
-                }
-                Ok(Ok(None)) => {} // User cancelled.
-                Ok(Err(error)) => eprintln!("Save dialog failed: {error}"),
-                Err(error) => eprintln!("Save dialog closed without a result: {error}"),
-            }
-
-            editor.update(task_cx, |editor, cx: &mut Context<Self>| {
-                editor.mark_document_as_edited(false, cx);
-            })?;
-
-            Ok(())
-        })
-        .detach_and_log_err(cx);
+    const fn file_commands_available(&self) -> bool {
+        !self.opening && !self.unsaved_prompt_open && self.pending_save.is_none()
     }
 
     fn on_quit(&mut self, _action: &Quit, window: &mut Window, cx: &mut Context<Self>) {
@@ -258,91 +256,79 @@ impl Editor {
         }
     }
 
-    /// Returns whether the window can close immediately. A pending prompt handles the decision later.
-    pub(crate) fn confirm_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.close_prompt_open {
-            return false;
-        }
-        if !self.edited {
-            return true;
-        }
-
-        self.close_prompt_open = true;
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            "Save changes before quitting?",
-            None,
-            &[
-                PromptButton::ok("Save"),
-                PromptButton::new("Discard"),
-                PromptButton::cancel("Cancel"),
-            ],
-            cx,
-        );
-
-        cx.spawn(async move |editor, task_cx| {
-            let answer = answer.await;
-            if editor
-                .update(task_cx, |editor, _| editor.close_prompt_open = false)
-                .is_err()
-            {
-                return;
-            }
-
-            todo!();
-            /*
-            match answer {
-                Ok(0) => {
-                    // Await the save here. Quit only after it succeeds.
-                }
-                Ok(1) => task_cx.update(|app| app.quit()),
-                _ => {}
-            }
-            */
-        })
-        .detach();
-        false
-    }
-
     pub fn close_settings(editor: &Entity<Self>, window: &mut Window, cx: &mut App) {
         let dialog = editor.read(cx).settings_dialog.clone();
         dialog.update(cx, |dialog, cx| dialog.close(window, cx));
     }
 
-    pub fn collect_script_column_layout(&self, cx: &App) -> Vec<ScriptColumnLayout> {
-        self.script_panel.read(cx).collect_column_layout(cx)
+    pub fn collect_state(&self, window: &Window, cx: &App) -> EditorState {
+        EditorState {
+            toolbar_hidden: self.toolbar_hidden,
+            window_bounds: Some(window.window_bounds().into()),
+            script_columns: self.script_panel.read(cx).collect_column_layout(cx),
+            recent_files: self.recent.read(cx).paths.clone(),
+        }
     }
 
     pub fn new(
         window: &mut Window,
         cx: &mut Context<Self>,
         settings_saver: EditorSettingsSaver,
-        script_columns: &[ScriptColumnLayout],
+        state: EditorState,
+        script: Script,
     ) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
 
         let actions = cx.new(|cx| ActionListPanel::new(window, cx));
-        let undo_history_limit = settings_saver
+        let (undo_history_limit, recent_limit) = settings_saver
             .editor
-            .with(|settings| settings.undo_history_limit);
-        let script_panel =
-            cx.new(|cx| ScriptPanel::new(window, cx, script_columns, undo_history_limit));
+            .with(|settings| (settings.undo_history_limit, settings.max_recent_files));
+        let recent = cx.new(|_| RecentScripts::new(state.recent_files, recent_limit));
+        let script_panel = cx.new(|cx| {
+            ScriptPanel::new(
+                window,
+                cx,
+                script.actions().clone(),
+                &state.script_columns,
+                undo_history_limit,
+            )
+        });
+        cx.observe_in(&script_panel, window, |editor, _, window, cx| {
+            editor.update_title(window, cx);
+            cx.notify();
+        })
+        .detach();
+        cx.observe_global_in::<Translations>(window, |editor, window, cx| {
+            editor.update_title(window, cx);
+            cx.notify();
+        })
+        .detach();
         let shortcut_dialog =
             cx.new(|cx| ShortcutDialog::new(settings_saver.editor.clone(), window, cx));
         let settings_dialog = cx.new(|cx| SettingsDialog::new(settings_saver, window, cx));
         cx.subscribe(
             &settings_dialog,
-            |editor, _, event: &UndoHistoryLimitChanged, cx| {
-                editor
+            |editor, _, event: &LimitChanged, cx| match *event {
+                LimitChanged::UndoHistory(limit) => editor
                     .script_panel
-                    .update(cx, |panel, cx| panel.set_undo_history_limit(event.0, cx));
+                    .update(cx, |panel, cx| panel.set_undo_history_limit(limit, cx)),
+                LimitChanged::RecentFiles(limit) => editor
+                    .recent
+                    .update(cx, |recent, _| recent.set_limit(limit)),
             },
         )
         .detach();
+        let menu_editor = cx.weak_entity();
+        let menu_recent = recent.clone();
         let menu_script_panel = script_panel.clone();
         let menu_bar = MenuBar::new(window, cx, move |translations| {
-            Self::menu_entries(translations, &menu_script_panel)
+            Self::menu_entries(
+                translations,
+                &menu_script_panel,
+                menu_recent.clone(),
+                menu_editor.clone(),
+            )
         });
         let command_palette = cx.new(|_| CommandPalette::new(menu_bar.clone(), focus.clone()));
         let (dock_area, _) = DockSkin::dock_area("actiona-editor", None, window, cx);
@@ -355,23 +341,38 @@ impl Editor {
             area.set_dock_size(DockPlacement::Left, px(256.), window, cx);
         });
 
-        Self {
+        let editor = Self {
             menu_bar,
+            toolbar_hidden: state.toolbar_hidden,
             focus,
             settings_dialog,
             shortcut_dialog,
             command_palette,
             script_panel,
             dock_area,
-            edited: false,
-            close_prompt_open: false,
-        }
+            script,
+            recent,
+            saved_revision: 0,
+            pending_save: None,
+            opening: false,
+            unsaved_prompt_open: false,
+        };
+        editor.update_title(window, cx);
+        editor
     }
 
     fn menu_entries(
         translations: &Translations,
         script_panel: &Entity<ScriptPanel>,
+        recent: Entity<RecentScripts>,
+        editor: WeakEntity<Self>,
     ) -> Vec<MenuBarEntry> {
+        let file_editor = editor.clone();
+        let file_enabled = move |cx: &App| {
+            file_editor
+                .upgrade()
+                .is_some_and(|editor| editor.read(cx).file_commands_available())
+        };
         let delete_panel = script_panel.clone();
         let move_up_panel = script_panel.clone();
         let move_down_panel = script_panel.clone();
@@ -386,15 +387,34 @@ impl Editor {
                 [
                     MenuBarItem::new("editor-menu-file-new", translations, NewScript)
                         .with_icon(IconName::FilePlus)
+                        .enabled_when(file_enabled.clone())
+                        .in_toolbar()
                         .in_palette(),
                     MenuBarItem::new("editor-menu-file-open", translations, OpenScript)
-                        .with_icon(IconName::FolderOpen),
-                    MenuBarItem::submenu("editor-menu-file-recent", translations, |_| vec![]),
+                        .with_icon(IconName::FolderOpen)
+                        .enabled_when(file_enabled.clone())
+                        .in_toolbar()
+                        .in_palette(),
+                    MenuBarItem::submenu("editor-menu-file-recent", translations, move |cx| {
+                        recent.read(cx).menu_items(cx)
+                    }),
                     MenuBarItem::new("editor-menu-file-save", translations, SaveScript)
                         .with_icon(IconName::Save)
+                        .enabled_when(file_enabled.clone())
+                        .in_toolbar()
                         .in_palette(),
                     MenuBarItem::new("editor-menu-file-save-as", translations, SaveScriptAs)
-                        .with_icon(IconName::Save),
+                        .with_icon(IconName::Save)
+                        .enabled_when(file_enabled.clone())
+                        .in_palette(),
+                    MenuBarItem::new(
+                        "editor-menu-file-save-copy-as",
+                        translations,
+                        SaveScriptCopyAs,
+                    )
+                    .with_icon(IconName::Save)
+                    .enabled_when(file_enabled)
+                    .in_palette(),
                     MenuBarItem::separator(),
                     MenuBarItem::new("editor-menu-file-quit", translations, Quit)
                         .with_icon(IconName::LogOut)
@@ -412,6 +432,7 @@ impl Editor {
                             undo_label_panel.read(cx).history_label(false, cx)
                         })
                         .enabled_when(move |cx| undo_panel.read(cx).can_undo(cx))
+                        .in_toolbar()
                         .in_palette(),
                     MenuBarItem::new("editor-menu-edit-redo", translations, Redo)
                         .with_icon(IconName::Redo)
@@ -420,6 +441,7 @@ impl Editor {
                             redo_label_panel.read(cx).history_label(true, cx)
                         })
                         .enabled_when(move |cx| redo_panel.read(cx).can_redo(cx))
+                        .in_toolbar()
                         .in_palette(),
                     MenuBarItem::separator(),
                     MenuBarItem::new("editor-menu-edit-select-all", translations, SelectAll)
@@ -483,8 +505,23 @@ impl Editor {
                 ],
             ),
             MenuBarEntry::new("editor-menu-script", translations, []),
-            MenuBarEntry::new("editor-menu-window", translations, []),
+            MenuBarEntry::new(
+                "editor-menu-window",
+                translations,
+                [
+                    MenuBarItem::new("editor-menu-window-toolbar", translations, ToolbarWindow)
+                        .checked_when(move |cx| {
+                            editor
+                                .upgrade()
+                                .is_some_and(|editor| !editor.read(cx).toolbar_hidden)
+                        })
+                        .in_palette(),
+                ],
+            ),
             MenuBarEntry::new("editor-menu-help", translations, []),
         ]
     }
 }
+
+#[cfg(test)]
+mod tests;

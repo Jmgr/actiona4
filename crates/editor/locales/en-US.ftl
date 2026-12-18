@@ -13,6 +13,9 @@ editor-menu-file-open =
 editor-menu-file-recent =
     .label = Open Recent
 
+editor-menu-file-clear-recent =
+    .label = Clear Recent Scripts
+
 editor-menu-file-save =
     .label = Save Script
     .accesskey = S
@@ -20,6 +23,10 @@ editor-menu-file-save =
 editor-menu-file-save-as =
     .label = Save As…
     .accesskey = A
+
+editor-menu-file-save-copy-as =
+    .label = Save Copy As…
+    .accesskey = C
 
 editor-menu-file-quit =
     .label = Quit
@@ -108,6 +115,10 @@ editor-menu-window =
     .label = Window
     .accesskey = W
 
+editor-menu-window-toolbar =
+    .label = Toolbar
+    .accesskey = T
+
 editor-menu-help =
     .label = ?
     .accesskey = ?
@@ -115,8 +126,24 @@ editor-menu-help =
 editor-panel-actions = Actions
 editor-action-filter-placeholder = Filter actions…
 editor-panel-script = Script
-editor-script-empty = No script loaded
-editor-status-sample = Sample
+editor-script-empty = Drag an action here to start your script
+editor-untitled = Untitled
+editor-opening = Opening script…
+editor-open-failed = Couldn’t open the script
+editor-new-question = Save changes before creating a new script?
+editor-copy-suffix = Copy
+editor-save-copy-same-path = Choose a different file. This path points to the current script.
+editor-open-question = Save changes before opening another script?
+editor-open-invalid = Select a single .actiona file.
+editor-save-preparing = Preparing script…
+editor-save-copying = Copying script…
+editor-save-writing = Saving script…
+editor-save-failed = Couldn’t save the script
+editor-save-conflict = The file changed on disk. Use Save As to save your changes to another file.
+editor-save-cancel = Cancel
+editor-close-question = Save changes before quitting?
+editor-close-save = Save
+editor-close-discard = Discard
 
 editor-settings-title = Settings
 editor-settings-general = General

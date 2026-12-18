@@ -730,7 +730,7 @@ Returns a clone of this file handle. Both handles share the same underlying file
 
 > **equals**(`other`: `File`): [`boolean`](https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Boolean)
 
-Returns `true` if both handles refer to the same file path.
+Returns `true` if both handles refer to the same file, even through different paths.
 
 #### Parameters
 

@@ -53,6 +53,18 @@ impl ActionRows {
         }
     }
 
+    pub(super) fn replace_tree(&mut self, tree: ActionTree) {
+        self.cancel_metadata_edit();
+        self.clear_selection();
+        self.history.clear();
+        self.visible = tree.visible_rows();
+        self.tree = tree;
+    }
+
+    pub(super) fn snapshot(&self) -> ActionTree {
+        self.tree.clone()
+    }
+
     fn can_drag_row(&self, id: NodeId) -> bool {
         let node = self.tree.get_node(id).expect("visible node exists");
         node.is_action()

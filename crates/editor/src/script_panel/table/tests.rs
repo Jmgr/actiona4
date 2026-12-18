@@ -57,7 +57,8 @@ fn branch_drag_fixture(
             cx,
             |window, cx| {
                 let actions = cx.new(|cx| ActionListPanel::new(window, cx));
-                let script = cx.new(|cx| ScriptPanel::new(window, cx, &[], 10));
+                let script = cx
+                    .new(|cx| ScriptPanel::new(window, cx, build_sample_tree().unwrap(), &[], 10));
                 cx.new(|_| BranchDragFixture { actions, script })
             },
         )
@@ -715,4 +716,33 @@ fn modified_clicks_keep_selection_to_one_kind() {
     rows.toggle_collapsed(yes);
     assert_eq!(rows.selected, [message_box, scroll].into());
     assert!(!rows.visible.contains(&click));
+}
+
+#[test]
+fn revisions_survive_undo_and_distinguish_new_edits_without_history() {
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    let start = rows.revision();
+    let prompt = rows.visible[0];
+    let scroll = rows.visible[5];
+    rows.toggle_collapsed(prompt);
+    rows.select(1, false, false);
+    assert_eq!(rows.revision(), start);
+    assert!(rows.delete_selected_actions());
+    let saved = rows.revision();
+    assert_ne!(saved, start);
+    assert!(rows.restore_history(false));
+    assert_eq!(rows.revision(), start);
+    assert!(rows.restore_history(true));
+    assert_eq!(rows.revision(), saved);
+    assert!(rows.restore_history(false));
+    rows.drop_existing_actions(&[scroll], ActionDrop::Before(prompt), false)
+        .unwrap();
+    let branch = rows.revision();
+    assert_ne!(branch, saved);
+    assert!(!rows.can_redo());
+    rows.set_undo_history_limit(0);
+    rows.select(0, false, false);
+    assert!(rows.delete_selected_actions());
+    assert_ne!(rows.revision(), branch);
+    assert!(!rows.can_undo());
 }

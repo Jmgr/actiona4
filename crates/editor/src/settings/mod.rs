@@ -158,9 +158,10 @@ where
     }
 }
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct EditorState {
+    pub toolbar_hidden: bool,
     pub recent_files: Vec<PathBuf>,
     pub window_bounds: Option<WindowBounds>,
     pub script_columns: Vec<ScriptColumnLayout>,
@@ -170,21 +171,6 @@ pub struct EditorState {
 pub struct ScriptColumnLayout {
     pub key: String,
     pub width: f32,
-}
-
-impl EditorState {
-    #[expect(dead_code, reason = "Used once the editor can open scripts")]
-    pub fn record_recent_file(&mut self, path: PathBuf, settings: &EditorSettings) {
-        if settings.max_recent_files == 0 {
-            return;
-        }
-
-        self.recent_files.push(path);
-
-        while self.recent_files.len() > settings.max_recent_files {
-            self.recent_files.remove(0);
-        }
-    }
 }
 
 #[derive(Clone, Debug)]

@@ -1,8 +1,10 @@
 mod action_drop;
-mod sample;
+#[cfg(test)]
+pub mod sample;
 mod summary;
 mod table;
 
+use action_definition::tree::ActionTree;
 use gpui_kit::{
     App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
@@ -16,7 +18,7 @@ use gpui_kit::{
     div,
 };
 
-use self::{sample::build_sample_tree, table::ActionRows};
+use self::table::ActionRows;
 use crate::{settings::ScriptColumnLayout, translations::Translations};
 
 pub struct ScriptPanel {
@@ -32,13 +34,11 @@ impl ScriptPanel {
     pub fn new(
         window: &mut Window,
         cx: &mut Context<Self>,
+        tree: ActionTree,
         columns: &[ScriptColumnLayout],
         undo_history_limit: usize,
     ) -> Self {
-        let mut rows = ActionRows::new(
-            build_sample_tree().expect("valid sample action tree"),
-            columns,
-        );
+        let mut rows = ActionRows::new(tree, columns);
         rows.set_undo_history_limit(undo_history_limit);
         let table = cx.new(|cx| {
             TableState::new(rows, window, cx)
@@ -46,6 +46,15 @@ impl ScriptPanel {
                 .col_selectable(false)
                 .col_resizable(true)
         });
+        let mut revision = table.read(cx).delegate().revision();
+        cx.observe(&table, move |_, table, cx| {
+            let current = table.read(cx).delegate().revision();
+            if revision != current {
+                revision = current;
+                cx.notify();
+            }
+        })
+        .detach();
         cx.subscribe(&table, |_, table, event: &TableEvent, cx| {
             table.update(cx, |table, cx| {
                 match event {
@@ -71,6 +80,31 @@ impl ScriptPanel {
         }
     }
 
+    pub fn revision(&self, cx: &App) -> u64 {
+        self.table.read(cx).delegate().revision()
+    }
+
+    pub fn replace_tree(&self, tree: ActionTree, window: &mut Window, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().replace_tree(tree);
+            table.refresh(cx);
+            table.scroll_to_col(0, cx);
+            table.scroll_to_row(0, cx);
+            table.focus_handle(cx).focus(window, cx);
+            cx.notify();
+        });
+    }
+
+    pub fn snapshot(&self, cx: &App) -> ActionTree {
+        self.table.read(cx).delegate().snapshot()
+    }
+
+    pub fn commit_metadata_edit(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.table.update(cx, |table, cx| {
+            ActionRows::finish_metadata_edit(table, window, cx)
+        })
+    }
+
     pub fn contains_point(&self, point: Point<Pixels>) -> bool {
         self.bounds.contains(&point)
     }
@@ -83,6 +117,7 @@ impl ScriptPanel {
         self.table.update(cx, |table, _| {
             table.delegate_mut().set_undo_history_limit(limit);
         });
+        cx.notify();
     }
 
     pub fn can_undo(&self, cx: &App) -> bool {

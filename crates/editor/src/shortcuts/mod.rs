@@ -11,7 +11,7 @@ use gpui_kit::{
 use crate::{
     editor::{
         DeleteAction, InvertSelection, MoveDown, MoveUp, NewScript, OpenCommandPalette, OpenScript,
-        Quit, Redo, SaveScript, SelectAll, SelectNone, Settings, Undo,
+        Quit, Redo, SaveScript, SaveScriptAs, SelectAll, SelectNone, Settings, Undo,
     },
     script_panel::ScriptPanel,
     translations::Translations,
@@ -81,6 +81,7 @@ pub static COMMANDS: &[ShortcutCommand] = &[
     ShortcutCommand::new::<NewScript>("editor-menu-file-new", "ctrl-n", Editor),
     ShortcutCommand::new::<OpenScript>("editor-menu-file-open", "ctrl-o", Editor),
     ShortcutCommand::new::<SaveScript>("editor-menu-file-save", "ctrl-s", Editor),
+    ShortcutCommand::new::<SaveScriptAs>("editor-menu-file-save-as", "ctrl-shift-s", Editor),
     ShortcutCommand::new::<Quit>("editor-menu-file-quit", "ctrl-q", Editor),
     ShortcutCommand::new::<Settings>("editor-menu-tools-settings", "ctrl-,", Editor),
     ShortcutCommand::new::<OpenCommandPalette>(

@@ -20,7 +20,7 @@ use interprocess::local_socket::{
 };
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 use parking_lot::RwLock;
-use platform::{RunningScript, paths_match};
+use platform::RunningScript;
 use tokio::{fs, io::AsyncReadExt, process::Command, select, signal, sync::mpsc, time::sleep};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -81,6 +81,21 @@ fn child_command(
 
     platform::configure_command(&mut command);
     Ok(command)
+}
+
+fn paths_match(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    // A watch can also report unrelated pipes and devices. Never open those.
+    if left.is_file()
+        && right.is_file()
+        && let Ok(same) = same_file::is_same_file(left, right)
+    {
+        return same;
+    }
+    // Removed or moved files can only be matched by name.
+    platform::paths_match(left, right)
 }
 
 fn affects_script(event: &Event, filepath: &Path) -> bool {
@@ -455,6 +470,22 @@ mod tests {
             &Event::new(EventKind::Access(AccessKind::Read)).add_path(filepath.into()),
             filepath
         ));
+    }
+
+    #[test]
+    fn watches_changes_via_hard_links_and_removal_by_name() {
+        use std::fs;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("script.ts");
+        let alias = dir.path().join("other.ts");
+        fs::write(&path, "script").unwrap();
+        fs::hard_link(&path, &alias).unwrap();
+        let event = Event::new(EventKind::Any).add_path(alias.clone());
+        assert!(affects_script(&event, &path));
+        fs::remove_file(&alias).unwrap();
+        assert!(!affects_script(&event, &path));
+        assert!(affects_script(&event, &alias));
     }
 
     #[tokio::test]

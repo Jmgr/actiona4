@@ -55,7 +55,8 @@ pub fn remove_directory_from_path(path_scope: PathScope, directory_path: &str) -
     let mut removed_any_entry = false;
 
     for path_entry in path_entries {
-        if path_entry_matches(&path_entry, &normalized_directory_path) {
+        // Removing one PATH entry must not remove other aliases the user configured.
+        if path_entry_matches(&path_entry, &normalized_directory_path, strings_equal) {
             removed_any_entry = true;
             continue;
         }
@@ -97,7 +98,7 @@ fn path_entries_contain_executable(
     path_entries
         .iter()
         .map(AsRef::as_ref)
-        .filter(|path_entry| !path_entry_matches(path_entry, excluded_directory))
+        .filter(|path_entry| !path_entry_matches(path_entry, excluded_directory, same_directory))
         .any(|path_entry| {
             Path::new(&expand_environment_variables(path_entry))
                 .join(executable_name)
@@ -108,10 +109,14 @@ fn path_entries_contain_executable(
 fn path_contains_entry(path_entries: &[impl AsRef<str>], directory_path: &str) -> bool {
     path_entries
         .iter()
-        .any(|path_entry| path_entry_matches(path_entry.as_ref(), directory_path))
+        .any(|path_entry| path_entry_matches(path_entry.as_ref(), directory_path, same_directory))
 }
 
-fn path_entry_matches(path_entry: &str, directory_path: &str) -> bool {
+fn path_entry_matches(
+    path_entry: &str,
+    directory_path: &str,
+    matches: fn(&str, &str) -> bool,
+) -> bool {
     let normalized_entry = normalize_path_entry(path_entry);
     if normalized_entry.is_empty() {
         return false;
@@ -122,15 +127,22 @@ fn path_entry_matches(path_entry: &str, directory_path: &str) -> bool {
         return false;
     }
 
-    if strings_equal(&normalized_entry, &normalized_directory_path) {
-        return true;
-    }
-
     let expanded_entry = normalize_path_entry(&expand_environment_variables(&normalized_entry));
     let expanded_directory_path =
         normalize_path_entry(&expand_environment_variables(&normalized_directory_path));
 
-    strings_equal(&expanded_entry, &expanded_directory_path)
+    matches(&expanded_entry, &expanded_directory_path)
+}
+
+fn same_directory(left: &str, right: &str) -> bool {
+    // PATH may contain missing directories or unexpanded environment variables.
+    if Path::new(left).is_dir()
+        && Path::new(right).is_dir()
+        && let Ok(same) = same_file::is_same_file(left, right)
+    {
+        return same;
+    }
+    strings_equal(left, right)
 }
 
 pub(super) fn strip_surrounding_quotes(path_entry: &str) -> &str {
@@ -164,7 +176,30 @@ mod tests {
 
     use tempfile::tempdir;
 
-    use super::path_entries_contain_executable;
+    use super::{
+        path_contains_entry, path_entries_contain_executable, path_entry_matches, strings_equal,
+    };
+
+    #[test]
+    fn path_entries_resolve_directory_aliases_and_keep_missing_names() {
+        let directory = tempdir().unwrap();
+        let child = directory.path().join("child");
+        fs::create_dir(&child).unwrap();
+        let alias = child.join("..");
+        let entries = [alias.to_str().unwrap()];
+        let path = directory.path().to_str().unwrap();
+        assert!(path_contains_entry(&entries, path));
+        assert!(!path_entry_matches(entries[0], path, strings_equal));
+        fs::write(directory.path().join("actiona-run.exe"), "").unwrap();
+        assert!(!path_entries_contain_executable(
+            &entries,
+            "actiona-run.exe",
+            path
+        ));
+        let missing = directory.path().join("missing");
+        let missing = missing.to_str().unwrap();
+        assert!(path_contains_entry(&[missing], missing));
+    }
 
     #[test]
     fn path_entries_contain_executable_ignores_the_excluded_directory() {

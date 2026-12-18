@@ -5843,7 +5843,7 @@ declare class File {
      */
     clone(): File;
     /**
-     * Returns `true` if both handles refer to the same file path.
+     * Returns `true` if both handles refer to the same file, even through different paths.
      */
     equals(other: File): boolean;
     /**

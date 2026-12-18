@@ -5,6 +5,7 @@ use std::{cell::Cell, future::ready, rc::Rc};
 use actiona_common::sentry::setup_crash_reporting;
 use async_compat::Compat;
 use color_eyre::{Result, eyre::eyre};
+use file_format::Script;
 use futures::executor::block_on;
 use gpui_kit::{
     App, AppContext as _, TitlebarOptions, WindowBounds, WindowOptions, application,
@@ -16,7 +17,7 @@ use tokio::sync::oneshot;
 
 use crate::{
     editor::Editor,
-    settings::{EditorConfig, EditorSettingsSaver, ScriptColumnLayout},
+    settings::{EditorConfig, EditorSettingsSaver, EditorState},
     theme::ThemePreference,
     translations::Translations,
 };
@@ -82,18 +83,13 @@ fn restore_x11_position(window: &Window, bounds: Bounds<Pixels>) -> Result<()> {
     Ok(())
 }
 
-struct WindowState {
-    bounds: WindowBounds,
-    script_columns: Vec<ScriptColumnLayout>,
-}
-
 fn run(
     cx: &mut App,
-    output_state: Rc<Cell<Option<WindowState>>>,
-    input_bounds: Option<WindowBounds>,
-    script_columns: Vec<ScriptColumnLayout>,
+    output_state: Rc<Cell<Option<EditorState>>>,
+    state: EditorState,
     settings_saver: EditorSettingsSaver,
 ) -> Result<()> {
+    let input_bounds = state.window_bounds.map(WindowBounds::from);
     let close_state = output_state.clone();
     let (window, editor) = gpui_kit::open_window(
         WindowOptions {
@@ -135,7 +131,7 @@ fn run(
                 })
                 .detach();
 
-            let editor = cx.new(|cx| Editor::new(window, cx, settings_saver, &script_columns));
+            let editor = cx.new(|cx| Editor::new(window, cx, settings_saver, state, Script::new()));
             let close_editor = editor.clone();
             window.on_window_should_close(cx, move |window, cx| {
                 if !close_editor.update(cx, |editor, cx| editor.confirm_close(window, cx)) {
@@ -143,10 +139,7 @@ fn run(
                 }
 
                 Editor::close_settings(&close_editor, window, cx);
-                close_state.set(Some(WindowState {
-                    bounds: window.window_bounds(),
-                    script_columns: close_editor.read(cx).collect_script_column_layout(cx),
-                }));
+                close_state.set(Some(close_editor.read(cx).collect_state(window, cx)));
                 true
             });
 
@@ -159,10 +152,7 @@ fn run(
     cx.on_app_quit(move |cx| {
         if let Ok(state) = window.update(cx, |_, window, cx| {
             Editor::close_settings(&editor, window, cx);
-            WindowState {
-                bounds: window.window_bounds(),
-                script_columns: editor.read(cx).collect_script_column_layout(cx),
-            }
+            editor.read(cx).collect_state(window, cx)
         }) {
             output_state.set(Some(state));
         }
@@ -177,9 +167,7 @@ fn main() -> Result<()> {
     let _guard = setup_crash_reporting(built_info::PKG_NAME)?;
 
     let config = block_on(Compat::new(EditorConfig::load()))?;
-    let (window_bounds, script_columns) = config
-        .state
-        .with(|state| (state.window_bounds, state.script_columns.clone()));
+    let state = config.state.with(Clone::clone);
 
     let (startup_tx, mut startup_rx) = oneshot::channel::<Result<()>>();
     let output_state = Rc::new(Cell::new(None));
@@ -199,13 +187,7 @@ fn main() -> Result<()> {
 
         cx.set_global(translations);
 
-        let result = run(
-            cx,
-            local_output_state,
-            window_bounds.map(WindowBounds::from),
-            script_columns,
-            window_settings_saver,
-        );
+        let result = run(cx, local_output_state, state, window_settings_saver);
 
         if result.is_err() {
             cx.spawn(async |cx| cx.update(|app| app.quit())).detach();
@@ -218,13 +200,7 @@ fn main() -> Result<()> {
     block_on(Compat::new(async {
         settings_saver.finish().await;
         if let Some(window_state) = output_state.take() {
-            config
-                .state
-                .with_mut(|state| {
-                    state.window_bounds = Some(window_state.bounds.into());
-                    state.script_columns = window_state.script_columns;
-                })
-                .await?;
+            config.state.replace(window_state).await?;
         }
         Ok(())
     }))

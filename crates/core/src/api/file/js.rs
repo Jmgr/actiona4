@@ -2,7 +2,7 @@
 
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
-use std::{fmt::Debug, io::SeekFrom, sync::Arc};
+use std::{fmt::Debug, fs::OpenOptions, io::SeekFrom, sync::Arc};
 
 use color_eyre::eyre::eyre;
 use macros::{FromJsObject, js_class, js_methods, options, platform};
@@ -12,6 +12,7 @@ use rquickjs::{
     class::{Trace, Tracer},
     prelude::Opt,
 };
+use same_file::Handle;
 use tokio::{
     fs::{self, FileTimes},
     io::{self, AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
@@ -33,11 +34,16 @@ use crate::{
 struct OpenedFile {
     path: String,
     file: Arc<Mutex<fs::File>>,
+    identity: Option<Arc<Handle>>,
 }
 
 impl PartialEq for OpenedFile {
     fn eq(&self, other: &Self) -> bool {
-        self.path == other.path
+        Arc::ptr_eq(&self.file, &other.file)
+            || self
+                .identity
+                .as_ref()
+                .is_some_and(|id| Some(id) == other.identity.as_ref())
     }
 }
 
@@ -87,7 +93,7 @@ pub struct JsOpenOptions {
     pub create_new: bool,
 }
 
-impl From<JsOpenOptions> for fs::OpenOptions {
+impl From<JsOpenOptions> for OpenOptions {
     fn from(value: JsOpenOptions) -> Self {
         Self::new()
             .read(value.read)
@@ -184,19 +190,31 @@ impl JsFile {
     pub async fn open(ctx: Ctx<'_>, path: String, options: Opt<JsOpenOptions>) -> Result<Self> {
         let options = options.unwrap_or_default();
 
-        let file = fs::OpenOptions::from(options)
-            .open(&path)
+        let inner = ctx
+            .user_data()
+            .task_tracker()
+            .spawn_blocking(move || {
+                let file = OpenOptions::from(options).open(&path)?;
+                // Compare the opened objects even if a path is renamed or replaced.
+                // Special files may not expose an identity, but should still open.
+                let identity = file
+                    .try_clone()
+                    .and_then(Handle::from_file)
+                    .ok()
+                    .map(Arc::new);
+                Ok::<_, io::Error>(OpenedFile {
+                    path,
+                    file: Arc::new(Mutex::new(fs::File::from_std(file))),
+                    identity,
+                })
+            })
             .await
+            .map_err(io::Error::other)
+            .and_then(|result| result)
             .map_err(|err| {
                 Exception::throw_message(&ctx, &format!("Error opening the file: {err}"))
             })?;
-
-        Ok(Self {
-            inner: Some(OpenedFile {
-                path,
-                file: Arc::new(Mutex::new(file)),
-            }),
-        })
+        Ok(Self { inner: Some(inner) })
     }
 
     /// Returns true if the file is open.
@@ -716,7 +734,7 @@ impl JsFile {
         self.clone()
     }
 
-    /// Returns `true` if both handles refer to the same file path.
+    /// Returns `true` if both handles refer to the same file, even through different paths.
     #[must_use]
     pub fn equals(&self, other: Self) -> bool {
         self.inner == other.inner

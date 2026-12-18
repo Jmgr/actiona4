@@ -13,6 +13,9 @@ editor-menu-file-open =
 editor-menu-file-recent =
     .label = Ouvrir un fichier récent
 
+editor-menu-file-clear-recent =
+    .label = Effacer la liste des scripts récents
+
 editor-menu-file-save =
     .label = Enregistrer
     .accesskey = E
@@ -20,6 +23,10 @@ editor-menu-file-save =
 editor-menu-file-save-as =
     .label = Enregistrer sous…
     .accesskey = R
+
+editor-menu-file-save-copy-as =
+    .label = Enregistrer une copie sous…
+    .accesskey = C
 
 editor-menu-file-quit =
     .label = Quitter
@@ -108,6 +115,10 @@ editor-menu-window =
     .label = Fenêtre
     .accesskey = T
 
+editor-menu-window-toolbar =
+    .label = Barre d’outils
+    .accesskey = B
+
 editor-menu-help =
     .label = ?
     .accesskey = ?
@@ -115,8 +126,24 @@ editor-menu-help =
 editor-panel-actions = Actions
 editor-action-filter-placeholder = Filtrer les actions…
 editor-panel-script = Script
-editor-script-empty = Aucun script chargé
-editor-status-sample = Exemple
+editor-script-empty = Glissez une action ici pour commencer votre script
+editor-untitled = Sans titre
+editor-opening = Ouverture du script…
+editor-open-failed = Impossible d’ouvrir le script
+editor-new-question = Enregistrer les modifications avant de créer un nouveau script ?
+editor-copy-suffix = Copie
+editor-save-copy-same-path = Choisissez un autre fichier. Ce chemin désigne le script actuel.
+editor-open-question = Enregistrer les modifications avant d’ouvrir un autre script ?
+editor-open-invalid = Sélectionnez un seul fichier .actiona.
+editor-save-preparing = Préparation du script…
+editor-save-copying = Copie du script…
+editor-save-writing = Enregistrement du script…
+editor-save-failed = Impossible d’enregistrer le script
+editor-save-conflict = Le fichier a été modifié sur le disque. Utilisez « Enregistrer sous » pour enregistrer vos modifications dans un autre fichier.
+editor-save-cancel = Annuler
+editor-close-question = Enregistrer les modifications avant de quitter ?
+editor-close-save = Enregistrer
+editor-close-discard = Ne pas enregistrer
 
 editor-settings-title = Paramètres
 editor-settings-general = Général

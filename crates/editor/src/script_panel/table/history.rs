@@ -57,11 +57,15 @@ impl HistoryEdit {
 }
 
 struct HistoryEntry {
+    revision: u64,
     tree: ActionTree,
     edit: HistoryEdit,
 }
 
 pub(super) struct TreeHistory {
+    revision: u64,
+    // Never rewind this counter on undo, even when replacing the redo branch.
+    last_revision: u64,
     undo: VecDeque<HistoryEntry>,
     redo: VecDeque<HistoryEntry>,
     limit: usize,
@@ -70,6 +74,8 @@ pub(super) struct TreeHistory {
 impl Default for TreeHistory {
     fn default() -> Self {
         Self {
+            revision: 0,
+            last_revision: 0,
             undo: VecDeque::new(),
             redo: VecDeque::new(),
             limit: DEFAULT_UNDO_HISTORY_LIMIT,
@@ -78,6 +84,13 @@ impl Default for TreeHistory {
 }
 
 impl TreeHistory {
+    pub(super) fn clear(&mut self) {
+        *self = Self {
+            limit: self.limit,
+            ..Self::default()
+        };
+    }
+
     fn trim(&mut self) {
         let excess = (self.undo.len() + self.redo.len()).saturating_sub(self.limit);
         // Keep the most recent undo steps first when lowering the limit.
@@ -87,6 +100,8 @@ impl TreeHistory {
     }
 
     fn record(&mut self, previous: HistoryEntry) {
+        self.last_revision += 1;
+        self.revision = self.last_revision;
         self.redo.clear();
         if self.limit > 0 {
             self.undo.push_back(previous);
@@ -96,6 +111,10 @@ impl TreeHistory {
 }
 
 impl ActionRows {
+    pub(in crate::script_panel) const fn revision(&self) -> u64 {
+        self.history.revision
+    }
+
     /// Commits the draft only when the edit returns a change.
     pub(super) fn edit_tree<T>(
         &mut self,
@@ -106,6 +125,7 @@ impl ActionRows {
             return Ok(None);
         };
         self.history.record(HistoryEntry {
+            revision: self.history.revision,
             tree: mem::replace(&mut self.tree, draft),
             edit,
         });
@@ -149,6 +169,7 @@ impl ActionRows {
             let node = self.tree.get_node(id).expect("row node exists");
             let _ = restored.tree.set_node_collapsed(id, node.is_collapsed());
         }
+        mem::swap(&mut self.history.revision, &mut restored.revision);
         mem::swap(&mut self.tree, &mut restored.tree);
         destination.push_back(restored);
         self.visible = self.tree.visible_rows();

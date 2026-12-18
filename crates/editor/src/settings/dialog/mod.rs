@@ -39,9 +39,12 @@ pub struct SettingsDialog {
     theme_save: SaveStatus,
 }
 
-pub struct UndoHistoryLimitChanged(pub usize);
+pub enum LimitChanged {
+    RecentFiles(usize),
+    UndoHistory(usize),
+}
 
-impl EventEmitter<UndoHistoryLimitChanged> for SettingsDialog {}
+impl EventEmitter<LimitChanged> for SettingsDialog {}
 
 impl SettingsDialog {
     pub fn new(

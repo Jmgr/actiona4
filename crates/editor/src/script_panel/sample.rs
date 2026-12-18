@@ -8,7 +8,7 @@ use action_definition::{
     tree::{ActionTree, Error},
 };
 
-pub(super) fn build_sample_tree() -> Result<ActionTree, Error> {
+pub fn build_sample_tree() -> Result<ActionTree, Error> {
     let mut tree = ActionTree::default();
     let root = tree.root();
     let prompt = MessageBox {
