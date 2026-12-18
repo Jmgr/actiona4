@@ -57,6 +57,21 @@ editor-history-copy =
         [one] la copie d’une action
        *[other] la copie de { $count } actions
     }
+editor-history-cut =
+    { $count ->
+        [one] la coupe d’une action
+       *[other] la coupe de { $count } actions
+    }
+editor-history-paste =
+    { $count ->
+        [one] le collage d’une action
+       *[other] le collage de { $count } actions
+    }
+editor-history-duplicate =
+    { $count ->
+        [one] la duplication d’une action
+       *[other] la duplication de { $count } actions
+    }
 editor-history-delete =
     { $count ->
         [one] la suppression d’une action
@@ -64,6 +79,22 @@ editor-history-delete =
     }
 editor-history-edit-label = la modification d’une étiquette
 editor-history-edit-comment = la modification d’un commentaire
+
+editor-menu-edit-cut =
+    .label = Couper
+    .accesskey = U
+
+editor-menu-edit-copy =
+    .label = Copier
+    .accesskey = P
+
+editor-menu-edit-paste =
+    .label = Coller
+    .accesskey = O
+
+editor-menu-edit-duplicate =
+    .label = Dupliquer
+    .accesskey = Q
 
 editor-menu-edit-filter =
     .label = Filtrer les actions du script
@@ -199,6 +230,17 @@ editor-script-label = Libellé
 editor-script-type = Type d’action
 editor-script-parameters = Résumé
 editor-script-comment = Commentaire
+editor-script-cut = { editor-menu-edit-cut.label }
+editor-script-copy = { editor-menu-edit-copy.label }
+editor-script-duplicate = { editor-menu-edit-duplicate.label }
+editor-script-cut-contents = Couper le contenu
+editor-script-copy-contents = Copier le contenu
+editor-script-paste-before = Coller avant
+editor-script-paste-branch = Coller dans la branche
+editor-script-paste-end = Coller à la fin
+editor-script-delete = Supprimer
+editor-script-expand = Développer
+editor-script-collapse = Réduire
 editor-script-edit-label = Modifier le libellé
 editor-script-edit-comment = Modifier le commentaire
 editor-script-comment-edit-keys = Entrée pour appliquer · Maj+Entrée pour un saut de ligne

@@ -143,7 +143,7 @@ impl ActionDrop {
         }
     }
 
-    fn for_row(tree: &ActionTree, id: NodeId) -> (Self, Option<Self>) {
+    pub(super) fn for_row(tree: &ActionTree, id: NodeId) -> (Self, Option<Self>) {
         let node = tree.get_node(id).expect("visible node exists");
         if node.is_branch() {
             return (Self::AppendToBranch(id), None);

@@ -1,12 +1,12 @@
 use action_definition::{actions::WithDefinition as _, tree::Node};
 use gpui_kit::{
-    App, ClickEvent, Context, Div, Focusable, InteractiveElement as _, IntoElement,
+    App, ClickEvent, Context, Div, Focusable, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, Pixels, SharedString, Stateful, StatefulInteractiveElement as _,
     Styled as _, Window,
     assets::IconName,
     component::{
         ActiveTheme as _, ElementExt as _, Icon,
-        menu::{ContextMenuExt as _, PopupMenuItem},
+        menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
         table::{Column, TableDelegate, TableState},
     },
     div,
@@ -167,14 +167,33 @@ impl TableDelegate for ActionRows {
             })
     }
 
+    fn context_menu(
+        &mut self,
+        row_ix: usize,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> PopupMenu {
+        // The script owns its selection. Discard the table's transient row index
+        // before any command can rearrange the rows.
+        cx.defer_in(window, |table, _, cx| table.set_right_clicked_row(None, cx));
+        self.row_menu(row_ix, menu, cx)
+    }
+
     fn render_tr(
         &mut self,
         row_ix: usize,
         window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> Stateful<Div> {
-        let row = div().id(("script-row", row_ix));
-        let Some(&id) = self.visible.get(row_ix) else {
+        let id = self.visible.get(row_ix).copied();
+        let row = div().id(("script-row", row_ix)).on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |table, _, window, cx| {
+                Self::prepare_row_menu(table, row_ix, id, window, cx);
+            }),
+        );
+        let Some(id) = id else {
             return row;
         };
         let node = self.tree.get_node(id).expect("visible node exists");
@@ -224,6 +243,12 @@ impl TableDelegate for ActionRows {
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
         div()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|table, _, window, cx| {
+                    Self::prepare_row_menu(table, 0, None, window, cx);
+                }),
+            )
             .size_full()
             .flex()
             .items_center()

@@ -57,6 +57,21 @@ editor-history-copy =
         [one] copying an action
        *[other] copying { $count } actions
     }
+editor-history-cut =
+    { $count ->
+        [one] cutting an action
+       *[other] cutting { $count } actions
+    }
+editor-history-paste =
+    { $count ->
+        [one] pasting an action
+       *[other] pasting { $count } actions
+    }
+editor-history-duplicate =
+    { $count ->
+        [one] duplicating an action
+       *[other] duplicating { $count } actions
+    }
 editor-history-delete =
     { $count ->
         [one] deleting an action
@@ -64,6 +79,22 @@ editor-history-delete =
     }
 editor-history-edit-label = editing a label
 editor-history-edit-comment = editing a comment
+
+editor-menu-edit-cut =
+    .label = Cut
+    .accesskey = T
+
+editor-menu-edit-copy =
+    .label = Copy
+    .accesskey = C
+
+editor-menu-edit-paste =
+    .label = Paste
+    .accesskey = E
+
+editor-menu-edit-duplicate =
+    .label = Duplicate
+    .accesskey = L
 
 editor-menu-edit-filter =
     .label = Filter Script Actions
@@ -199,6 +230,17 @@ editor-script-label = Label
 editor-script-type = Action type
 editor-script-parameters = Summary
 editor-script-comment = Comment
+editor-script-cut = { editor-menu-edit-cut.label }
+editor-script-copy = { editor-menu-edit-copy.label }
+editor-script-duplicate = { editor-menu-edit-duplicate.label }
+editor-script-cut-contents = Cut contents
+editor-script-copy-contents = Copy contents
+editor-script-paste-before = Paste before
+editor-script-paste-branch = Paste into branch
+editor-script-paste-end = Paste at end
+editor-script-delete = Delete
+editor-script-expand = Expand
+editor-script-collapse = Collapse
 editor-script-edit-label = Edit label
 editor-script-edit-comment = Edit comment
 editor-script-comment-edit-keys = Enter to apply · Shift+Enter for a new line

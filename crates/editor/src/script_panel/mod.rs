@@ -22,6 +22,7 @@ use gpui_kit::{
     div,
 };
 
+pub use self::table::ClipboardCommand;
 use self::{filter_bar::FilterBar, table::ActionRows};
 use crate::{settings::ScriptColumnLayout, translations::Translations};
 
@@ -211,13 +212,38 @@ impl ScriptPanel {
         });
     }
 
+    pub fn can_run_clipboard(&self, command: ClipboardCommand, cx: &App) -> bool {
+        self.table.read(cx).delegate().can_run_clipboard(command)
+    }
+
+    pub fn run_clipboard(
+        &self,
+        command: ClipboardCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.table.update(cx, |table, cx| {
+            if !ActionRows::finish_metadata_edit(table, window, cx) {
+                return;
+            }
+            match table.delegate_mut().run_clipboard(command) {
+                Ok(Some(row)) => table.scroll_to_row(row, cx),
+                Ok(None) => {}
+                Err(error) => eprintln!("Failed to edit script actions: {error}"),
+            }
+            cx.notify();
+        });
+    }
+
     pub fn can_delete_selected_actions(&self, cx: &App) -> bool {
         self.table.read(cx).delegate().can_delete_selected_actions()
     }
 
-    pub fn delete_selected_actions(&self, cx: &mut Context<Self>) {
+    pub fn delete_selected_actions(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.table.update(cx, |table, cx| {
-            if table.delegate_mut().delete_selected_actions() {
+            if ActionRows::finish_metadata_edit(table, window, cx)
+                && table.delegate_mut().delete_selected_actions()
+            {
                 cx.notify();
             }
         });

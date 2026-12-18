@@ -6,8 +6,8 @@ use config::Store;
 use file_format::Script;
 use futures::executor::block_on;
 use gpui_kit::{
-    AppContext as _, Bounds, Entity, ExternalPaths, FileDropEvent, TestAppContext,
-    VisualTestContext, WindowBounds, WindowOptions, point, px, size,
+    AppContext as _, Bounds, Entity, ExternalPaths, FileDropEvent, Modifiers, MouseButton,
+    TestAppContext, VisualTestContext, WindowBounds, WindowOptions, point, px, size,
     test::{ClickOptions, TestWindowExt as _},
 };
 use tempfile::tempdir;
@@ -694,5 +694,234 @@ fn filter_cannot_hide_an_invalid_label(cx: &TestAppContext) {
     cx.cx.read(|cx| {
         let tree = editor.read(cx).script_panel.read(cx).snapshot(cx);
         assert_eq!(tree.node_by_label("renamed"), Some(tree.visible_rows()[0]));
+    });
+}
+
+fn script_menu(cx: &mut VisualTestContext, row: usize) -> Vec<String> {
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.right_click(("script-row", row), cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window
+            .within("popup-menu")
+            .elements()
+            .iter()
+            .filter_map(|element| element.label().map(str::to_owned))
+            .collect()
+    })
+}
+
+fn choose_script_item(cx: &mut VisualTestContext, label: &str) {
+    let point = cx.update(|window, _| {
+        window
+            .within("popup-menu")
+            .find_by_label(label)
+            .bounds()
+            .center()
+    });
+    cx.simulate_mouse_move(point, None, Modifiers::default());
+    cx.simulate_click(point, Modifiers::default());
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn script_menu_cuts_branch_contents_and_pastes_before_an_action(cx: &TestAppContext) {
+    let dir = tempdir().unwrap();
+    let (editor, mut cx) = sample_fixture(cx, dir.path());
+    assert_eq!(
+        script_menu(&mut cx, 1),
+        [
+            "Cut contents",
+            "Copy contents",
+            "Edit label",
+            "Edit comment",
+            "Collapse"
+        ]
+    );
+    choose_script_item(&mut cx, "Cut contents");
+    let tree = cx
+        .cx
+        .read(|cx| editor.read(cx).script_panel.read(cx).snapshot(cx));
+    assert!(
+        tree.get_node(tree.visible_rows()[1])
+            .unwrap()
+            .children()
+            .is_empty()
+    );
+    assert_eq!(
+        script_menu(&mut cx, 1),
+        ["Paste into branch", "Edit label", "Edit comment"]
+    );
+    cx.simulate_keystrokes("escape");
+    assert_eq!(
+        script_menu(&mut cx, 0),
+        [
+            "Cut",
+            "Copy",
+            "Paste before",
+            "Duplicate",
+            "Edit label",
+            "Edit comment",
+            "Collapse",
+            "Delete"
+        ]
+    );
+    choose_script_item(&mut cx, "Paste before");
+    let tree = cx
+        .cx
+        .read(|cx| editor.read(cx).script_panel.read(cx).snapshot(cx));
+    assert_eq!(
+        tree.node_by_label("click_target"),
+        Some(tree.visible_rows()[0])
+    );
+    cx.simulate_keystrokes("ctrl-z ctrl-z");
+    assert!(!cx.window_title().unwrap().starts_with('*'));
+}
+
+#[gpui_kit::test]
+fn script_menu_preserves_selection_and_pastes_on_blank_space(cx: &TestAppContext) {
+    let dir = tempdir().unwrap();
+    let (editor, mut cx) = sample_fixture(cx, dir.path());
+    cx.update(|window, cx| window.click(("script-row", 0_usize), cx));
+    cx.simulate_keystrokes("ctrl-a");
+    assert_eq!(
+        script_menu(&mut cx, 5),
+        ["Cut", "Copy", "Duplicate", "Delete"]
+    );
+    choose_script_item(&mut cx, "Copy");
+    assert!(!cx.window_title().unwrap().starts_with('*'));
+    let point = cx.update(|window, _| {
+        let last = window.find(("script-row", 5_usize)).bounds();
+        last.center() + point(px(0.), last.size.height * 2.)
+    });
+    cx.simulate_mouse_move(point, None, Modifiers::default());
+    cx.simulate_mouse_down(point, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(point, MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    choose_script_item(&mut cx, "Paste at end");
+    let tree = cx
+        .cx
+        .read(|cx| editor.read(cx).script_panel.read(cx).snapshot(cx));
+    assert_eq!(tree.visible_rows().len(), 12);
+    assert_eq!(
+        tree.node_by_label("click_target_copy"),
+        Some(tree.visible_rows()[8])
+    );
+}
+
+#[gpui_kit::test]
+fn script_menu_supports_empty_scripts_and_clipboard_shortcuts(cx: &TestAppContext) {
+    let dir = tempdir().unwrap();
+    let (editor, mut cx) = sample_fixture(cx, dir.path());
+    cx.update(|window, cx| window.click(("script-row", 2_usize), cx));
+    cx.simulate_keystrokes("ctrl-c ctrl-n");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.right_click("table", cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    choose_script_item(&mut cx, "Paste at end");
+    cx.simulate_keystrokes("ctrl-d ctrl-x ctrl-v");
+    cx.cx.read(|cx| {
+        let panel = editor.read(cx).script_panel.read(cx);
+        assert_eq!(panel.revision(cx), 4);
+        let tree = panel.snapshot(cx);
+        assert_eq!(tree.visible_rows().len(), 2);
+        assert_eq!(
+            tree.node_by_label("click_target_copy"),
+            Some(tree.visible_rows()[1])
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn script_menu_on_label_cell_edits_metadata_and_respects_invalid_input(cx: &TestAppContext) {
+    let dir = tempdir().unwrap();
+    let (editor, mut cx) = sample_fixture(cx, dir.path());
+    cx.update(|window, cx| {
+        let row = ("script-row", 0_usize);
+        let bounds = window.find(row).bounds();
+        let label = window.find(("col-header", 0_usize)).bounds().center();
+        let offset = point(label.x - bounds.left(), bounds.center().y - bounds.top());
+        window.click_with_options(
+            row,
+            ClickOptions::new()
+                .with_button(MouseButton::Right)
+                .with_offset(offset),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    choose_script_item(&mut cx, "Edit label");
+    cx.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.input("click_target", cx);
+    });
+    cx.simulate_keystrokes("ctrl-a ctrl-x");
+    cx.cx.read(|cx| {
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("click_target")
+        );
+    });
+    cx.simulate_keystrokes("ctrl-v");
+    cx.update(|window, cx| window.right_click(("script-row", 5_usize), cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("popup-menu").is_none());
+        assert_eq!(editor.read(cx).script_panel.read(cx).revision(cx), 0);
+    });
+    cx.simulate_keystrokes("ctrl-a");
+    cx.update(|window, cx| window.input("renamed", cx));
+    cx.simulate_keystrokes("enter");
+    cx.cx.read(|cx| {
+        let tree = editor.read(cx).script_panel.read(cx).snapshot(cx);
+        assert_eq!(tree.node_by_label("renamed"), Some(tree.visible_rows()[0]));
+    });
+}
+
+#[gpui_kit::test]
+fn script_menu_filters_commands_and_shares_the_edit_menu_clipboard(cx: &TestAppContext) {
+    let dir = tempdir().unwrap();
+    let (editor, mut cx) = sample_fixture(cx, dir.path());
+    cx.update(|window, cx| window.click(("script-row", 2_usize), cx));
+    cx.simulate_keystrokes("alt-e c");
+    cx.simulate_keystrokes("ctrl-f");
+    cx.update(|window, cx| window.input("click_target", cx));
+    cx.run_until_parked();
+    assert_eq!(
+        script_menu(&mut cx, 0),
+        ["Copy", "Edit label", "Edit comment"]
+    );
+    cx.simulate_keystrokes("escape enter");
+    cx.run_until_parked();
+    assert_eq!(
+        script_menu(&mut cx, 3),
+        ["Paste into branch", "Edit label", "Edit comment"]
+    );
+    choose_script_item(&mut cx, "Paste into branch");
+    cx.cx.read(|cx| {
+        let tree = editor.read(cx).script_panel.read(cx).snapshot(cx);
+        assert_eq!(
+            tree.node_by_label("click_target_copy"),
+            Some(tree.visible_rows()[4])
+        );
+        let commands = editor.read(cx).menu_bar.read(cx).palette_commands(cx);
+        for label in ["Cut", "Copy", "Paste", "Duplicate"] {
+            assert!(
+                commands
+                    .iter()
+                    .any(|command| command.label == label && command.is_enabled(cx))
+            );
+        }
     });
 }

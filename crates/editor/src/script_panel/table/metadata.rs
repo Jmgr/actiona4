@@ -7,7 +7,6 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Sizable as _,
         input::{Escape, Input, InputEvent, InputState, Textarea, TextareaState},
-        menu::{ContextMenuExt as _, PopupMenuItem},
         table::TableState,
     },
     deferred, div, px,
@@ -23,7 +22,7 @@ pub(super) enum MetadataField {
 }
 
 impl MetadataField {
-    const fn edit_title(self) -> &'static str {
+    pub(super) const fn edit_title(self) -> &'static str {
         match self {
             Self::Label => "editor-script-edit-label",
             Self::Comment => "editor-script-edit-comment",
@@ -228,7 +227,7 @@ impl ActionRows {
         Ok(())
     }
 
-    fn begin_metadata_edit(
+    pub(super) fn begin_metadata_edit(
         table: &mut TableState<Self>,
         id: NodeId,
         field: MetadataField,
@@ -257,6 +256,14 @@ impl ActionRows {
         let editor = MetadataEditor::new(id, field, value, window, cx);
         let focus = editor.focus_handle(cx);
         rows.metadata_editor = Some(editor);
+        // The row menu can start editing a column outside the viewport.
+        if let Some(column) = rows
+            .columns
+            .iter()
+            .position(|(column, _)| column.properties().0 == field.field_name())
+        {
+            table.scroll_to_col(column, cx);
+        }
         cx.notify();
         window.on_next_frame(move |window, cx| focus.focus(window, cx));
     }
@@ -327,12 +334,6 @@ pub(super) fn render_metadata_cell(
         return editor.render(cx).into_any_element();
     }
     let table = cx.entity();
-    let open_editor = move |window: &mut Window, cx: &mut App| {
-        table.update(cx, |table, cx| {
-            ActionRows::begin_metadata_edit(table, id, field, window, cx);
-        });
-    };
-    let open_on_double_click = open_editor.clone();
     div()
         .id((field.edit_title(), row_ix))
         .size_full()
@@ -342,15 +343,10 @@ pub(super) fn render_metadata_cell(
         .on_click(move |event, window, cx| {
             if event.click_count() == 2 {
                 cx.stop_propagation();
-                open_on_double_click(window, cx);
+                table.update(cx, |table, cx| {
+                    ActionRows::begin_metadata_edit(table, id, field, window, cx);
+                });
             }
-        })
-        .context_menu(move |menu, _, cx| {
-            let open_editor = open_editor.clone();
-            let title = cx.global::<Translations>().text(field.edit_title());
-            menu.item(PopupMenuItem::new(title).on_click(move |_, window, cx| {
-                open_editor(window, cx);
-            }))
         })
         .into_any_element()
 }

@@ -1,4 +1,6 @@
+mod clipboard;
 mod columns;
+mod context_menu;
 mod delegate;
 mod filter;
 mod history;
@@ -12,10 +14,11 @@ use std::collections::HashSet;
 
 use action_definition::{
     actions::{ActionDefinition, WithDefinition as _},
-    tree::{ActionTree, Error, NodeId},
+    tree::{ActionTree, ClipboardTree, Error, NodeId},
 };
 use gpui_kit::{App, Pixels, SharedString, component::Icon};
 
+pub use self::clipboard::ClipboardCommand;
 pub(super) use self::filter::FilterScope;
 use self::{
     columns::{ScriptColumn, localized_action_name},
@@ -31,6 +34,7 @@ use crate::{
 pub(super) struct ActionRows {
     tree: ActionTree,
     history: TreeHistory,
+    clipboard: Option<ClipboardTree>,
     visible: Vec<NodeId>,
     filter: Option<ScriptFilter>,
     columns: Vec<(ScriptColumn, Pixels)>,
@@ -48,6 +52,7 @@ impl ActionRows {
         Self {
             tree,
             history: TreeHistory::default(),
+            clipboard: None,
             visible,
             filter: None,
             columns: ScriptColumn::restore_layout(saved_columns),
@@ -71,24 +76,34 @@ impl ActionRows {
         self.tree.clone()
     }
 
+    fn has_action_sources(&self, id: NodeId) -> bool {
+        self.tree
+            .get_node(id)
+            .is_ok_and(|node| node.is_action() || node.has_children())
+    }
+
     fn can_drag_row(&self, id: NodeId) -> bool {
-        let node = self.tree.get_node(id).expect("visible node exists");
-        node.is_action()
-            || !node.children().is_empty()
+        self.has_action_sources(id)
             || self.selected.contains(&id)
-                && self.selected.iter().any(|&selected| {
-                    self.tree
-                        .get_node(selected)
-                        .is_ok_and(|branch| !branch.children().is_empty())
-                })
+                && self
+                    .selected
+                    .iter()
+                    .any(|&selected| self.has_action_sources(selected))
     }
 
     pub(super) fn drag_actions(&self, id: NodeId) -> Vec<NodeId> {
-        let candidates = if self.selected.contains(&id) {
-            self.selected.iter().copied().collect()
+        if self.selected.contains(&id) {
+            self.selected_actions()
         } else {
-            vec![id]
-        };
+            self.collect_actions([id])
+        }
+    }
+
+    fn selected_actions(&self) -> Vec<NodeId> {
+        self.collect_actions(self.selected.iter().copied())
+    }
+
+    fn collect_actions(&self, candidates: impl IntoIterator<Item = NodeId>) -> Vec<NodeId> {
         let mut actions = HashSet::new();
         for id in candidates {
             if let Ok(node) = self.tree.get_node(id) {
@@ -178,7 +193,7 @@ impl ActionRows {
                     .any(|&id| rows.tree.ancestors(id).next() != tree.ancestors(id).next());
             Ok(changed.then(|| (sources.to_vec(), HistoryEdit::Move(sources.len()))))
         })?;
-        self.reveal_dropped_actions(target, inserted.as_deref().unwrap_or(sources))
+        self.reveal_actions(target, inserted.as_deref().unwrap_or(sources))
     }
 
     pub(super) fn insert_dropped_action(
@@ -196,20 +211,20 @@ impl ActionRows {
                 Ok(Some((inserted, HistoryEdit::Insert)))
             })?
             .expect("inserting an action creates a node");
-        self.reveal_dropped_actions(target, &[inserted])
+        self.reveal_actions(target, &[inserted])
     }
 
-    fn reveal_dropped_actions(
-        &mut self,
-        target: ActionDrop,
-        inserted: &[NodeId],
-    ) -> Result<usize, Error> {
+    fn reveal_actions(&mut self, target: ActionDrop, inserted: &[NodeId]) -> Result<usize, Error> {
         if let ActionDrop::AppendToBranch(branch) = target {
             self.tree.set_node_collapsed(branch, false)?;
         }
+        Ok(self.select_inserted(inserted))
+    }
+
+    fn select_inserted(&mut self, inserted: &[NodeId]) -> usize {
         self.visible = self.tree.visible_rows();
         self.selected = inserted.iter().copied().collect();
         self.anchor = inserted.first().copied();
-        Ok(self.find_anchor_row().expect("dropped action is visible"))
+        self.find_anchor_row().expect("inserted action is visible")
     }
 }

@@ -27,7 +27,7 @@ use crate::{
     action_list::ActionListPanel,
     command_palette::CommandPalette,
     menubar::{CommandToolbar, MenuBar, MenuBarEntry, MenuBarItem},
-    script_panel::ScriptPanel,
+    script_panel::{ClipboardCommand, ScriptPanel},
     settings::{
         EditorSettingsSaver, EditorState,
         dialog::{LimitChanged, SettingsDialog},
@@ -54,6 +54,7 @@ gpui_kit::actions!(
         Cut,
         Copy,
         Paste,
+        Duplicate,
         SelectAll,
         SelectNone,
         InvertSelection,
@@ -168,6 +169,26 @@ impl Render for Editor {
                     .script_panel
                     .update(cx, |panel, cx| panel.focus_filter(window, cx));
             }))
+            .on_action(cx.listener(|editor, _: &Cut, window, cx| {
+                editor.script_panel.update(cx, |panel, cx| {
+                    panel.run_clipboard(ClipboardCommand::Cut, window, cx);
+                });
+            }))
+            .on_action(cx.listener(|editor, _: &Copy, window, cx| {
+                editor.script_panel.update(cx, |panel, cx| {
+                    panel.run_clipboard(ClipboardCommand::Copy, window, cx);
+                });
+            }))
+            .on_action(cx.listener(|editor, _: &Paste, window, cx| {
+                editor.script_panel.update(cx, |panel, cx| {
+                    panel.run_clipboard(ClipboardCommand::Paste, window, cx);
+                });
+            }))
+            .on_action(cx.listener(|editor, _: &Duplicate, window, cx| {
+                editor.script_panel.update(cx, |panel, cx| {
+                    panel.run_clipboard(ClipboardCommand::Duplicate, window, cx);
+                });
+            }))
             .on_action(cx.listener(|editor, _: &SelectAll, _, cx| {
                 editor
                     .script_panel
@@ -183,10 +204,10 @@ impl Render for Editor {
                     .script_panel
                     .update(cx, |panel, cx| panel.invert_selection(cx));
             }))
-            .on_action(cx.listener(|editor, _: &DeleteAction, _, cx| {
+            .on_action(cx.listener(|editor, _: &DeleteAction, window, cx| {
                 editor
                     .script_panel
-                    .update(cx, |panel, cx| panel.delete_selected_actions(cx));
+                    .update(cx, |panel, cx| panel.delete_selected_actions(window, cx));
             }))
             .on_action(cx.listener(|editor, _: &MoveUp, _, cx| {
                 editor
@@ -379,6 +400,12 @@ impl Editor {
                 .upgrade()
                 .is_some_and(|editor| editor.read(cx).file_commands_available())
         };
+        let clipboard_item = |item: MenuBarItem, command| {
+            let panel = script_panel.clone();
+            item.with_shortcut_context(ScriptPanel::KEY_CONTEXT)
+                .enabled_when(move |cx| panel.read(cx).can_run_clipboard(command, cx))
+                .in_palette()
+        };
         let delete_panel = script_panel.clone();
         let move_up_panel = script_panel.clone();
         let move_down_panel = script_panel.clone();
@@ -449,6 +476,27 @@ impl Editor {
                         .enabled_when(move |cx| redo_panel.read(cx).can_redo(cx))
                         .in_toolbar()
                         .in_palette(),
+                    MenuBarItem::separator(),
+                    clipboard_item(
+                        MenuBarItem::new("editor-menu-edit-cut", translations, Cut)
+                            .with_icon(IconName::Scissors),
+                        ClipboardCommand::Cut,
+                    ),
+                    clipboard_item(
+                        MenuBarItem::new("editor-menu-edit-copy", translations, Copy)
+                            .with_icon(IconName::Copy),
+                        ClipboardCommand::Copy,
+                    ),
+                    clipboard_item(
+                        MenuBarItem::new("editor-menu-edit-paste", translations, Paste)
+                            .with_icon(IconName::ClipboardPaste),
+                        ClipboardCommand::Paste,
+                    ),
+                    clipboard_item(
+                        MenuBarItem::new("editor-menu-edit-duplicate", translations, Duplicate)
+                            .with_icon(IconName::CopyPlus),
+                        ClipboardCommand::Duplicate,
+                    ),
                     MenuBarItem::separator(),
                     MenuBarItem::new("editor-menu-edit-filter", translations, FocusScriptFilter)
                         .with_icon(IconName::Search)
