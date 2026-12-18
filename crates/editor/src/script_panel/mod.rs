@@ -1,4 +1,5 @@
 mod action_drop;
+mod filter_bar;
 #[cfg(test)]
 pub mod sample;
 mod summary;
@@ -7,9 +8,12 @@ mod table;
 use action_definition::tree::ActionTree;
 use gpui_kit::{
     App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    base::actions::{Cancel, SelectDown, SelectNextColumn, SelectPrevColumn, SelectUp},
+    Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, Modifiers, ParentElement as _,
+    Pixels, Point, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    base::{
+        StyledExt,
+        actions::{Cancel, SelectDown, SelectNextColumn, SelectPrevColumn, SelectUp},
+    },
     component::{
         ElementExt as _,
         dock::{BasePanel, Panel, PanelEvent},
@@ -18,10 +22,11 @@ use gpui_kit::{
     div,
 };
 
-use self::table::ActionRows;
+use self::{filter_bar::FilterBar, table::ActionRows};
 use crate::{settings::ScriptColumnLayout, translations::Translations};
 
 pub struct ScriptPanel {
+    filter: FilterBar,
     table: Entity<TableState<ActionRows>>,
     focus: FocusHandle,
     bounds: Bounds<Pixels>,
@@ -69,11 +74,19 @@ impl ScriptPanel {
             });
         })
         .detach();
-        cx.observe_global_in::<Translations>(window, |panel, _, cx| {
-            panel.table.update(cx, |table, cx| table.refresh(cx));
+        cx.observe_global_in::<Translations>(window, |panel, window, cx| {
+            panel.filter.update_locale(window, cx);
+            panel.table.update(cx, |table, cx| {
+                table
+                    .delegate_mut()
+                    .update_filter_locale(cx.global::<Translations>());
+                table.refresh(cx);
+                cx.notify();
+            });
         })
         .detach();
         Self {
+            filter: FilterBar::new(window, cx),
             table,
             focus: cx.focus_handle(),
             bounds: Bounds::default(),
@@ -85,6 +98,7 @@ impl ScriptPanel {
     }
 
     pub fn replace_tree(&self, tree: ActionTree, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter.clear(window, cx);
         self.table.update(cx, |table, cx| {
             table.delegate_mut().replace_tree(tree);
             table.refresh(cx);
@@ -232,14 +246,28 @@ impl ScriptPanel {
 impl Render for ScriptPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = cx.entity();
-        div()
-            .id("script-panel")
-            .size_full()
+        let table = div()
+            .id("script-table-area")
+            .flex_1()
+            .min_h_0()
+            .w_full()
             .key_context(Self::KEY_CONTEXT)
             .track_focus(&self.focus)
-            .on_prepaint(move |bounds, _, cx| {
-                panel.update(cx, |panel, _| panel.bounds = bounds);
-            })
+            .on_key_down(cx.listener(|panel, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "enter"
+                    && event.keystroke.modifiers == Modifiers::default()
+                    && panel.has_navigation_focus(window, cx)
+                    && panel.commit_metadata_edit(window, cx)
+                {
+                    panel.table.update(cx, |table, cx| {
+                        if let Some(row) = table.delegate_mut().reveal_result() {
+                            panel.filter.clear(window, cx);
+                            table.scroll_to_row(row, cx);
+                            cx.stop_propagation();
+                        }
+                    });
+                }
+            }))
             .on_click(cx.listener(|panel, event: &ClickEvent, window, cx| {
                 if event.is_keyboard()
                     || cx.has_active_drag()
@@ -283,7 +311,16 @@ impl Render for ScriptPanel {
                 }
                 cx.stop_propagation();
             }))
-            .child(DataTable::new(&self.table).stripe(true))
+            .child(DataTable::new(&self.table).stripe(true));
+        div()
+            .id("script-panel")
+            .size_full()
+            .v_flex()
+            .on_prepaint(move |bounds, _, cx| {
+                panel.update(cx, |panel, _| panel.bounds = bounds);
+            })
+            .child(self.render_filter(cx))
+            .child(table)
     }
 }
 

@@ -746,3 +746,120 @@ fn revisions_survive_undo_and_distinguish_new_edits_without_history() {
     assert_ne!(rows.revision(), branch);
     assert!(!rows.can_undo());
 }
+
+#[test]
+fn filter_matches_full_metadata_and_localized_columns_in_script_order() {
+    use super::FilterScope::{ActionName, Comment, Everything, Label, Summary};
+    let en = Translations::load(Some("en-US")).unwrap();
+    let fr = Translations::load(Some("fr-FR")).unwrap();
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    let prompt = rows.visible[0];
+    let yes = rows.visible[1];
+    let click = rows.visible[2];
+    let scroll = *rows.visible.last().unwrap();
+    rows.tree.set_node_label(yes, "click_branch").unwrap();
+    rows.tree
+        .set_node_comment(yes, "First line\nHidden text")
+        .unwrap();
+    rows.toggle_collapsed(prompt);
+    let original = rows.visible.clone();
+    for (scope, query, expected) in [
+        (Everything, "  cLicK  ", vec![prompt, yes, click]),
+        (Everything, "320, 180", vec![click]),
+        (Label, "CLICK_", vec![yes, click]),
+        (Label, "target", vec![click]),
+        (ActionName, "click", vec![click]),
+        (ActionName, "yes", vec![yes]),
+        (Comment, "hidden TEXT", vec![yes]),
+        (Comment, "confirm", vec![click]),
+        (Summary, "Left · At (320, 180)", vec![click]),
+        (Summary, "yes", vec![]),
+        (Summary, "Gauche · En (320, 180)", vec![]),
+    ] {
+        rows.set_filter(query, scope, &en);
+        assert_eq!(rows.visible, expected, "{scope:?} {query}");
+    }
+    rows.update_filter_locale(&fr);
+    assert_eq!(rows.visible, [click]);
+    rows.set_filter("OUI", ActionName, &fr);
+    assert_eq!(rows.visible, [yes]);
+    rows.set_filter("DÉFILER", ActionName, &fr);
+    assert_eq!(rows.visible, [scroll]);
+    rows.set_filter("   ", ActionName, &fr);
+    assert_eq!(rows.visible, original);
+    assert!(rows.tree.get_node(prompt).unwrap().is_collapsed());
+    assert_eq!(rows.revision(), 0);
+    assert!(!rows.can_undo());
+}
+
+#[test]
+fn filter_restricts_selection_and_blocks_structural_edits() {
+    use super::FilterScope;
+    let en = Translations::load(Some("en-US")).unwrap();
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    let original = rows.visible.clone();
+    let prompt = original[0];
+    let click = original[2];
+    let scroll = *original.last().unwrap();
+    let definition = rows.tree.definition(click).unwrap().unwrap();
+    rows.select(original.len() - 1, false, false);
+    rows.set_filter("click", FilterScope::Everything, &en);
+    assert!(rows.selected.is_empty());
+    assert!(rows.anchor.is_none());
+    rows.select_all();
+    assert_eq!(rows.selected, [prompt, click].into());
+    rows.select(0, false, false);
+    rows.set_active_row_collapsed(true);
+    assert!(!rows.tree.get_node(prompt).unwrap().is_collapsed());
+    assert!(!rows.can_delete_selected_actions());
+    assert!(!rows.delete_selected_actions());
+    assert!(!rows.can_move_selected_actions(true));
+    assert_eq!(rows.move_selected_actions(true), None);
+    let target = ActionDrop::AppendToRoot;
+    assert!(!rows.accepts_action_drop(&[click], target));
+    assert!(rows.drop_existing_actions(&[click], target, true).is_err());
+    assert!(rows.insert_dropped_action(definition, target).is_err());
+    rows.set_filter("nothingmatches", FilterScope::Everything, &en);
+    assert!(rows.insert_dropped_action(definition, target).is_err());
+    assert_eq!(rows.select_adjacent(true), None);
+    rows.set_filter("", FilterScope::Everything, &en);
+    assert_eq!(rows.visible, original);
+    assert!(!rows.can_undo());
+    assert!(!rows.selected.contains(&scroll));
+}
+
+#[gpui_kit::test]
+fn filter_reveals_nested_result_without_changing_collapse_until_enter(cx: &TestAppContext) {
+    let (table, branch, mut cx) = branch_drag_fixture(cx);
+    let click = cx.cx.read(|cx| {
+        table
+            .read(cx)
+            .delegate()
+            .tree
+            .node_by_label("click_target")
+            .unwrap()
+    });
+    cx.update(|window, cx| {
+        window.click("script-filter", cx);
+        window.input("click_target", cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(table.read(cx).delegate().visible, [click]);
+        assert!(window.try_find(("expand-collapse", 0_usize)).is_none());
+        window.drag_to("click", ("script-row", 0_usize), cx);
+        assert_eq!(table.read(cx).delegate().revision(), 0);
+        window.click(("script-row", 0_usize), cx);
+    });
+    assert!(branch_is_collapsed(&cx, &table, branch));
+    cx.simulate_keystrokes("enter");
+    assert!(!branch_is_collapsed(&cx, &table, branch));
+    cx.cx.read(|cx| {
+        let rows = table.read(cx).delegate();
+        assert_eq!(rows.visible, rows.tree.visible_rows());
+        assert_eq!(rows.selected, [click].into());
+        assert_eq!(rows.find_anchor_row(), Some(2));
+        assert_eq!(rows.revision(), 0);
+    });
+}

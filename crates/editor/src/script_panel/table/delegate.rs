@@ -77,7 +77,12 @@ impl TableDelegate for ActionRows {
             let text_width = measure(column.text(node, translations));
             if matches!(column, ScriptColumn::ActionType) {
                 // Include the indentation, expand control, size_4 icon and gap_2.
-                text_width + tree_indent(node) + EXPAND_COLLAPSE_WIDTH + window.rem_size() * 1.5
+                let indent = if self.filter.is_some() {
+                    Pixels::ZERO
+                } else {
+                    tree_indent(node) + EXPAND_COLLAPSE_WIDTH
+                };
+                text_width + indent + window.rem_size() * 1.5
             } else {
                 text_width
             }
@@ -173,22 +178,29 @@ impl TableDelegate for ActionRows {
             return row;
         };
         let node = self.tree.get_node(id).expect("visible node exists");
-        let has_children = !node.children().is_empty();
+        let has_children = self.filter.is_none() && node.has_children();
         let selection = cx.theme().tokens.table_active;
         row.when(self.selected.contains(&id), |row| row.bg(selection))
-            .when(self.can_drag_row(id), |row| register_row_drag(row, id, cx))
-            .child(render_row_drop_targets(
-                &self.tree,
-                id,
-                row_ix + 1 == self.visible.len(),
-                window,
-                cx,
-            ))
+            .when(self.filter.is_none(), |row| {
+                row.when(self.can_drag_row(id), |row| register_row_drag(row, id, cx))
+                    .child(render_row_drop_targets(
+                        &self.tree,
+                        id,
+                        row_ix + 1 == self.visible.len(),
+                        window,
+                        cx,
+                    ))
+            })
             .on_click(cx.listener(move |table, event: &ClickEvent, window, cx| {
                 table.focus_handle(cx).focus(window, cx);
                 let modifiers = event.modifiers();
                 let toggle = modifiers.secondary(cx);
                 let rows = table.delegate_mut();
+                // Committing a metadata edit on mouse down can remove a filtered row.
+                if rows.visible.get(row_ix) != Some(&id) {
+                    cx.stop_propagation();
+                    return;
+                }
                 rows.select(row_ix, toggle, modifiers.shift);
                 // GPUI counts a rapid sequence continuously, so toggle on each pair.
                 let click_count = event.click_count();
@@ -220,12 +232,18 @@ impl TableDelegate for ActionRows {
             .gap_2()
             .text_color(cx.theme().muted_foreground)
             .child(Icon::new(IconName::Inbox).size_12())
-            .child(cx.global::<Translations>().text("editor-script-empty"))
-            .child(ActionDrop::register_root_area(
-                div().absolute().inset_0(),
-                Pixels::ZERO,
-                cx,
-            ))
+            .child(cx.global::<Translations>().text(if self.filter.is_some() {
+                "editor-script-no-matches"
+            } else {
+                "editor-script-empty"
+            }))
+            .when(self.filter.is_none(), |empty| {
+                empty.child(ActionDrop::register_root_area(
+                    div().absolute().inset_0(),
+                    Pixels::ZERO,
+                    cx,
+                ))
+            })
     }
 
     fn render_td(
@@ -254,25 +272,28 @@ impl TableDelegate for ActionRows {
                     || create_branch_icon(cx),
                     |action| create_action_icon(action.definition(), cx),
                 );
-                let mut cell = cell.flex().items_center().pl(tree_indent(node));
-                if node.children().is_empty() {
-                    cell = cell.child(div().w(EXPAND_COLLAPSE_WIDTH).flex_shrink_0());
-                } else {
-                    cell = cell.child(
-                        div()
-                            .id(("expand-collapse", row_ix))
-                            .cursor_pointer()
-                            .w(EXPAND_COLLAPSE_WIDTH)
-                            .flex_shrink_0()
-                            .child(if node.is_collapsed() { "▸" } else { "▾" })
-                            .on_click(cx.listener(move |table, _, _, cx| {
-                                cx.stop_propagation();
-                                if table.delegate_mut().commit_metadata_edit(cx) {
-                                    table.delegate_mut().toggle_collapsed(id);
-                                }
-                                cx.notify();
-                            })),
-                    );
+                let mut cell = cell.flex().items_center();
+                if self.filter.is_none() {
+                    cell = cell.pl(tree_indent(node));
+                    if node.children().is_empty() {
+                        cell = cell.child(div().w(EXPAND_COLLAPSE_WIDTH).flex_shrink_0());
+                    } else {
+                        cell = cell.child(
+                            div()
+                                .id(("expand-collapse", row_ix))
+                                .cursor_pointer()
+                                .w(EXPAND_COLLAPSE_WIDTH)
+                                .flex_shrink_0()
+                                .child(if node.is_collapsed() { "▸" } else { "▾" })
+                                .on_click(cx.listener(move |table, _, _, cx| {
+                                    cx.stop_propagation();
+                                    if table.delegate_mut().commit_metadata_edit(cx) {
+                                        table.delegate_mut().toggle_collapsed(id);
+                                    }
+                                    cx.notify();
+                                })),
+                        );
+                    }
                 }
                 cell.child(
                     div()

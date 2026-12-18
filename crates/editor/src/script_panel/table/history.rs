@@ -129,7 +129,7 @@ impl ActionRows {
             tree: mem::replace(&mut self.tree, draft),
             edit,
         });
-        self.visible = self.tree.visible_rows();
+        self.rebuild_rows();
         Ok(Some(result))
     }
 
@@ -172,16 +172,7 @@ impl ActionRows {
         mem::swap(&mut self.history.revision, &mut restored.revision);
         mem::swap(&mut self.tree, &mut restored.tree);
         destination.push_back(restored);
-        self.visible = self.tree.visible_rows();
-        self.selected = self
-            .visible
-            .iter()
-            .copied()
-            .filter(|id| self.selected.contains(id))
-            .collect();
-        if self.anchor.is_some_and(|id| !self.visible.contains(&id)) {
-            self.anchor = None;
-        }
+        self.rebuild_rows();
         true
     }
 }

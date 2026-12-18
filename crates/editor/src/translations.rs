@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, rc::Rc};
 
 use action_definition::TranslationKey;
 use color_eyre::{Result, eyre::eyre};
@@ -84,9 +84,10 @@ fn select_locale<'a>(
         .unwrap_or(&locales[0])
 }
 
+#[derive(Clone)]
 pub struct Translations {
-    localized: Option<FluentBundle<FluentResource>>,
-    fallback: FluentBundle<FluentResource>,
+    localized: Option<Rc<FluentBundle<FluentResource>>>,
+    fallback: Rc<FluentBundle<FluentResource>>,
 }
 
 impl Global for Translations {}
@@ -103,11 +104,11 @@ impl Translations {
         let localized = if locale.id == fallback.id {
             None
         } else {
-            Some(locale.bundle()?)
+            Some(Rc::new(locale.bundle()?))
         };
         Ok(Self {
             localized,
-            fallback: fallback.bundle()?,
+            fallback: Rc::new(fallback.bundle()?),
         })
     }
 

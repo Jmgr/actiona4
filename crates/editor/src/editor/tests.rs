@@ -620,3 +620,79 @@ fn saving_before_opening_a_hard_link_keeps_the_just_saved_edits(cx: &TestAppCont
     cx.cx
         .read(|cx| assert_eq!(editor.read(cx).recent.read(cx).paths, [alias]));
 }
+
+#[gpui_kit::test]
+fn script_filter_shortcut_scope_and_escape_preserve_the_document(cx: &TestAppContext) {
+    let dir = tempdir().unwrap();
+    let (editor, mut cx) = sample_fixture(cx, dir.path());
+    let path = dir.path().join("filtered.actiona");
+    cx.update(|window, cx| window.click(("script-row", 0_usize), cx));
+    cx.simulate_keystrokes("ctrl-f");
+    cx.update(|window, cx| window.input("320", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("script-row", 0_usize)).is_some());
+        assert!(window.try_find(("script-row", 1_usize)).is_none());
+        window.click("script-filter-scope", cx);
+    });
+    cx.simulate_keystrokes("down enter");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("script-row", 0_usize)).is_none());
+        window.click("script-filter", cx);
+    });
+    cx.simulate_keystrokes("escape");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("script-row", 2_usize)).is_some());
+    });
+    cx.simulate_keystrokes("ctrl-f");
+    cx.update(|window, cx| window.input("click_target", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(("script-row", 0_usize), cx);
+    });
+    cx.simulate_keystrokes("delete pagedown");
+    assert!(!cx.window_title().unwrap().starts_with('*'));
+    cx.simulate_keystrokes("ctrl-s");
+    cx.cx.simulate_new_path_selection(|_| Some(path.clone()));
+    wait_for_save(&editor, &cx);
+    let saved = load(&path);
+    assert_eq!(
+        saved.actions().rows().len(),
+        build_sample_tree().unwrap().rows().len()
+    );
+    assert!(saved.actions().node_by_label("click_target").is_some());
+    assert!(!cx.window_title().unwrap().starts_with('*'));
+    cx.simulate_keystrokes("ctrl-n");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.drag_to("click", "table", cx);
+        window.render_frame(cx);
+        assert!(window.try_find(("script-row", 0_usize)).is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn filter_cannot_hide_an_invalid_label(cx: &TestAppContext) {
+    let dir = tempdir().unwrap();
+    let (editor, mut cx) = sample_fixture(cx, dir.path());
+    edit_label(&mut cx, "click_target");
+    cx.update(|window, cx| window.click("script-filter", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("script-row", 0_usize)).is_some());
+        assert!(!editor.read(cx).script_panel.read(cx).can_undo(cx));
+    });
+    cx.simulate_keystrokes("ctrl-a");
+    cx.update(|window, cx| window.input("renamed", cx));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.cx.read(|cx| {
+        let tree = editor.read(cx).script_panel.read(cx).snapshot(cx);
+        assert_eq!(tree.node_by_label("renamed"), Some(tree.visible_rows()[0]));
+    });
+}

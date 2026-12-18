@@ -1,5 +1,6 @@
 mod columns;
 mod delegate;
+mod filter;
 mod history;
 mod metadata;
 mod selection;
@@ -15,8 +16,10 @@ use action_definition::{
 };
 use gpui_kit::{App, Pixels, SharedString, component::Icon};
 
+pub(super) use self::filter::FilterScope;
 use self::{
     columns::{ScriptColumn, localized_action_name},
+    filter::ScriptFilter,
     history::{HistoryEdit, TreeHistory},
     metadata::MetadataEditor,
 };
@@ -29,6 +32,7 @@ pub(super) struct ActionRows {
     tree: ActionTree,
     history: TreeHistory,
     visible: Vec<NodeId>,
+    filter: Option<ScriptFilter>,
     columns: Vec<(ScriptColumn, Pixels)>,
     column_area_width: Pixels,
     selected: HashSet<NodeId>,
@@ -45,6 +49,7 @@ impl ActionRows {
             tree,
             history: TreeHistory::default(),
             visible,
+            filter: None,
             columns: ScriptColumn::restore_layout(saved_columns),
             column_area_width: Pixels::ZERO,
             selected: HashSet::new(),
@@ -57,6 +62,7 @@ impl ActionRows {
         self.cancel_metadata_edit();
         self.clear_selection();
         self.history.clear();
+        self.filter = None;
         self.visible = tree.visible_rows();
         self.tree = tree;
     }
@@ -114,13 +120,14 @@ impl ActionRows {
     }
 
     pub(super) fn accepts_action_drop(&self, sources: &[NodeId], target: ActionDrop) -> bool {
-        target.accepts_existing(&self.tree, sources)
+        self.filter.is_none() && target.accepts_existing(&self.tree, sources)
     }
 
     pub(super) fn can_expand_dragged_over_branch(&self, id: NodeId) -> bool {
-        self.tree.get_node(id).is_ok_and(|node| {
-            node.is_branch() && node.is_collapsed() && !node.children().is_empty()
-        })
+        self.filter.is_none()
+            && self.tree.get_node(id).is_ok_and(|node| {
+                node.is_branch() && node.is_collapsed() && !node.children().is_empty()
+            })
     }
 
     pub(super) fn expand_dragged_over_branch(&mut self, id: NodeId) -> bool {
@@ -179,6 +186,9 @@ impl ActionRows {
         definition: &ActionDefinition,
         target: ActionDrop,
     ) -> Result<usize, Error> {
+        if self.filter.is_some() {
+            return Err(Error::DropNotAllowed);
+        }
         let (id, mode) = target.placement(&self.tree);
         let inserted = self
             .edit_tree(|_, tree| {

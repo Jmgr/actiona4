@@ -382,6 +382,27 @@ mod tests {
     }
 
     #[test]
+    fn filter_updates_after_metadata_edits_undo_and_redo() {
+        use crate::{script_panel::table::FilterScope, translations::Translations};
+
+        let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+        let click = rows.visible[2];
+        let en = Translations::load(Some("en-US")).unwrap();
+        rows.set_filter("confirm", FilterScope::Comment, &en);
+        rows.select(0, false, false);
+        rows.write_metadata(click, MetadataField::Comment, "Updated")
+            .unwrap();
+        assert!(rows.visible.is_empty());
+        assert!(rows.selected.is_empty());
+        assert!(rows.restore_history(false));
+        assert_eq!(rows.visible, [click]);
+        assert!(rows.restore_history(true));
+        assert!(rows.visible.is_empty());
+        rows.set_filter("updated", FilterScope::Comment, &en);
+        assert_eq!(rows.visible, [click]);
+    }
+
+    #[test]
     fn edits_unique_labels_and_allows_duplicate_comments() {
         let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
         let prompt = rows.visible[0];

@@ -86,7 +86,8 @@ impl ActionRows {
     }
 
     pub(in crate::script_panel) fn can_delete_selected_actions(&self) -> bool {
-        !self.selected.is_empty()
+        self.filter.is_none()
+            && !self.selected.is_empty()
             && self
                 .selected
                 .iter()
@@ -119,10 +120,13 @@ impl ActionRows {
     }
 
     pub(in crate::script_panel) fn can_move_selected_actions(&self, down: bool) -> bool {
-        self.tree.can_move_actions_one_step(&self.selected, down)
+        self.filter.is_none() && self.tree.can_move_actions_one_step(&self.selected, down)
     }
 
     pub(in crate::script_panel) fn move_selected_actions(&mut self, down: bool) -> Option<usize> {
+        if self.filter.is_some() {
+            return None;
+        }
         self.edit_tree(|rows, tree| {
             let count = tree.move_actions_one_step_with_count(&rows.selected, down);
             Ok((count > 0).then_some(((), HistoryEdit::Move(count))))
@@ -169,20 +173,12 @@ impl ActionRows {
     }
 
     pub(super) fn toggle_collapsed(&mut self, id: NodeId) {
-        let collapsed = self
-            .tree
+        if self.filter.is_some() {
+            return;
+        }
+        self.tree
             .toggle_node_collapsed(id)
             .expect("visible node exists");
-        self.visible = self.tree.visible_rows();
-        if collapsed {
-            self.selected
-                .retain(|&selected| !self.tree.is_ancestor(id, selected));
-            if self
-                .anchor
-                .is_some_and(|anchor| self.tree.is_ancestor(id, anchor))
-            {
-                self.anchor = None;
-            }
-        }
+        self.rebuild_rows();
     }
 }

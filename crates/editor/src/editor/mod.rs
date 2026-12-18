@@ -50,6 +50,7 @@ gpui_kit::actions!(
         // Edit
         Undo,
         Redo,
+        FocusScriptFilter,
         Cut,
         Copy,
         Paste,
@@ -161,6 +162,11 @@ impl Render for Editor {
                 editor
                     .script_panel
                     .update(cx, |panel, cx| panel.restore_history(true, cx));
+            }))
+            .on_action(cx.listener(|editor, _: &FocusScriptFilter, window, cx| {
+                editor
+                    .script_panel
+                    .update(cx, |panel, cx| panel.focus_filter(window, cx));
             }))
             .on_action(cx.listener(|editor, _: &SelectAll, _, cx| {
                 editor
@@ -444,6 +450,10 @@ impl Editor {
                         .in_toolbar()
                         .in_palette(),
                     MenuBarItem::separator(),
+                    MenuBarItem::new("editor-menu-edit-filter", translations, FocusScriptFilter)
+                        .with_icon(IconName::Search)
+                        .with_shortcut_context(ScriptPanel::KEY_CONTEXT)
+                        .in_palette(),
                     MenuBarItem::new("editor-menu-edit-select-all", translations, SelectAll)
                         .with_icon(IconName::SquareCheck)
                         .with_shortcut_context(ScriptPanel::KEY_CONTEXT)

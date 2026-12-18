@@ -65,6 +65,10 @@ editor-history-delete =
 editor-history-edit-label = editing a label
 editor-history-edit-comment = editing a comment
 
+editor-menu-edit-filter =
+    .label = Filter Script Actions
+    .accesskey = F
+
 editor-menu-edit-select-all =
     .label = Select All
     .accesskey = A
@@ -126,6 +130,11 @@ editor-menu-help =
 editor-panel-actions = Actions
 editor-action-filter-placeholder = Filter actions…
 editor-panel-script = Script
+editor-script-filter-placeholder = Filter script actions…
+editor-script-filter-scope = Filter by
+editor-script-filter-everything = Everything
+editor-script-filter-name = Action name
+editor-script-no-matches = No matching actions
 editor-script-empty = Drag an action here to start your script
 editor-untitled = Untitled
 editor-opening = Opening script…
