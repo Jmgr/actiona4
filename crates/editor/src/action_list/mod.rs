@@ -3,6 +3,7 @@ mod view;
 
 use std::rc::Rc;
 
+use action_definition::actions::ActionDefinition;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement, Render, Styled, Subscription, Window,
@@ -20,6 +21,8 @@ use self::{
     view::{ActionList, ActionListIcons},
 };
 use crate::translations::Translations;
+
+pub struct ActionActivated(pub &'static ActionDefinition);
 
 pub struct ActionListPanel {
     state: ActionListState,
@@ -60,7 +63,7 @@ impl ActionListPanel {
 }
 
 impl Render for ActionListPanel {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
             .track_focus(&self.focus)
@@ -68,6 +71,7 @@ impl Render for ActionListPanel {
                 &self.state.tree,
                 &self.state.filter,
                 self.state.icons.clone(),
+                cx.weak_entity(),
             ))
     }
 }
@@ -79,6 +83,7 @@ impl Focusable for ActionListPanel {
 }
 
 impl EventEmitter<PanelEvent> for ActionListPanel {}
+impl EventEmitter<ActionActivated> for ActionListPanel {}
 
 impl BasePanel for ActionListPanel {
     fn panel_name(&self) -> &'static str {

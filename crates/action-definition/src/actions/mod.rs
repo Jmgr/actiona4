@@ -8,7 +8,7 @@ use types::platform::Platforms;
 
 use crate::{
     TranslationKey,
-    parameters::{Param, Parameter, ParameterKind, duration::DurationValue},
+    parameters::{Param, Parameter, ParameterKind, ParameterSection, duration::DurationValue},
     scriptable::Scriptable,
     tree::BranchKind,
 };
@@ -35,20 +35,33 @@ pub use window::*;
 #[common_parameters]
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct CommonParameters {
-    #[parameter(translation = "action-timeout")]
+    #[parameter(section = Timing, translation = "action-timeout")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<DurationValue>,
 
-    #[parameter(translation = "action-pause-before")]
+    #[parameter(section = Timing, translation = "action-pause-before")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pause_before: Option<DurationValue>,
 
-    #[parameter(translation = "action-pause-after")]
+    #[parameter(section = Timing, translation = "action-pause-after")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pause_after: Option<DurationValue>,
 }
 
 impl CommonParameters {
+    /// Nested inputs share the stored timeout field but have no handler of their own.
+    pub const INPUT_TIMEOUT_PARAMETER: Parameter = Parameter {
+        section: Some(ParameterSection::Advanced),
+        description: TranslationKey::with_attribute("action-timeout", "input-description"),
+        ..Self::TIMEOUT_PARAMETER
+    };
+
+    pub const GROUP_TIMEOUT_PARAMETER: Parameter = Parameter {
+        name: TranslationKey::with_attribute("action-group-timeout", "name"),
+        description: TranslationKey::with_attribute("action-group-timeout", "description"),
+        ..Self::TIMEOUT_PARAMETER
+    };
+
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.timeout.is_none() && self.pause_before.is_none() && self.pause_after.is_none()
@@ -73,6 +86,10 @@ pub trait WithCommonParameters {
 
 #[static_dispatch::setup]
 pub trait ActionBranches {
+    fn has_input_timeout(&self) -> bool {
+        false
+    }
+
     fn action_branches(&self) -> Vec<BranchKind> {
         Vec::new()
     }
@@ -112,7 +129,9 @@ pub trait Branching: ActionBranches + WithDefinition + WithCommonParameters {
     fn branches(&self) -> Vec<BranchKind> {
         let mut branches = self.action_branches();
 
-        if self.definition().supports_timeout && self.timeout().is_some() {
+        if self.definition().supports_timeout
+            && (self.timeout().is_some() || self.has_input_timeout())
+        {
             branches.push(BranchKind::Timeout);
         }
 
@@ -264,6 +283,10 @@ impl<T> WithCommonParameters for WithCommon<T> {
 }
 
 impl<T: ActionBranches> ActionBranches for WithCommon<T> {
+    fn has_input_timeout(&self) -> bool {
+        self.action.has_input_timeout()
+    }
+
     fn action_branches(&self) -> Vec<BranchKind> {
         self.action.action_branches()
     }

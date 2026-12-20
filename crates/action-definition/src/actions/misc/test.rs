@@ -15,7 +15,7 @@ pub struct Test {
     #[parameter]
     pub percent: Scriptable<i64>,
 
-    #[parameter]
+    #[parameter(section = Custom("action-test-simulation"))]
     pub duration: Scriptable<DurationValue>,
 
     #[serde(skip)]

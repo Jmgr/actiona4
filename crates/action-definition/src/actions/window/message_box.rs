@@ -40,19 +40,19 @@ pub struct MessageBox {
     #[parameter]
     pub buttons: MessageBoxButtons,
 
-    #[parameter]
+    #[parameter(default_value = MessageBoxIcon::default())]
     pub icon: Scriptable<Option<MessageBoxIcon>>,
 
-    #[parameter]
+    #[parameter(section = Custom("action-message-box-button-labels"))]
     pub ok_label: Scriptable<Option<String>>,
 
-    #[parameter]
+    #[parameter(section = Custom("action-message-box-button-labels"))]
     pub yes_label: Scriptable<Option<String>>,
 
-    #[parameter]
+    #[parameter(section = Custom("action-message-box-button-labels"))]
     pub no_label: Scriptable<Option<String>>,
 
-    #[parameter]
+    #[parameter(section = Custom("action-message-box-button-labels"))]
     pub cancel_label: Scriptable<Option<String>>,
 }
 

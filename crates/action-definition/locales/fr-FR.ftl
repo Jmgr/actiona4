@@ -15,7 +15,8 @@ action-click =
 
 action-click-position =
     .name = Position
-    .description = La position à l’écran où cliquer.
+    .description = Laissez vide pour cliquer à la position actuelle du pointeur.
+    .placeholder = Position actuelle
 
 action-click-button =
     .name = Bouton
@@ -71,6 +72,7 @@ action-message-box =
 action-message-box-title =
     .name = Titre
     .description = Le titre affiché dans la boîte de message.
+    .placeholder = Sans titre
 
 action-message-box-text =
     .name = Texte
@@ -95,21 +97,27 @@ enum-message-box-icon =
     .warning = Avertissement
     .error = Erreur
 
+action-message-box-button-labels = Libellés des boutons
+
 action-message-box-ok-label =
     .name = Libellé de OK
     .description = Le libellé personnalisé du bouton OK.
+    .placeholder = Par défaut
 
 action-message-box-yes-label =
     .name = Libellé de Oui
     .description = Le libellé personnalisé du bouton Oui.
+    .placeholder = { action-message-box-ok-label.placeholder }
 
 action-message-box-no-label =
     .name = Libellé de Non
     .description = Le libellé personnalisé du bouton Non.
+    .placeholder = { action-message-box-ok-label.placeholder }
 
 action-message-box-cancel-label =
     .name = Libellé d’Annuler
     .description = Le libellé personnalisé du bouton Annuler.
+    .placeholder = { action-message-box-ok-label.placeholder }
 
 action-move-cursor =
     .name = Déplacer le pointeur
@@ -121,11 +129,11 @@ action-move-cursor-position =
 
 action-move-cursor-speed =
     .name = Vitesse
-    .description = La vitesse de déplacement du pointeur.
+    .description = La vitesse de déplacement du pointeur en pixels par seconde.
 
 action-move-cursor-tween =
     .name = Interpolation
-    .description = La fonction d’accélération utilisée pour le déplacement du pointeur.
+    .description = La fonction d’accélération du pointeur.
 
 enum-tween =
     .back-in = Dépassement au départ
@@ -161,16 +169,16 @@ enum-tween =
     .sine-out = Sinusoïdale à l’arrivée
 
 action-move-cursor-perlin-scale =
-    .name = Échelle du bruit de Perlin
-    .description = L’échelle du bruit appliqué au déplacement du pointeur.
+    .name = Échelle de Perlin
+    .description = L’échelle du bruit de Perlin appliqué au déplacement du pointeur.
 
 action-move-cursor-perlin-amplitude =
-    .name = Amplitude du bruit de Perlin
-    .description = L’amplitude du bruit appliqué au déplacement du pointeur.
+    .name = Amplitude de Perlin
+    .description = L’amplitude du bruit de Perlin appliqué au déplacement du pointeur.
 
 action-move-cursor-target-randomness =
-    .name = Variation aléatoire de la cible
-    .description = L’ampleur de la variation aléatoire appliquée à la position cible.
+    .name = Écart maximal
+    .description = La distance maximale en pixels entre le point visé et la position finale aléatoire.
 
 action-move-cursor-interval =
     .name = Intervalle
@@ -190,7 +198,8 @@ action-press =
 
 action-press-position =
     .name = Position
-    .description = La position où déplacer le pointeur avant d’enfoncer le bouton.
+    .description = Laissez vide pour enfoncer le bouton à la position actuelle du pointeur.
+    .placeholder = { action-click-position.placeholder }
 
 action-press-button =
     .name = Bouton
@@ -203,6 +212,7 @@ action-release =
 action-release-button =
     .name = Bouton
     .description = Le bouton de la souris à relâcher. Par défaut, le dernier bouton enfoncé est relâché.
+    .placeholder = { summary-last-button }
 
 action-scroll =
     .name = Faire défiler
@@ -210,7 +220,7 @@ action-scroll =
 
 action-scroll-amount =
     .name = Quantité
-    .description = La quantité de défilement.
+    .description = Nombre de crans de molette. Une valeur positive fait défiler vers le bas ou la droite, une valeur négative vers le haut ou la gauche. Par exemple, sur l’axe vertical, −3 fait défiler de trois crans vers le haut. La distance dépend des paramètres du système et de l’application.
 
 action-scroll-axis =
     .name = Axe
@@ -227,10 +237,12 @@ action-wait-for-button =
 action-wait-for-button-button =
     .name = Bouton
     .description = Le bouton de la souris à surveiller. Par défaut, tous les boutons sont surveillés.
+    .placeholder = Tous les boutons
 
 action-wait-for-button-direction =
     .name = Évènement
     .description = L’évènement à attendre. Par défaut, l’enfoncement et le relâchement sont pris en compte.
+    .placeholder = Tout évènement
 
 enum-button-direction =
     .press = Enfoncement
@@ -247,10 +259,13 @@ action-wait-for-scroll =
 action-wait-for-scroll-axis =
     .name = Axe
     .description = L’axe de défilement à surveiller. Par défaut, tous les axes sont surveillés.
+    .placeholder = Tous les axes
 
 enum-clipboard-mode =
-    .clipboard = Presse-papiers
-    .selection = Sélection primaire
+    .clipboard = Standard
+    .selection = Sélection
+
+-clipboard-modes = Utilisez Ctrl+V pour coller le contenu du presse-papiers standard. Sous Linux, un clic du milieu colle le dernier texte sélectionné.
 
 action-clear-clipboard =
     .name = Vider le presse-papiers
@@ -258,7 +273,7 @@ action-clear-clipboard =
 
 action-clear-clipboard-mode =
     .name = Presse-papiers
-    .description = Le presse-papiers à vider.
+    .description = Choisissez le presse-papiers à vider. { -clipboard-modes }
 
 action-get-clipboard-text =
     .name = Lire le texte du presse-papiers
@@ -270,7 +285,7 @@ action-get-clipboard-text-result =
 
 action-get-clipboard-text-mode =
     .name = Presse-papiers
-    .description = Le presse-papiers dont il faut lire le texte.
+    .description = Choisissez le presse-papiers à lire. { -clipboard-modes }
 
 action-set-clipboard-text =
     .name = Définir le texte du presse-papiers
@@ -282,7 +297,7 @@ action-set-clipboard-text-text =
 
 action-set-clipboard-text-mode =
     .name = Presse-papiers
-    .description = Le presse-papiers dans lequel écrire le texte.
+    .description = Choisissez le presse-papiers dans lequel écrire le texte. { -clipboard-modes }
 
 action-wait-for-clipboard-changed =
     .name = Attendre une modification du presse-papiers
@@ -294,7 +309,7 @@ action-wait-for-clipboard-changed-check-interval =
 
 action-wait-for-clipboard-changed-mode =
     .name = Presse-papiers
-    .description = Le presse-papiers à surveiller.
+    .description = Choisissez le presse-papiers à surveiller. { -clipboard-modes }
 
 action-code =
     .name = Code
@@ -315,6 +330,8 @@ action-test =
 action-test-percent =
     .name = Pourcentage
     .description = Le pourcentage utilisé par l’action de test.
+
+action-test-simulation = Simulation
 
 action-test-duration =
     .name = Durée
@@ -348,17 +365,13 @@ action-wait-duration =
     .name = Durée
     .description = La durée de l’attente.
 
-action-wait-unit =
-    .name = Unité
-    .description = L’unité de temps de la durée.
-
 action-wait-until =
     .name = Attendre jusqu’à ce que
     .description = Attendre qu’une condition devienne vraie.
 
 action-wait-until-condition =
     .name = Condition
-    .description = La condition à vérifier régulièrement.
+    .description = Saisissez une expression JavaScript ou TypeScript qui renvoie true ou false. L’attente prend fin quand elle renvoie true.
 
 action-wait-until-poll-interval =
     .name = Intervalle de vérification
@@ -370,7 +383,7 @@ action-wait-while =
 
 action-wait-while-condition =
     .name = Condition
-    .description = La condition à vérifier régulièrement.
+    .description = Saisissez une expression JavaScript ou TypeScript qui renvoie true ou false. L’attente prend fin quand elle renvoie false.
 
 action-wait-while-poll-interval =
     .name = Intervalle de vérification
@@ -444,13 +457,6 @@ action-random-string-result =
     .name = Résultat
     .description = La variable qui reçoit la chaîne générée.
 
-enum-wait-unit =
-    .milliseconds = Millisecondes
-    .seconds = Secondes
-    .minutes = Minutes
-    .hours = Heures
-    .days = Jours
-
 action-for =
     .name = Boucle Pour
     .description = Exécuter le corps de la boucle une fois pour chaque indice inférieur à la limite.
@@ -485,7 +491,7 @@ action-while =
 
 action-while-condition =
     .name = Condition
-    .description = La condition à évaluer avant chaque itération.
+    .description = Une expression JavaScript ou TypeScript qui doit renvoyer true ou false à chaque itération.
 
 action-break =
     .name = Sortir de la boucle
@@ -497,7 +503,7 @@ action-continue =
 
 action-and =
     .name = Attendre toutes les actions
-    .description = Attendre que toutes les actions d’entrée soient terminées.
+    .description = Démarrer les entrées en parallèle et attendre que toutes réussissent.
 
 action-and-inputs =
     .name = Entrées
@@ -505,7 +511,7 @@ action-and-inputs =
 
 action-or =
     .name = Attendre l’une des actions
-    .description = Attendre que l’une des actions d’entrée se termine.
+    .description = Démarrer les entrées en parallèle et exécuter la branche de la première qui réussit.
 
 action-or-inputs =
     .name = Entrées
@@ -529,13 +535,29 @@ action-switch-value =
 
 action-switch-cases =
     .name = Cas
-    .description = Les branches nommées et les valeurs associées qui permettent de les sélectionner.
+    .description = Donnez à chaque branche un nom et une expression JS/TS. Le premier cas correspondant est exécuté.
+
+parameter-section-advanced = Avancé
+parameter-section-timing = Temporisation
+
+action-group-timeout =
+    .name = { action-timeout.name }
+    .description = Durée maximale de l’ensemble du groupe. Les délais des entrées peuvent aussi déclencher la branche de dépassement du délai même si ce champ est vide.
+    .placeholder = Aucun délai global
 
 action-timeout =
+    .input-description = Durée maximale de cette attente. Si le délai expire, le groupe expire immédiatement lorsqu’il exige toutes les entrées. S’il suffit d’une entrée, les autres attentes continuent. Si le groupe entier expire, le script suit la branche de dépassement du délai.
     .name = Délai maximal
     .description = La durée maximale d’exécution de cette action avant de poursuivre par la branche de dépassement du délai.
+    .placeholder = Aucun délai maximal
+
+summary-input-count = { $value ->
+    [one] { $value } entrée
+   *[other] { $value } entrées
+}
 
 summary-pair = { $first } · { $second }
+summary-default = { $value } (par défaut)
 summary-expression = = { $value }
 summary-quoted-text = « { $value } »
 summary-destination = → { $value }
@@ -549,15 +571,23 @@ summary-last-button = Dernier bouton enfoncé
 summary-click-count = ×{ $value }
 summary-true = Vrai
 summary-false = Faux
-summary-duration = { $amount } { $unit }
-summary-wait-unit =
-    .milliseconds = ms
-    .seconds = s
-    .minutes = min
-    .hours = h
-    .days = j
 summary-repeat-count = { $value } fois
 summary-minimum = Min. { $value }
 summary-maximum = Max. { $value }
 summary-length = Longueur { $value }
 summary-percent = { $value } %
+
+action-pause-before =
+    .name = Pause avant
+    .description = Durée de la pause avant l’exécution de l’action.
+    .placeholder = Aucune pause
+
+action-pause-after =
+    .name = Pause après
+    .description = Durée de la pause après l’exécution de l’action.
+    .placeholder = { action-pause-before.placeholder }
+
+summary-array-items = { $value ->
+    [one] { $value } élément
+   *[other] { $value } éléments
+    }

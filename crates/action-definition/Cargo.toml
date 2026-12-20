@@ -12,6 +12,7 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
+defaults = { path = "../defaults" }
 macros = { path = "../macros" }
 types = { path = "../types" }
 

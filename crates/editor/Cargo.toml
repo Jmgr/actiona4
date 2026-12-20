@@ -38,11 +38,13 @@ display-info.workspace = true
 fluent.workspace = true
 fluent-langneg.workspace = true
 futures.workspace = true
-gpui-kit = { workspace = true, features = ["gpui-fast"] }
+gpui-kit = { workspace = true, features = ["gpui-fast", "tree-sitter-typescript"] }
 humansize.workspace = true
 icons.workspace = true
+regex.workspace = true
 same-file.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 strum.workspace = true
 sys-locale.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }

@@ -4,11 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
-    parameters::{
-        Param, ParameterSummary,
-        labelled_branches::{self, LabelledBranch, LabelledBranches},
-        value::Value,
-    },
+    parameters::{ParameterSummary, labelled_branches::LabelledBranches, source_code::SourceCode},
     tree::BranchKind,
 };
 
@@ -17,7 +13,7 @@ use crate::{
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Switch {
     #[parameter]
-    pub value: Value,
+    pub value: SourceCode,
 
     #[parameter]
     pub cases: LabelledBranches,

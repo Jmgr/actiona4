@@ -121,9 +121,11 @@ pub fn derive(input: TokenStream) -> TokenStream {
 
     let expanded = quote! {
         impl crate::parameters::ParameterStorage for #name {
+            type Literal = Self;
             type Settings = crate::parameters::enumeration::EnumParameter;
             const DEFAULT_SETTINGS: Self::Settings = crate::parameters::enumeration::EnumParameter {
                 variants: &[#(#variants),*],
+                searchable: false,
             };
             const KIND: crate::parameters::ParameterKind = Self::DEFAULT_SETTINGS.into_kind();
         }

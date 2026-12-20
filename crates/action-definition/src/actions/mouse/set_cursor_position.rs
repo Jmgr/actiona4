@@ -14,7 +14,7 @@ pub struct SetCursorPosition {
     #[parameter]
     pub position: Scriptable<Point>,
 
-    #[parameter(translation = "action-click-relative-position")]
+    #[parameter(section = Advanced, translation = "action-click-relative-position")]
     pub relative_position: Scriptable<bool>,
 }
 

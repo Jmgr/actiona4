@@ -2,10 +2,10 @@ mod action_drop;
 mod filter_bar;
 #[cfg(test)]
 pub mod sample;
-mod summary;
+pub mod summary;
 mod table;
 
-use action_definition::tree::ActionTree;
+use action_definition::{actions::ActionDefinition, tree::ActionTree};
 use gpui_kit::{
     App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, Modifiers, ParentElement as _,
@@ -22,8 +22,11 @@ use gpui_kit::{
     div,
 };
 
-pub use self::table::ClipboardCommand;
-use self::{filter_bar::FilterBar, table::ActionRows};
+pub use self::table::{
+    ClipboardCommand,
+    parameters::{FieldValue, ParameterSelection, Targets},
+};
+use self::{action_drop::ActionDrop, filter_bar::FilterBar, table::ActionRows};
 use crate::{settings::ScriptColumnLayout, translations::Translations};
 
 pub struct ScriptPanel {
@@ -53,9 +56,12 @@ impl ScriptPanel {
                 .col_resizable(true)
         });
         let mut revision = table.read(cx).delegate().revision();
+        let mut selection = table.read(cx).delegate().selection().clone();
         cx.observe(&table, move |_, table, cx| {
-            let current = table.read(cx).delegate().revision();
-            if revision != current {
+            let rows = table.read(cx).delegate();
+            let current = rows.revision();
+            if revision != current || &selection != rows.selection() {
+                selection.clone_from(rows.selection());
                 revision = current;
                 cx.notify();
             }
@@ -94,6 +100,37 @@ impl ScriptPanel {
         }
     }
 
+    pub fn only_branches_selected(&self, cx: &App) -> bool {
+        self.table.read(cx).delegate().only_branches_selected()
+    }
+
+    pub fn parameters(&self, cx: &App) -> Option<ParameterSelection> {
+        self.table.read(cx).delegate().parameters()
+    }
+
+    pub fn edit_parameter(
+        &self,
+        targets: &Targets,
+        key: &'static str,
+        value: &serde_json::Value,
+        origins: Option<&[Option<usize>]>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.table.update(cx, |table, cx| {
+            if table
+                .delegate_mut()
+                .edit_parameter(targets, key, value, origins)
+                .unwrap_or(false)
+            {
+                table.refresh(cx);
+                cx.notify();
+                true
+            } else {
+                false
+            }
+        })
+    }
+
     pub fn revision(&self, cx: &App) -> u64 {
         self.table.read(cx).delegate().revision()
     }
@@ -112,6 +149,17 @@ impl ScriptPanel {
 
     pub fn snapshot(&self, cx: &App) -> ActionTree {
         self.table.read(cx).delegate().snapshot()
+    }
+
+    pub fn append_action(
+        &self,
+        definition: &ActionDefinition,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.table.update(cx, |table, cx| {
+            ActionDrop::AppendToRoot.insert_action(definition, table, window, cx);
+        });
     }
 
     pub fn commit_metadata_edit(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -172,6 +220,7 @@ impl ScriptPanel {
         self.table.update(cx, |table, cx| {
             if let Some(row) = table.delegate_mut().select_adjacent(down) {
                 table.scroll_to_row(row, cx);
+                cx.notify();
             }
         });
         cx.stop_propagation();

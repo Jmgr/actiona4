@@ -103,6 +103,7 @@ name = "action-definition"
 version = "0.4.0"
 dependencies = [
  "const-default",
+ "defaults",
  "derive_more",
  "fluent",
  "fluent-syntax",
@@ -136,7 +137,6 @@ dependencies = [
  "rquickjs",
  "satint",
  "serde",
- "serde_plain",
  "static-dispatch",
  "thiserror 2.0.21",
  "tokio",
@@ -1839,6 +1839,7 @@ dependencies = [
  "console",
  "convert_case 0.12.0",
  "criterion",
+ "defaults",
  "derive-where",
  "derive_more",
  "dialogs",
@@ -2367,6 +2368,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "defaults"
+version = "0.4.0"
+
+[[package]]
 name = "der"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2694,8 +2699,10 @@ dependencies = [
  "humansize",
  "icons",
  "raw-window-handle",
+ "regex",
  "same-file",
  "serde",
+ "serde_json",
  "strum",
  "sys-locale",
  "tempfile",
@@ -3849,6 +3856,9 @@ dependencies = [
  "smallvec",
  "smol",
  "tracing",
+ "tree-sitter",
+ "tree-sitter-json",
+ "tree-sitter-typescript",
  "unicode-segmentation",
  "unicode-width",
  "uuid",
@@ -10548,6 +10558,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d08889ec5408683408db66ad89e0e1f93dff55c73a4ccc71c427d5b277ee47e6"
 
 [[package]]
+name = "streaming-iterator"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b2231b7c3057d5e4ad0156fb3dc807d900806020c5ffa3ee6ff2c8c76fb8520"
+
+[[package]]
 name = "strict-num"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11836,6 +11852,46 @@ dependencies = [
  "png 0.18.1",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tree-sitter"
+version = "0.26.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "17ebdd3a5a7e28a1890b876fdbd0c3c0fe0a6336cffaa104f11b9f720c9daa29"
+dependencies = [
+ "cc",
+ "regex",
+ "regex-syntax",
+ "serde_json",
+ "streaming-iterator",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-json"
+version = "0.24.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4d727acca406c0020cffc6cf35516764f36c8e3dc4408e5ebe2cb35a947ec471"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-language"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d0af592be68c579aa78a16846bd19422978c3c52e438523d45ff5d1bff1f9d4a"
+
+[[package]]
+name = "tree-sitter-typescript"
+version = "0.23.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c5f76ed8d947a75cc446d5fccd8b602ebf0cde64ccf2ffa434d873d7a575eff"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
 ]
 
 [[package]]

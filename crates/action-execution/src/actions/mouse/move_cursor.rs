@@ -145,3 +145,16 @@ impl Runnable for MoveCursor {
         Ok(PostRun::default())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unset_tween_matches_the_scripting_default() {
+        assert_eq!(
+            to_core_tween(Tween::default()),
+            MoveOptions::default().tween
+        );
+    }
+}

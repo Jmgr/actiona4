@@ -60,6 +60,7 @@ winrt-toast-reborn.workspace = true
 
 [dependencies]
 common = { path = "../common" }
+defaults = { path = "../defaults" }
 dialogs = { path = "../dialogs" }
 extension = { path = "../extension" }
 macros = { path = "../macros" }

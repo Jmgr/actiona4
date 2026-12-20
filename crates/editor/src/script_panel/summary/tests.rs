@@ -80,7 +80,7 @@ fn distinguishes_clipboard_literals_from_expressions() {
     );
     assert_eq!(
         summary(&action, "fr-FR").as_deref(),
-        Some("→ text · Sélection primaire")
+        Some("→ text · Sélection")
     );
 }
 
@@ -88,14 +88,8 @@ fn distinguishes_clipboard_literals_from_expressions() {
 fn formats_waits_and_omits_blank_values() {
     let wait = ActionInstance::Wait(Wait::default().into());
     assert_eq!(summary(&wait, "en-US").as_deref(), Some("500 ms"));
-    let condition = ActionInstance::WaitUntil(
-        WaitUntil {
-            condition: Scriptable::new_static(false).into(),
-            ..WaitUntil::default()
-        }
-        .into(),
-    );
-    assert_eq!(summary(&condition, "en-US").as_deref(), Some("False"));
+    let condition = ActionInstance::WaitUntil(WaitUntil::default().into());
+    assert_eq!(summary(&condition, "en-US").as_deref(), Some("false"));
     let message = ActionInstance::MessageBox(
         MessageBox {
             text: Scriptable::new_script("   ").into(),
@@ -108,5 +102,29 @@ fn formats_waits_and_omits_blank_values() {
     assert_eq!(
         summary(&ActionInstance::Marker(Marker::default().into()), "en-US"),
         None
+    );
+}
+
+#[test]
+fn if_and_switch_show_source_without_a_mode_prefix() {
+    use action_definition::{
+        actions::{If, Switch},
+        parameters::source_code::SourceCode,
+    };
+
+    let condition = If {
+        value: SourceCode::new("true").into(),
+    };
+    let switch = Switch {
+        value: SourceCode::new("vars.selected").into(),
+        ..Switch::default()
+    };
+    assert_eq!(
+        summary(&ActionInstance::If(condition.into()), "en-US").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        summary(&ActionInstance::Switch(switch.into()), "en-US").as_deref(),
+        Some("vars.selected")
     );
 }

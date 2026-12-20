@@ -1017,3 +1017,76 @@ fn inject_legacy_depth_fields(value: &mut serde_json::Value, depth: usize) {
         _ => {}
     }
 }
+
+#[test]
+fn switch_case_validation_rejects_invalid_rows_before_modifying_the_tree() {
+    use serde_json::json;
+
+    use crate::actions::Switch;
+    let mut tree = ActionTree::default();
+    let id = tree
+        .append_new_action(&Switch::DEFINITION, tree.root())
+        .unwrap();
+    let cases = json!([{"name":"first","value":"1"},{"name":"First","value":"1"}]);
+    tree.set_action_parameter(id, "cases", cases.clone())
+        .unwrap();
+    let original = tree.map[id].children.clone();
+    for invalid in [
+        json!([{"name":" ","value":"1"}]),
+        json!([{"name":"first","value":"\n "}]),
+        json!([{"name":"first","value":"1"},{"name":" first ","value":"2"}]),
+    ] {
+        assert!(tree.set_action_parameter(id, "cases", invalid).is_err());
+        assert_eq!(tree.action_parameter(id, "cases").unwrap(), cases);
+        assert_eq!(tree.map[id].children, original);
+    }
+    tree.set_named_branches(id, "cases", json!([]), &[])
+        .unwrap();
+    assert_eq!(tree.map[id].children, [original[0]]);
+}
+
+#[test]
+fn branch_editor_preserves_subtrees_by_row_even_when_names_swap() {
+    use serde_json::json;
+
+    use crate::actions::RandomBranch;
+    let mut tree = ActionTree::default();
+    let action = tree
+        .append_new_action(&RandomBranch::DEFINITION, tree.root())
+        .unwrap();
+    tree.set_action_parameter(action, "branches", json!(["a", "b", "c"]))
+        .unwrap();
+    let ids = tree.map[action].children.clone();
+    let child = tree.append_new_action(&Click::DEFINITION, ids[0]).unwrap();
+    let removed = tree.append_new_action(&Click::DEFINITION, ids[2]).unwrap();
+    tree.set_named_branches(
+        action,
+        "branches",
+        json!(["b", "a", "c"]),
+        &[Some(0), Some(1), None],
+    )
+    .unwrap();
+    let branches = &tree.map[action].children;
+    assert_eq!(branches[..2], ids[..2]);
+    assert_ne!(branches[2], ids[2]);
+    assert!(tree.get_node(removed).is_err());
+    assert_eq!(tree.map[ids[0]].children, [child]);
+    assert!(
+        matches!(tree.map[ids[0]].payload(), NodePayload::Static(Static::Branch(BranchKind::Named(name))) if name == "b")
+    );
+    tree.set_named_branches(action, "branches", json!(["a", "b"]), &[Some(1), Some(0)])
+        .unwrap();
+    assert_eq!(tree.map[action].children, [ids[1], ids[0]]);
+    assert!(
+        tree.set_named_branches(action, "branches", json!(["c", "d"]), &[Some(0), Some(0)])
+            .is_err()
+    );
+    assert!(
+        tree.set_action_parameter(action, "branches", json!(["d", " d "]))
+            .is_err()
+    );
+    assert_eq!(
+        tree.action_parameter(action, "branches").unwrap(),
+        json!(["a", "b"])
+    );
+}

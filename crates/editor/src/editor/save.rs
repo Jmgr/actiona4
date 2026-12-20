@@ -88,8 +88,11 @@ impl Editor {
     }
 
     pub(super) fn commit_edit(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.script_panel
-            .update(cx, |panel, cx| panel.commit_metadata_edit(window, cx))
+        self.parameters_panel
+            .update(cx, |panel, cx| panel.commit(window, cx))
+            && self
+                .script_panel
+                .update(cx, |panel, cx| panel.commit_metadata_edit(window, cx))
     }
 
     pub(super) fn save_script(

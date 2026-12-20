@@ -4,7 +4,7 @@ use crate::{ExecutionContext, ResolveParam, RunError, Runnable};
 
 impl Runnable for While {
     async fn run(&self, context: &mut ExecutionContext) -> Result<PostRun, RunError> {
-        let condition = self.condition.resolve(context).await?;
+        let condition: bool = self.condition.resolve(context).await?;
 
         Ok(if condition {
             PostRun::Branch(BranchKind::Body)

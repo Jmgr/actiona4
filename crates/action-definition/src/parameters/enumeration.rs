@@ -26,6 +26,7 @@ impl<T: EnumParameterValue> ParameterSummary for T {
 #[derive(Debug, Parameter)]
 pub struct EnumParameter {
     pub variants: &'static [EnumParameterVariant],
+    pub searchable: bool,
 }
 
 #[cfg(test)]
@@ -45,6 +46,22 @@ mod tests {
         LinuxOnly,
         #[action_enum(not = [Wayland, X11])]
         NotLinuxDesktop,
+    }
+
+    #[test]
+    fn search_is_opt_in_for_each_parameter() {
+        use crate::actions::{Click, MoveCursor, Release};
+        for (action, id, searchable) in [
+            (MoveCursor::DEFINITION, "tween", true),
+            (Click::DEFINITION, "button", false),
+            (Release::DEFINITION, "button", false),
+        ] {
+            let parameter = action.parameters.iter().find(|p| p.id == id).unwrap();
+            let ParameterKind::Enum(settings) = &parameter.kind else {
+                panic!("expected enum")
+            };
+            assert_eq!(settings.searchable, searchable);
+        }
     }
 
     #[test]

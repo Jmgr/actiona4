@@ -2,8 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
-    parameters::ParameterSummary,
-    scriptable::Scriptable,
+    parameters::{ParameterSummary, source_code::SourceCode},
     tree::BranchKind,
 };
 
@@ -14,10 +13,18 @@ use crate::{
     category = Flow,
     looping = true
 )]
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct While {
     #[parameter]
-    pub condition: Scriptable<bool>,
+    pub condition: SourceCode,
+}
+
+impl Default for While {
+    fn default() -> Self {
+        Self {
+            condition: SourceCode::new("false").into(),
+        }
+    }
 }
 
 impl ActionSummary for While {

@@ -3,7 +3,7 @@ use std::{collections::HashMap, rc::Rc};
 use action_definition::actions::{ACTION_DEFINITIONS, ActionCategory, ActionDefinition};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement, Pixels, Point, Render,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window,
     assets::IconName,
     base::StyledExt,
     component::{
@@ -17,10 +17,11 @@ use gpui_kit::{
 };
 use strum::IntoEnumIterator;
 
-use super::items::category_id;
+use super::{ActionActivated, ActionListPanel, items::category_id};
 use crate::{
     action_drag_preview::place_action_drag_preview,
     action_icons::{create_action_icon, to_gpui_icon},
+    description_tooltip::DescriptionTooltip,
 };
 
 #[derive(Clone)]
@@ -67,10 +68,11 @@ impl ActionList {
         tree: &Entity<TreeState>,
         filter: &Entity<InputState>,
         icons: Rc<ActionListIcons>,
+        panel: WeakEntity<ActionListPanel>,
     ) -> Self {
         Self {
             tree: Tree::new(tree, move |index, entry, _, _, cx| {
-                render_row(entry, &icons, cx)
+                render_row(entry, &icons, &panel, cx)
                     .when(index % 2 == 1, |row| row.bg(cx.theme().tokens.list_even))
             }),
             search: Input::new(filter),
@@ -95,7 +97,12 @@ impl RenderOnce for ActionList {
     }
 }
 
-fn render_row(entry: &TreeEntry, icons: &ActionListIcons, cx: &App) -> ListItem {
+fn render_row(
+    entry: &TreeEntry,
+    icons: &ActionListIcons,
+    panel: &WeakEntity<ActionListPanel>,
+    cx: &App,
+) -> ListItem {
     let item = entry.item();
     let is_category = entry.is_folder();
     let definition = (!is_category).then(|| icons.get_action_definition(item.id.as_str()));
@@ -122,9 +129,13 @@ fn render_row(entry: &TreeEntry, icons: &ActionListIcons, cx: &App) -> ListItem 
         .px_2()
         .text_sm()
         .when(is_category, |row| row.font_medium())
+        .when_some(definition, |row, definition| {
+            row.tooltip(DescriptionTooltip::action(definition).builder())
+        })
         .when_some(
             definition.filter(|_| !entry.is_disabled()),
             |row, definition| {
+                let panel = panel.clone();
                 row.on_drag(
                     DraggedAction {
                         definition,
@@ -138,6 +149,11 @@ fn render_row(entry: &TreeEntry, icons: &ActionListIcons, cx: &App) -> ListItem 
                         })
                     },
                 )
+                .on_click(move |event, _, cx| {
+                    if event.click_count() == 2 {
+                        let _ = panel.update(cx, |_, cx| cx.emit(ActionActivated(definition)));
+                    }
+                })
             },
         )
         .child(

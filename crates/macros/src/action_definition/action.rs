@@ -145,8 +145,9 @@ pub fn process_parameter_field(
     let field_name = field_ident.to_string();
     let marker = format_ident!("{}{}Param", owner_name, field_name.to_case(Case::Pascal));
     let ty = field.ty.clone();
-    let kind = parameter_kind(&ty, &field.attrs)?;
-    let parameter = parameter_definition(id_kebab, &field_name, &ty, &field.attrs)?;
+    let settings = parameter_settings(&ty, &field.attrs)?;
+    let parameter = parameter_definition(id_kebab, &field_name, &ty, &field.attrs, &settings)?;
+    let kind = settings.kind;
 
     let markers = quote! {
         #visibility struct #marker;
@@ -311,10 +312,31 @@ fn parameter_definition(
     field_name: &str,
     ty: &syn::Type,
     attrs: &[syn::Attribute],
+    settings: &ParameterSettings,
 ) -> Result<proc_macro2::TokenStream, Error> {
     let param_base = parameter_translation_base(id_kebab, field_name, attrs)?;
-    let kind = parameter_kind(ty, attrs)?;
     let platforms = parameter_platforms(attrs)?;
+    let ParameterSettings {
+        kind,
+        section,
+        default_value,
+    } = settings;
+    let section = if let Some(kind) = section {
+        quote!(Some(crate::parameters::ParameterSection::#kind))
+    } else {
+        quote!(None)
+    };
+    let default_value = if let Some(expr) = default_value {
+        quote! {{
+            fn value() -> <#ty as crate::parameters::ParameterStorage>::Literal { #expr }
+            Some(crate::parameters::ParameterDefaultValue {
+                summary: |format| crate::parameters::ParameterSummary::parameter_summary(&value(), format),
+                literal: || ::serde_json::json!(value()),
+            })
+        }}
+    } else {
+        quote!(None)
+    };
 
     Ok(quote! {
         crate::parameters::Parameter {
@@ -322,6 +344,10 @@ fn parameter_definition(
             name: crate::TranslationKey::with_attribute(#param_base, "name"),
             description: crate::TranslationKey::with_attribute(#param_base, "description"),
             kind: #kind,
+            section: #section,
+            scriptable: <#ty as crate::parameters::ParameterStorage>::SCRIPTABLE,
+            optional: <#ty as crate::parameters::ParameterStorage>::OPTIONAL,
+            default_value: #default_value,
             platforms: ::types::platform::Platforms(&[#(#platforms),*]),
         }
     })
@@ -408,11 +434,19 @@ fn parameter_translation_base(
     Ok(translation.unwrap_or(default_base))
 }
 
-fn parameter_kind(
+struct ParameterSettings {
+    kind: proc_macro2::TokenStream,
+    section: Option<Expr>,
+    default_value: Option<Expr>,
+}
+
+fn parameter_settings(
     ty: &syn::Type,
     attrs: &[syn::Attribute],
-) -> Result<proc_macro2::TokenStream, Error> {
+) -> Result<ParameterSettings, Error> {
     let mut assignments = Vec::new();
+    let mut section = None;
+    let mut default_value = None;
     for attr in attrs
         .iter()
         .filter(|attr| attr.path().is_ident("parameter"))
@@ -432,6 +466,18 @@ fn parameter_kind(
 
             let key = pair.path;
             let value = pair.value;
+            if key.is_ident("section") {
+                if section.replace(value).is_some() {
+                    return Err(Error::new_spanned(key, "duplicate `section` option"));
+                }
+                continue;
+            }
+            if key.is_ident("default_value") {
+                if default_value.replace(value).is_some() {
+                    return Err(Error::new_spanned(key, "duplicate `default_value` option"));
+                }
+                continue;
+            }
             assignments.push(quote! { settings.#key = #value; });
         }
     }
@@ -446,5 +492,9 @@ fn parameter_kind(
         }}
     };
 
-    Ok(kind)
+    Ok(ParameterSettings {
+        kind,
+        section,
+        default_value,
+    })
 }

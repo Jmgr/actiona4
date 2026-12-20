@@ -109,6 +109,76 @@ fn branch_is_collapsed(
 }
 
 #[gpui_kit::test]
+fn last_branch_highlights_the_whole_row_but_keeps_the_root_drop_edge(cx: &TestAppContext) {
+    use gpui_kit::component::ActiveTheme as _;
+
+    let (table, _, mut cx) = branch_drag_fixture(cx);
+    // Remove the trailing Scroll so the last visible row is the empty Cancel branch.
+    let (index, branch) = table.update(&mut cx, |table, cx| {
+        let rows = table.delegate_mut();
+        rows.select(rows.visible.len() - 1, false, false);
+        assert!(rows.delete_selected_actions());
+        cx.notify();
+        (rows.visible.len() - 1, *rows.visible.last().unwrap())
+    });
+    let (source, row) = cx.update(|window, cx| {
+        window.render_frame(cx);
+        (
+            window.find("click").bounds().center(),
+            window.find(("script-row", index)).bounds(),
+        )
+    });
+    let edge = point(row.center().x, row.bottom() - px(4.));
+    start_drag(&mut cx, source, row.center());
+    cx.update(|window, cx| {
+        let scale = window.scale_factor();
+        assert!(window.painted_quads().iter().any(|quad| {
+            quad.background == cx.theme().tokens.drop_target.into()
+                && quad.bounds.contains(&row.center().scale(scale))
+                && quad.bounds.contains(&edge.scale(scale))
+                && quad.content_mask.bounds.contains(&edge.scale(scale))
+        }));
+    });
+
+    move_drag(&mut cx, edge);
+    cx.update(|window, cx| {
+        let quads = window.painted_quads();
+        assert!(
+            !quads
+                .iter()
+                .any(|quad| quad.background == cx.theme().tokens.drop_target.into())
+        );
+        assert!(
+            quads
+                .iter()
+                .any(|quad| quad.background == cx.theme().drag_border.into())
+        );
+    });
+    cx.simulate_mouse_up(edge, MouseButton::Left, Modifiers::default());
+    table.update(&mut cx, |table, cx| {
+        let rows = table.delegate_mut();
+        assert_eq!(
+            rows.tree
+                .get_node(rows.tree.root())
+                .unwrap()
+                .children()
+                .len(),
+            2
+        );
+        assert!(!rows.tree.get_node(branch).unwrap().has_children());
+        assert!(rows.restore_history(false));
+        cx.notify();
+    });
+    start_drag(&mut cx, source, row.center());
+    cx.simulate_mouse_up(row.center(), MouseButton::Left, Modifiers::default());
+    cx.cx.read(|cx| {
+        let tree = &table.read(cx).delegate().tree;
+        assert_eq!(tree.get_node(tree.root()).unwrap().children().len(), 1);
+        assert_eq!(tree.get_node(branch).unwrap().children().len(), 1);
+    });
+}
+
+#[gpui_kit::test]
 fn drag_hover_immediately_expands_a_branch_for_new_and_existing_actions(cx: &TestAppContext) {
     let (table, branch, mut cx) = branch_drag_fixture(cx);
     let (catalog_action, target) = cx.update(|window, _| {
@@ -225,7 +295,7 @@ fn no_op_move_preserves_redo_and_restoring_keeps_expansion_state() {
     let scroll = rows.visible[5];
     let definition = rows.tree.definition(scroll).unwrap().unwrap();
     let inserted = rows
-        .insert_dropped_action(definition, ActionDrop::AppendToRoot)
+        .insert_action(definition, ActionDrop::AppendToRoot)
         .unwrap();
     let inserted = rows.visible[inserted];
     rows.toggle_collapsed(prompt);
@@ -254,7 +324,7 @@ fn limits_snapshots_and_can_disable_history_without_disabling_edits() {
     let definition = rows.tree.definition(scroll).unwrap().unwrap();
     rows.set_undo_history_limit(2);
     for _ in 0..3 {
-        rows.insert_dropped_action(definition, ActionDrop::AppendToRoot)
+        rows.insert_action(definition, ActionDrop::AppendToRoot)
             .unwrap();
     }
 
@@ -268,7 +338,7 @@ fn limits_snapshots_and_can_disable_history_without_disabling_edits() {
     assert_eq!(rows.visible.len(), 8);
 
     rows.set_undo_history_limit(0);
-    rows.insert_dropped_action(definition, ActionDrop::AppendToRoot)
+    rows.insert_action(definition, ActionDrop::AppendToRoot)
         .unwrap();
     assert_eq!(rows.visible.len(), 9);
     assert!(!rows.can_undo());
@@ -526,7 +596,7 @@ fn inserts_dropped_actions_at_the_requested_positions() {
         if target == ActionDrop::AppendToBranch(yes) {
             rows.toggle_collapsed(yes);
         }
-        let row = rows.insert_dropped_action(definition, target).unwrap();
+        let row = rows.insert_action(definition, target).unwrap();
         let inserted = rows.visible[row];
         assert_eq!(
             rows.tree.get_node(parent).unwrap().children()[index],
@@ -631,8 +701,6 @@ fn displays_the_summary_column_using_the_saved_key() {
     use crate::translations::Translations;
 
     let rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
-    let click = rows.tree.get_node(rows.visible[2]).unwrap();
-    let branch = rows.tree.get_node(rows.visible[1]).unwrap();
 
     for (locale, title, preview) in [
         ("en-US", "Summary", "Left · At (320, 180)"),
@@ -643,11 +711,15 @@ fn displays_the_summary_column_using_the_saved_key() {
         assert_eq!(translations.text(column.properties().0), title);
         assert_eq!(
             column
-                .text(click, &translations)
+                .text(&rows.tree, rows.visible[2], &translations)
                 .replace(['\u{2068}', '\u{2069}'], ""),
             preview
         );
-        assert!(column.text(branch, &translations).is_empty());
+        assert!(
+            column
+                .text(&rows.tree, rows.visible[1], &translations)
+                .is_empty()
+        );
     }
 }
 
@@ -818,9 +890,9 @@ fn filter_restricts_selection_and_blocks_structural_edits() {
     let target = ActionDrop::AppendToRoot;
     assert!(!rows.accepts_action_drop(&[click], target));
     assert!(rows.drop_existing_actions(&[click], target, true).is_err());
-    assert!(rows.insert_dropped_action(definition, target).is_err());
+    assert!(rows.insert_action(definition, target).is_err());
     rows.set_filter("nothingmatches", FilterScope::Everything, &en);
-    assert!(rows.insert_dropped_action(definition, target).is_err());
+    assert!(rows.insert_action(definition, target).is_err());
     assert_eq!(rows.select_adjacent(true), None);
     rows.set_filter("", FilterScope::Everything, &en);
     assert_eq!(rows.visible, original);
@@ -862,4 +934,39 @@ fn filter_reveals_nested_result_without_changing_collapse_until_enter(cx: &TestA
         assert_eq!(rows.find_anchor_row(), Some(2));
         assert_eq!(rows.revision(), 0);
     });
+}
+
+#[test]
+fn wait_handler_columns_follow_the_input_and_locale() {
+    use std::time::Duration;
+
+    use action_definition::{
+        actions::{Or, Wait, WithCommonParameters as _},
+        tree::ActionTree,
+    };
+
+    use super::columns::ScriptColumn;
+    use crate::translations::Translations;
+    let mut tree = ActionTree::default();
+    let id = tree
+        .append_new_action(&Or::DEFINITION, tree.root())
+        .unwrap();
+    let mut wait = (Wait::DEFINITION.create_instance)();
+    wait.set_timeout(Some(Duration::from_secs(2).into()));
+    tree.set_action_parameter(id, "inputs", serde_json::json!([wait]))
+        .unwrap();
+    let branch = tree.get_node(id).unwrap().children()[0];
+    for (locale, name, timeout) in [
+        ("en-US", "1. Wait", "Timeout 2 s"),
+        ("fr-FR", "1. Attendre", "Délai maximal de 2 s"),
+    ] {
+        let tr = Translations::load(Some(locale)).unwrap();
+        let text = |column: ScriptColumn| {
+            column
+                .text(&tree, branch, &tr)
+                .replace(['\u{2068}', '\u{2069}'], "")
+        };
+        assert_eq!(text(ScriptColumn::ActionType), name);
+        assert_eq!(text(ScriptColumn::Summary), format!("500 ms · {timeout}"));
+    }
 }

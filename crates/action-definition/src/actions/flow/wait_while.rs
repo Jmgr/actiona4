@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
-    parameters::{Param, ParameterSummary, duration::DurationValue},
+    parameters::{ParameterSummary, duration::DurationValue, source_code::SourceCode},
     scriptable::Scriptable,
 };
 
@@ -19,16 +19,16 @@ use crate::{
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct WaitWhile {
     #[parameter]
-    pub condition: Scriptable<bool>,
+    pub condition: SourceCode,
 
-    #[parameter]
+    #[parameter(section = Advanced)]
     pub poll_interval: Scriptable<DurationValue>,
 }
 
 impl Default for WaitWhile {
     fn default() -> Self {
         Self {
-            condition: Param::default(),
+            condition: SourceCode::new("false").into(),
             poll_interval: Scriptable::new_static(Duration::from_millis(200)).into(),
         }
     }

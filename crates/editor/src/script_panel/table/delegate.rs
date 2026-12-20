@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use action_definition::{actions::WithDefinition as _, tree::Node};
 use gpui_kit::{
     App, ClickEvent, Context, Div, Focusable, InteractiveElement as _, IntoElement, MouseButton,
@@ -21,6 +23,7 @@ use super::{
 };
 use crate::{
     action_icons::{create_action_icon, create_branch_icon},
+    description_tooltip::DescriptionTooltip,
     script_panel::action_drop::{ActionDrop, register_row_drag, render_row_drop_targets},
     translations::Translations,
 };
@@ -36,6 +39,22 @@ impl TableDelegate for ActionRows {
     fn rows_count(&self, _: &App) -> usize {
         self.visible.len()
     }
+
+    fn visible_rows_changed(
+        &mut self,
+        visible_range: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        // The empty state has no scroll viewport. Once the list first lays out,
+        // DataTable can use its measured height to paint the remaining stripes.
+        let visible = !visible_range.is_empty();
+        if visible && !self.body_visible {
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
+        self.body_visible = visible;
+    }
+
     fn column(&self, col_ix: usize, cx: &App) -> Column {
         let (column, _) = self.columns[col_ix];
         let (key, _) = column.properties();
@@ -74,7 +93,7 @@ impl TableDelegate for ActionRows {
         let header_width = measure(translations.text(column.properties().0));
         let cell_widths = self.visible.iter().map(|&id| {
             let node = self.tree.get_node(id).expect("visible node exists");
-            let text_width = measure(column.text(node, translations));
+            let text_width = measure(column.text(&self.tree, id, translations));
             if matches!(column, ScriptColumn::ActionType) {
                 // Include the indentation, expand control, size_4 icon and gap_2.
                 let indent = if self.filter.is_some() {
@@ -199,42 +218,45 @@ impl TableDelegate for ActionRows {
         let node = self.tree.get_node(id).expect("visible node exists");
         let has_children = self.filter.is_none() && node.has_children();
         let selection = cx.theme().tokens.table_active;
-        row.when(self.selected.contains(&id), |row| row.bg(selection))
-            .when(self.filter.is_none(), |row| {
-                row.when(self.can_drag_row(id), |row| register_row_drag(row, id, cx))
-                    .child(render_row_drop_targets(
-                        &self.tree,
-                        id,
-                        row_ix + 1 == self.visible.len(),
-                        window,
-                        cx,
-                    ))
-            })
-            .on_click(cx.listener(move |table, event: &ClickEvent, window, cx| {
-                table.focus_handle(cx).focus(window, cx);
-                let modifiers = event.modifiers();
-                let toggle = modifiers.secondary(cx);
-                let rows = table.delegate_mut();
-                // Committing a metadata edit on mouse down can remove a filtered row.
-                if rows.visible.get(row_ix) != Some(&id) {
-                    cx.stop_propagation();
-                    return;
-                }
-                rows.select(row_ix, toggle, modifiers.shift);
-                // GPUI counts a rapid sequence continuously, so toggle on each pair.
-                let click_count = event.click_count();
-                if click_count > 1
-                    && click_count.is_multiple_of(2)
-                    && !toggle
-                    && !modifiers.shift
-                    && has_children
-                    && rows.commit_metadata_edit(cx)
-                {
-                    rows.toggle_collapsed(id);
-                }
-                cx.notify();
+        row.when_some(node.payload().try_as_action_ref(), |row, action| {
+            row.tooltip(DescriptionTooltip::action(action.definition()).builder())
+        })
+        .when(self.selected.contains(&id), |row| row.bg(selection))
+        .when(self.filter.is_none(), |row| {
+            row.when(self.can_drag_row(id), |row| register_row_drag(row, id, cx))
+                .child(render_row_drop_targets(
+                    &self.tree,
+                    id,
+                    row_ix + 1 == self.visible.len(),
+                    window,
+                    cx,
+                ))
+        })
+        .on_click(cx.listener(move |table, event: &ClickEvent, window, cx| {
+            table.focus_handle(cx).focus(window, cx);
+            let modifiers = event.modifiers();
+            let toggle = modifiers.secondary(cx);
+            let rows = table.delegate_mut();
+            // Committing a metadata edit on mouse down can remove a filtered row.
+            if rows.visible.get(row_ix) != Some(&id) {
                 cx.stop_propagation();
-            }))
+                return;
+            }
+            rows.select(row_ix, toggle, modifiers.shift);
+            // GPUI counts a rapid sequence continuously, so toggle on each pair.
+            let click_count = event.click_count();
+            if click_count > 1
+                && click_count.is_multiple_of(2)
+                && !toggle
+                && !modifiers.shift
+                && has_children
+                && rows.commit_metadata_edit(cx)
+            {
+                rows.toggle_collapsed(id);
+            }
+            cx.notify();
+            cx.stop_propagation();
+        }))
     }
 
     fn render_empty(
@@ -292,7 +314,7 @@ impl TableDelegate for ActionRows {
                 cx,
             )),
             ScriptColumn::ActionType => {
-                let name = column.text(node, cx.global::<Translations>());
+                let name = column.text(&self.tree, id, cx.global::<Translations>());
                 let icon = node.payload().try_as_action_ref().map_or_else(
                     || create_branch_icon(cx),
                     |action| create_action_icon(action.definition(), cx),
@@ -330,7 +352,9 @@ impl TableDelegate for ActionRows {
                         .child(div().min_w_0().truncate().child(name)),
                 )
             }
-            ScriptColumn::Summary => cell.child(column.text(node, cx.global::<Translations>())),
+            ScriptColumn::Summary => {
+                cell.child(column.text(&self.tree, id, cx.global::<Translations>()))
+            }
             ScriptColumn::Comment => div().size_full().child(render_metadata_cell(
                 row_ix,
                 id,

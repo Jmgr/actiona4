@@ -1,7 +1,10 @@
 use std::{future::Future, pin::Pin};
 
-use action_definition::actions::{ActionInstance, WithCommon, WithDefinition};
+use action_definition::actions::{
+    ActionInstance, WithCommon, WithCommonParameters, WithDefinition,
+};
 use futures_util::{StreamExt, stream::FuturesUnordered};
+use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 
 use crate::{ExecutionContext, RunError, RunErrorKind};
@@ -41,8 +44,22 @@ pub trait Waitable {
 
 impl<T: Waitable> Waitable for WithCommon<T> {
     async fn prepare(&self, context: &ExecutionContext) -> Result<PreparedWait, RunError> {
-        // Input action timing is owned by the enclosing And/Or action.
-        self.action.prepare(context).await
+        let prepared = self.action.prepare(context).await?;
+        let Some(timeout) = *self.timeout() else {
+            return Ok(prepared);
+        };
+        // Start input deadlines together, after every sibling has been prepared.
+        Ok(PreparedWait::new(move |token| async move {
+            tokio::select! {
+                biased;
+                () = token.cancelled() => Err(RunError::new(RunErrorKind::Canceled)),
+                result = prepared.start(token.clone()) => result,
+                () = sleep(timeout.into()) => {
+                    token.cancel();
+                    Err(RunError::new(RunErrorKind::InputTimeout))
+                }
+            }
+        }))
     }
 }
 
@@ -55,6 +72,8 @@ impl Waitable for ActionInstance {
         }
 
         match self {
+            Self::And(action) => Box::pin(action.prepare(context)).await,
+            Self::Or(action) => Box::pin(action.prepare(context)).await,
             Self::Wait(action) => action.prepare(context).await,
             Self::WaitUntil(action) => action.prepare(context).await,
             Self::WaitWhile(action) => action.prepare(context).await,
@@ -135,7 +154,11 @@ pub async fn race_waits(
                 return Ok(index);
             }
             Err(error) => {
-                if first_error.is_none() {
+                // An expired alternative cannot mask an actual execution error.
+                if first_error
+                    .as_ref()
+                    .is_none_or(|e: &RunError| matches!(e.kind, RunErrorKind::InputTimeout))
+                {
                     first_error = Some(error);
                 }
             }
@@ -226,6 +249,31 @@ mod tests {
         .unwrap();
 
         assert_eq!(winner, 1);
+    }
+
+    #[tokio::test]
+    async fn input_timeout_does_not_hide_a_script_error() {
+        let expired =
+            PreparedWait::new(|_| async { Err(RunError::new(RunErrorKind::InputTimeout)) });
+        let error = PreparedWait::new(|_| async {
+            sleep(Duration::from_millis(1)).await;
+            Err(RunError::new(RunErrorKind::Run(eyre::eyre!("failure"))))
+        });
+        let result = race_waits(vec![expired, error], &CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert!(matches!(result.kind, RunErrorKind::Run(_)));
+    }
+
+    #[tokio::test]
+    async fn canceling_parent_cancels_nested_waits() {
+        let token = CancellationToken::new();
+        let nested = PreparedWait::new(|child| async move {
+            join_waits(vec![succeeds_after(Duration::from_secs(60))], &child).await
+        });
+        token.cancel();
+        let result = race_waits(vec![nested], &token).await.unwrap_err();
+        assert!(matches!(result.kind, RunErrorKind::Canceled));
     }
 
     #[tokio::test]

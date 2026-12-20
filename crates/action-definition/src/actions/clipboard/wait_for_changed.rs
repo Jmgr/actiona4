@@ -20,7 +20,7 @@ use crate::{
 )]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct WaitForClipboardChanged {
-    #[parameter]
+    #[parameter(section = Advanced)]
     pub check_interval: Scriptable<DurationValue>,
 
     #[parameter(only = Linux)]

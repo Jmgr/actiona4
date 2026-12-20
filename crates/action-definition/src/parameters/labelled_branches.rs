@@ -2,20 +2,24 @@ use std::ops::{Deref, DerefMut};
 
 use const_default::ConstDefault;
 use macros::Parameter;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de};
 
-/// A named branch together with the value that selects it.
+use super::{
+    Param, ParameterSummary,
+    branches::{BranchNameError, Branches},
+    source_code::SourceCode,
+};
 use crate::actions::SummaryFormatter;
-use crate::parameters::{Param, ParameterSummary, value::Value};
 
+/// A named branch together with the expression that selects it.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct LabelledBranch {
     pub name: String,
-    pub value: Value,
+    pub value: SourceCode,
 }
 
 impl LabelledBranch {
-    pub fn new(name: impl Into<String>, value: impl Into<Value>) -> Self {
+    pub fn new(name: impl Into<String>, value: impl Into<SourceCode>) -> Self {
         Self {
             name: name.into(),
             value: value.into(),
@@ -26,9 +30,36 @@ impl LabelledBranch {
 /// User-defined branches that each carry a label value.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(transparent)]
-pub struct LabelledBranches(Vec<LabelledBranch>);
+pub struct LabelledBranches(#[serde(deserialize_with = "deserialize_cases")] Vec<LabelledBranch>);
+
+#[derive(Debug, thiserror::Error)]
+pub enum CaseError {
+    #[error(transparent)]
+    Name(#[from] BranchNameError),
+    #[error("empty case expression at index {0}")]
+    EmptyExpression(usize),
+}
+
+fn deserialize_cases<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<LabelledBranch>, D::Error> {
+    let cases = Vec::<LabelledBranch>::deserialize(deserializer)?;
+    LabelledBranches::validate(&cases).map_err(de::Error::custom)?;
+    Ok(cases)
+}
 
 impl LabelledBranches {
+    pub fn validate(cases: &[LabelledBranch]) -> Result<(), CaseError> {
+        Branches::validate(cases.iter().map(|case| case.name.as_str()))?;
+        if let Some(index) = cases
+            .iter()
+            .position(|case| case.value.inner().trim().is_empty())
+        {
+            return Err(CaseError::EmptyExpression(index));
+        }
+        Ok(())
+    }
+
     pub fn new(branches: impl Into<Vec<LabelledBranch>>) -> Self {
         Self(branches.into())
     }

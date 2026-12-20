@@ -1,7 +1,8 @@
+pub use action_definition::parameters::validation::ValidationError;
 use action_definition::{
     parameters::{
-        Param, ParamSpec, ParameterKind, array::Array, duration::DurationValue, label::Label,
-        source_code::SourceCode, value::Value, variable::Variable,
+        Param, ParamSpec, ParameterKind, duration::DurationValue, label::Label,
+        source_code::SourceCode, variable::Variable,
     },
     scriptable::Scriptable,
 };
@@ -14,7 +15,6 @@ use actiona_core::{
     scripting::ScriptError,
 };
 use rquickjs::FromJs;
-use unicode_segmentation::UnicodeSegmentation;
 
 use crate::ExecutionContext;
 
@@ -120,31 +120,6 @@ where
     }
 }
 
-/// A validation failure for a resolved parameter value.
-///
-/// Kept as a typed enum (rather than a formatted `String`) so a future
-/// localization layer can match on the variant and its fields instead of
-/// parsing English text.
-#[derive(Debug, thiserror::Error)]
-pub enum ValidationError {
-    #[error("must be at least {min}")]
-    IntegerBelowMin { min: i64 },
-    #[error("must be at most {max}")]
-    IntegerAboveMax { max: i64 },
-    #[error("must be at least {min}")]
-    DecimalBelowMin { min: f64 },
-    #[error("must be at most {max}")]
-    DecimalAboveMax { max: f64 },
-    #[error("must be a finite number")]
-    DecimalNotFinite,
-    #[error("must be at least {min}")]
-    UnsignedIntegerBelowMin { min: u32 },
-    #[error("must be at most {max}")]
-    UnsignedIntegerAboveMax { max: u32 },
-    #[error("must be at most {max_length} characters")]
-    TextTooLong { max_length: u64 },
-}
-
 pub trait ValidateParamValue {
     fn validate_param(&self, kind: &ParameterKind) -> Result<(), ValidationError>;
 }
@@ -163,18 +138,7 @@ impl ValidateParamValue for ActionResult {
 
 impl ValidateParamValue for String {
     fn validate_param(&self, kind: &ParameterKind) -> Result<(), ValidationError> {
-        let ParameterKind::Text(settings) = kind else {
-            return Ok(());
-        };
-
-        if let Some(max_length) = settings.max_length {
-            let length = self.graphemes(true).count() as u64;
-            if length > max_length {
-                return Err(ValidationError::TextTooLong { max_length });
-            }
-        }
-
-        Ok(())
+        kind.validate_text(self)
     }
 }
 
@@ -198,71 +162,19 @@ impl ValidateParamValue for DurationValue {
 
 impl ValidateParamValue for i64 {
     fn validate_param(&self, kind: &ParameterKind) -> Result<(), ValidationError> {
-        let ParameterKind::Integer(settings) = kind else {
-            return Ok(());
-        };
-
-        if let Some(min) = settings.min
-            && *self < min
-        {
-            return Err(ValidationError::IntegerBelowMin { min });
-        }
-
-        if let Some(max) = settings.max
-            && *self > max
-        {
-            return Err(ValidationError::IntegerAboveMax { max });
-        }
-
-        Ok(())
+        kind.validate_integer(*self)
     }
 }
 
 impl ValidateParamValue for f64 {
     fn validate_param(&self, kind: &ParameterKind) -> Result<(), ValidationError> {
-        if !self.is_finite() {
-            return Err(ValidationError::DecimalNotFinite);
-        }
-
-        let ParameterKind::Decimal(settings) = kind else {
-            return Ok(());
-        };
-
-        if let Some(min) = settings.min
-            && *self < min
-        {
-            return Err(ValidationError::DecimalBelowMin { min });
-        }
-
-        if let Some(max) = settings.max
-            && *self > max
-        {
-            return Err(ValidationError::DecimalAboveMax { max });
-        }
-
-        Ok(())
+        kind.validate_decimal(*self)
     }
 }
 
 impl ValidateParamValue for u32 {
     fn validate_param(&self, kind: &ParameterKind) -> Result<(), ValidationError> {
-        let ParameterKind::UnsignedInteger(settings) = kind else {
-            return Ok(());
-        };
-
-        if let Some(min) = settings.min
-            && *self < min
-        {
-            return Err(ValidationError::UnsignedIntegerBelowMin { min });
-        }
-
-        if let Some(max) = settings.max
-            && *self > max
-        {
-            return Err(ValidationError::UnsignedIntegerAboveMax { max });
-        }
-
-        Ok(())
+        kind.validate_unsigned_integer(*self)
     }
 }
 
@@ -291,23 +203,7 @@ impl ValidateParamValue for Variable {
     }
 }
 
-impl ValidateParamValue for Array {
-    fn validate_param(&self, _kind: &ParameterKind) -> Result<(), ValidationError> {
-        Ok(())
-    }
-}
-
 impl ResolveParamValue<Self> for Variable {
-    async fn resolve_value(
-        &self,
-        _parameter: &'static str,
-        _context: &ExecutionContext,
-    ) -> Result<Self, ResolveParamError> {
-        Ok(self.clone())
-    }
-}
-
-impl ResolveParamValue<Self> for Array {
     async fn resolve_value(
         &self,
         _parameter: &'static str,
@@ -429,6 +325,20 @@ where
     }
 }
 
+impl ResolveParamValue<bool> for SourceCode {
+    async fn resolve_value(
+        &self,
+        parameter: &'static str,
+        context: &ExecutionContext,
+    ) -> Result<bool, ResolveParamError> {
+        context
+            .script_engine
+            .eval_async::<bool>(self.inner())
+            .await
+            .map_err(|err| ResolveParamError::new(parameter, &err))
+    }
+}
+
 impl ResolveParamValue<()> for SourceCode {
     async fn resolve_value(
         &self,
@@ -456,24 +366,6 @@ impl ResolveParamValue<Option<ActionResult>> for SourceCode {
             .await
             .map_err(|err| ResolveParamError::new(parameter, &err))?;
         Ok(result.map(JsActionResult::into_inner))
-    }
-}
-
-impl<T> ResolveParamValue<T> for Value
-where
-    for<'any_js> T: FromJs<'any_js> + Send + 'static,
-{
-    async fn resolve_value(
-        &self,
-        parameter: &'static str,
-        context: &ExecutionContext,
-    ) -> Result<T, ResolveParamError> {
-        let result = context
-            .script_engine
-            .eval_async::<T>(self.inner())
-            .await
-            .map_err(|err| ResolveParamError::new(parameter, &err))?;
-        Ok(result)
     }
 }
 

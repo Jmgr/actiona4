@@ -22,7 +22,6 @@ itertools.workspace = true
 rquickjs.workspace = true
 satint.workspace = true
 serde.workspace = true
-serde_plain.workspace = true
 static-dispatch.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

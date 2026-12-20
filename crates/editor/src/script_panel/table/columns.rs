@@ -1,14 +1,16 @@
 use action_definition::{
     TranslationKey,
-    actions::{ActionDefinition, WithDefinition as _},
-    tree::{BranchKind, Node, NodePayload, Static},
+    actions::{ActionDefinition, ActionInstance, WithDefinition as _},
+    tree::{ActionTree, BranchKind, NodeId, NodePayload, Static},
 };
 use gpui_kit::{Pixels, SharedString, component::table, px};
 use table::Column;
 
 use super::{ActionRows, metadata::metadata_preview};
 use crate::{
-    script_panel::summary::action_summary, settings::ScriptColumnLayout, translations::Translations,
+    script_panel::summary::{action_summary, input_summary},
+    settings::ScriptColumnLayout,
+    translations::Translations,
 };
 
 impl ActionRows {
@@ -95,7 +97,30 @@ impl ScriptColumn {
         }
     }
 
-    pub(super) fn text(self, node: &Node, translations: &Translations) -> SharedString {
+    pub(super) fn text(
+        self,
+        tree: &ActionTree,
+        id: NodeId,
+        translations: &Translations,
+    ) -> SharedString {
+        let node = tree.get_node(id).expect("row exists");
+        if let NodePayload::Static(Static::Branch(BranchKind::Named(name))) = node.payload()
+            && let Ok(index) = name.parse::<usize>()
+            && let Some(parent) = tree.ancestors(id).next()
+            && let Some(ActionInstance::Or(group)) = tree
+                .get_node(parent)
+                .ok()
+                .and_then(|n| n.payload().try_as_action_ref())
+            && let Some(input) = group.inputs.get(index)
+        {
+            match self {
+                Self::ActionType => return translations.input_name(index, input.definition()),
+                Self::Summary => {
+                    return input_summary(input, translations).into();
+                }
+                _ => {}
+            }
+        }
         match self {
             Self::Label => metadata_preview(node.label()),
             Self::Comment => metadata_preview(node.comment()),

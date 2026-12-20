@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
     parameters::{Param, ParameterSummary, array::Array, variable::Variable},
+    scriptable::Scriptable,
 };
 
 /// Stores one randomly selected item from an array.
@@ -10,7 +11,7 @@ use crate::{
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct RandomItem {
     #[parameter]
-    pub array: Array,
+    pub array: Scriptable<Array>,
 
     #[parameter]
     pub result: Variable,

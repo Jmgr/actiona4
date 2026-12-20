@@ -21,6 +21,7 @@ pub(in crate::script_panel) enum HistoryEdit {
     Delete(usize),
     EditLabel,
     EditComment,
+    EditParameter,
 }
 
 impl HistoryEdit {
@@ -38,6 +39,7 @@ impl HistoryEdit {
             Self::Duplicate(count) => ("editor-history-duplicate", Some(count)),
             Self::Delete(count) => ("editor-history-delete", Some(count)),
             Self::EditLabel => ("editor-history-edit-label", None),
+            Self::EditParameter => ("editor-history-edit-parameter", None),
             Self::EditComment => ("editor-history-edit-comment", None),
         };
         let mut args = FluentArgs::new();
@@ -90,6 +92,9 @@ impl Default for TreeHistory {
 }
 
 impl TreeHistory {
+    pub(super) const fn enabled(&self) -> bool {
+        self.limit > 0
+    }
     pub(super) fn clear(&mut self) {
         *self = Self {
             limit: self.limit,

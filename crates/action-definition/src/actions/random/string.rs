@@ -13,7 +13,7 @@ pub struct RandomString {
     #[parameter]
     pub length: Scriptable<u32>,
 
-    #[parameter]
+    #[parameter(section = Advanced)]
     pub characters: Scriptable<String>,
 
     #[parameter]

@@ -5,7 +5,7 @@ use macros::Parameter;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::{ActionInstance, SummaryFormatter},
+    actions::{ActionBranches, ActionInstance, SummaryFormatter, WithCommonParameters},
     parameters::{Param, ParameterSummary},
 };
 
@@ -15,6 +15,16 @@ use crate::{
 pub struct ActionList(Vec<ActionInstance>);
 
 impl ActionList {
+    pub(crate) fn has_timeout(&self) -> bool {
+        self.iter()
+            .any(|input| input.timeout().is_some() || input.has_input_timeout())
+    }
+
+    #[must_use]
+    pub fn into_vec(self) -> Vec<ActionInstance> {
+        self.0
+    }
+
     pub fn new(actions: impl Into<Vec<ActionInstance>>) -> Self {
         Self(actions.into())
     }
@@ -47,8 +57,8 @@ impl DerefMut for ActionList {
 }
 
 impl ParameterSummary for ActionList {
-    fn parameter_summary(&self, _format: &SummaryFormatter<'_>) -> Option<String> {
-        Some(self.0.len().to_string())
+    fn parameter_summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        format.value("summary-input-count", self.len())
     }
 }
 

@@ -252,6 +252,12 @@ pub fn rpc_protocol(arguments: TokenStream, item: TokenStream) -> TokenStream {
 /// `translation = "..."` option overrides only the Fluent message base used for
 /// that parameter's name and description.
 ///
+/// Ungrouped parameters always appear first. Use `#[parameter(section = Advanced)]`
+/// for less common settings, or `#[parameter(section = Custom("action-download-headers"))]`
+/// to group fields under the same Fluent message. Common delays use `section = Timing`.
+/// For an optional literal, `default_value = ...` supplies the typed runtime default
+/// for both the placeholder and the section's modified count.
+///
 /// Name and description translation keys are derived from the id
 /// (`action-<id-kebab>`) and, per parameter, from the field name
 /// (`action-<id-kebab>-<field-kebab>`), unless `translation` is set.

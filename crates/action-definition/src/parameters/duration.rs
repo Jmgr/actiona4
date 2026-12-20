@@ -1,10 +1,10 @@
-use std::{fmt, time::Duration};
+use std::{fmt, str::FromStr, time::Duration};
 
 use const_default::ConstDefault;
 use derive_more::Deref;
 use jiff::fmt::{
     StdFmtWrite,
-    friendly::{SpanParser, SpanPrinter},
+    friendly::{Spacing, SpanParser, SpanPrinter},
 };
 use macros::Parameter;
 use serde::{
@@ -25,6 +25,15 @@ impl DurationValue {
     pub const fn new(duration: Duration) -> Self {
         Self(duration)
     }
+
+    /// Keep a space before each unit in the editor and action summaries.
+    #[must_use]
+    pub fn display_text(self) -> String {
+        SpanPrinter::new()
+            .zero_unit(jiff::Unit::Millisecond)
+            .spacing(Spacing::BetweenUnitsAndDesignators)
+            .unsigned_duration_to_string(&self.0)
+    }
 }
 
 impl fmt::Display for DurationValue {
@@ -32,6 +41,16 @@ impl fmt::Display for DurationValue {
         SpanPrinter::new()
             .print_unsigned_duration(&self.0, StdFmtWrite(f))
             .map_err(|_| fmt::Error)
+    }
+}
+
+impl FromStr for DurationValue {
+    type Err = jiff::Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        SpanParser::new()
+            .parse_unsigned_duration(value.trim())
+            .map(Self)
     }
 }
 
@@ -89,7 +108,8 @@ impl<'de> Visitor<'de> for DurationValueVisitor {
     where
         E: de::Error,
     {
-        duration_from_str(v).map(DurationValue)
+        v.parse()
+            .map_err(|err| E::custom(format!("failed to parse duration `{v}`: {err}")))
     }
 
     fn visit_string<E>(self, v: String) -> Result<Self::Value, E>
@@ -146,15 +166,6 @@ impl<'de> Visitor<'de> for DurationValueVisitor {
     }
 }
 
-fn duration_from_str<E>(value: &str) -> Result<Duration, E>
-where
-    E: de::Error,
-{
-    SpanParser::new()
-        .parse_unsigned_duration(value.trim())
-        .map_err(|err| E::custom(format!("failed to parse duration `{value}`: {err}")))
-}
-
 fn duration_from_milliseconds<E>(milliseconds: f64) -> Result<Duration, E>
 where
     E: de::Error,
@@ -165,7 +176,7 @@ where
 
 impl ParameterSummary for DurationValue {
     fn parameter_summary(&self, _format: &SummaryFormatter<'_>) -> Option<String> {
-        Some(self.to_string())
+        Some(self.display_text())
     }
 }
 

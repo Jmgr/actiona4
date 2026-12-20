@@ -230,7 +230,17 @@ impl Runner<'_> {
                     }
                 }
                 None => action.await,
-            }?;
+            };
+            let post_run = match post_run {
+                Err(RunError {
+                    kind: RunErrorKind::InputTimeout,
+                    ..
+                }) => {
+                    action_token.cancel();
+                    PostRun::Branch(BranchKind::Timeout)
+                }
+                result => result?,
+            };
 
             if !action_token.is_cancelled()
                 && let Some(pause_after) = pause_after
@@ -390,15 +400,18 @@ mod tests {
         actions::{
             ActionInstance, CommonParameters, Test, WithCommon,
             flow::{
-                And, Break, Continue, Exit, For, ForEach, Goto, Loop, Marker, Or, Stop, Switch,
-                Wait, WaitUntil, WaitWhile, While, wait::WaitUnit,
+                And, Break, Continue, Exit, For, ForEach, Goto, If, Loop, Marker, Or, Stop, Switch,
+                Wait, WaitUntil, WaitWhile, While,
             },
             random::{RandomBranch, RandomInteger, RandomItem, RandomNumber, RandomString},
             system::code::Code,
         },
         parameters::{
-            array::Array, duration::DurationValue, labelled_branches::LabelledBranch,
-            source_code::SourceCode, value::Value, variable::Variable,
+            array::{Array, ArrayItem},
+            duration::DurationValue,
+            labelled_branches::LabelledBranch,
+            source_code::SourceCode,
+            variable::Variable,
         },
         post_run::PostRun,
         scriptable::Scriptable,
@@ -472,7 +485,7 @@ mod tests {
     fn for_each_action(array: &str, item_variable: &str) -> ActionInstance {
         ActionInstance::ForEach(
             ForEach {
-                array: Array::new(array).into(),
+                array: Scriptable::new_script(array).into(),
                 item_variable: Variable::new(item_variable).into(),
             }
             .into(),
@@ -483,16 +496,16 @@ mod tests {
         ActionInstance::Loop(Loop::default().into())
     }
 
-    fn while_action(condition: Scriptable<bool>) -> ActionInstance {
+    fn while_action(condition: &str) -> ActionInstance {
         ActionInstance::While(
             While {
-                condition: condition.into(),
+                condition: SourceCode::new(condition).into(),
             }
             .into(),
         )
     }
 
-    fn wait_action(duration: f64, timeout: Duration) -> ActionInstance {
+    fn wait_action(duration: Duration, timeout: Duration) -> ActionInstance {
         ActionInstance::Wait(WithCommon {
             common: CommonParameters {
                 timeout: Some(DurationValue::new(timeout)).into(),
@@ -500,36 +513,34 @@ mod tests {
             },
             action: Wait {
                 duration: Scriptable::new_static(duration).into(),
-                ..Default::default()
             },
         })
     }
 
-    fn wait_until_action(condition: Scriptable<bool>, poll_interval: Duration) -> ActionInstance {
+    fn wait_until_action(condition: &str, poll_interval: Duration) -> ActionInstance {
         ActionInstance::WaitUntil(
             WaitUntil {
-                condition: condition.into(),
+                condition: SourceCode::new(condition).into(),
                 poll_interval: Scriptable::new_static(poll_interval).into(),
             }
             .into(),
         )
     }
 
-    fn wait_while_action(condition: Scriptable<bool>, poll_interval: Duration) -> ActionInstance {
+    fn wait_while_action(condition: &str, poll_interval: Duration) -> ActionInstance {
         ActionInstance::WaitWhile(
             WaitWhile {
-                condition: condition.into(),
+                condition: SourceCode::new(condition).into(),
                 poll_interval: Scriptable::new_static(poll_interval).into(),
             }
             .into(),
         )
     }
 
-    fn wait_input(duration: f64) -> ActionInstance {
+    fn wait_input(milliseconds: u64) -> ActionInstance {
         ActionInstance::Wait(
             Wait {
-                duration: Scriptable::new_static(duration).into(),
-                unit: Scriptable::new_static(WaitUnit::Milliseconds).into(),
+                duration: Scriptable::new_static(Duration::from_millis(milliseconds)).into(),
             }
             .into(),
         )
@@ -815,6 +826,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn for_each_typed_items_keep_types_order_and_object_identity() {
+        let mut tree = ActionTree::default();
+        let items = Array(vec![
+            ArrayItem::Text("1".into()),
+            ArrayItem::Number(1.5),
+            ArrayItem::Boolean(true),
+            ArrayItem::Null,
+            ArrayItem::Text("a\"\n\\b".into()),
+            ArrayItem::Text("++vars.i".into()),
+            ArrayItem::Expression("++vars.i // once".into()),
+            ArrayItem::Expression("++vars.i".into()),
+            ArrayItem::Expression("vars.obj".into()),
+        ]);
+        let action = ForEach {
+            array: Scriptable::new_static(items).into(),
+            ..ForEach::default()
+        };
+        let id = tree
+            .append_action_instance(ActionInstance::ForEach(action.into()), tree.root())
+            .unwrap();
+        let body = tree.get_node(id).unwrap().children()[0];
+        tree.append_action_instance(ActionInstance::Code(Code::new(
+            "visits.push(vars.item === vars.obj ? 'same' : typeof vars.item + ':' + vars.item); ActionResult.nextSibling();"
+        ).into()), body).unwrap();
+        let visits =
+            run_tree_and_collect_visits_with_setup(tree, "globalThis.vars = { i: 0, obj: {} };")
+                .await
+                .unwrap();
+        assert_eq!(
+            visits,
+            [
+                "string:1",
+                "number:1.5",
+                "boolean:true",
+                "object:null",
+                "string:a\"\n\\b",
+                "string:++vars.i",
+                "number:1",
+                "number:2",
+                "same"
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn for_each_rejects_non_array_values() {
         let mut tree = ActionTree::default();
         let for_each_id = tree
@@ -836,7 +892,7 @@ mod tests {
         let mut tree = ActionTree::default();
         tree.append_action_instance(
             wait_until_action(
-                Scriptable::new_script("++globalThis.polls >= 3"),
+                "globalThis.visits.push('poll') >= 3",
                 Duration::from_millis(1),
             ),
             tree.root(),
@@ -845,11 +901,9 @@ mod tests {
         tree.append_action_instance(code_test_action("after", PostRun::Stop), tree.root())
             .unwrap();
 
-        let visits = run_tree_and_collect_visits_with_setup(tree, "globalThis.polls = 0;")
-            .await
-            .unwrap();
+        let visits = run_tree_and_collect_visits(tree).await.unwrap();
 
-        assert_eq!(visits, ["after"]);
+        assert_eq!(visits, ["poll", "poll", "poll", "after"]);
     }
 
     #[tokio::test]
@@ -857,7 +911,7 @@ mod tests {
         let mut tree = ActionTree::default();
         tree.append_action_instance(
             wait_while_action(
-                Scriptable::new_script("++globalThis.polls < 3"),
+                "globalThis.visits.push('poll') < 3",
                 Duration::from_millis(1),
             ),
             tree.root(),
@@ -866,11 +920,9 @@ mod tests {
         tree.append_action_instance(code_test_action("after", PostRun::Stop), tree.root())
             .unwrap();
 
-        let visits = run_tree_and_collect_visits_with_setup(tree, "globalThis.polls = 0;")
-            .await
-            .unwrap();
+        let visits = run_tree_and_collect_visits(tree).await.unwrap();
 
-        assert_eq!(visits, ["after"]);
+        assert_eq!(visits, ["poll", "poll", "poll", "after"]);
     }
 
     #[tokio::test]
@@ -986,7 +1038,8 @@ mod tests {
         tree.append_action_instance(
             ActionInstance::RandomItem(
                 RandomItem {
-                    array: Array::new("['only']").into(),
+                    array: Scriptable::new_static(Array(vec![ArrayItem::Text("only".into())]))
+                        .into(),
                     result: Variable::new("choice").into(),
                 }
                 .into(),
@@ -1023,7 +1076,7 @@ mod tests {
                         ..Default::default()
                     },
                     action: WaitUntil {
-                        condition: Scriptable::new_static(false).into(),
+                        condition: SourceCode::new("false").into(),
                         poll_interval: Scriptable::new_static(Duration::from_mins(1)).into(),
                     },
                 }),
@@ -1067,13 +1120,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn invalid_wait_and_while_expressions_report_their_parameter() {
+        let wait = ActionInstance::Wait(
+            Wait {
+                duration: Scriptable::new_script("-1").into(),
+            }
+            .into(),
+        );
+        for (action, parameter) in [
+            (wait, "duration"),
+            (while_action("missingVariable > 0"), "condition"),
+            (
+                wait_until_action("missingVariable > 0", Duration::ZERO),
+                "condition",
+            ),
+            (
+                wait_while_action("missingVariable > 0", Duration::ZERO),
+                "condition",
+            ),
+        ] {
+            let mut tree = ActionTree::default();
+            let id = tree.append_action_instance(action, tree.root()).unwrap();
+            let error = run_tree_and_collect_visits(tree).await.unwrap_err();
+            assert_eq!(error.node_id, Some(id));
+            let RunErrorKind::ResolveParam(error) = error.kind else {
+                panic!("expected a parameter error, got {error:?}")
+            };
+            assert_eq!(error.parameter(), parameter);
+        }
+    }
+
+    #[tokio::test]
     async fn while_re_evaluates_its_condition_after_each_iteration() {
         let mut tree = ActionTree::default();
         let while_id = tree
-            .append_action_instance(
-                while_action(Scriptable::new_script("vars.remaining > 0")),
-                tree.root(),
-            )
+            .append_action_instance(while_action("vars.remaining > 0"), tree.root())
             .unwrap();
         let body = tree.get_node(while_id).unwrap().children()[0];
         tree.append_action_instance(
@@ -1368,7 +1449,10 @@ mod tests {
     async fn action_timeout_runs_timeout_branch() {
         let mut tree = ActionTree::default();
         let wait = tree
-            .append_action_instance(wait_action(60.0, Duration::from_millis(1)), tree.root())
+            .append_action_instance(
+                wait_action(Duration::from_millis(60), Duration::from_millis(1)),
+                tree.root(),
+            )
             .unwrap();
         let timeout_branch = tree
             .get_node(wait)
@@ -1399,7 +1483,7 @@ mod tests {
         tree.append_action_instance(
             ActionInstance::And(
                 And {
-                    inputs: vec![wait_input(1.0), wait_input(5.0)].into(),
+                    inputs: vec![wait_input(1), wait_input(5)].into(),
                 }
                 .into(),
             ),
@@ -1421,7 +1505,7 @@ mod tests {
             .append_action_instance(
                 ActionInstance::Or(
                     Or {
-                        inputs: vec![wait_input(5.0), wait_input(1.0)].into(),
+                        inputs: vec![wait_input(5), wait_input(1)].into(),
                     }
                     .into(),
                 ),
@@ -1437,6 +1521,89 @@ mod tests {
         let visits = run_tree_and_collect_visits(tree).await.unwrap();
 
         assert_eq!(visits, ["winner", "after"]);
+    }
+
+    fn all(inputs: Vec<ActionInstance>) -> ActionInstance {
+        ActionInstance::And(
+            And {
+                inputs: inputs.into(),
+            }
+            .into(),
+        )
+    }
+
+    fn any(inputs: Vec<ActionInstance>) -> ActionInstance {
+        ActionInstance::Or(
+            Or {
+                inputs: inputs.into(),
+            }
+            .into(),
+        )
+    }
+
+    fn expiring_wait() -> ActionInstance {
+        wait_action(Duration::from_secs(3), Duration::from_millis(1))
+    }
+
+    #[tokio::test]
+    async fn nested_waits_only_dispatch_the_outer_winning_branch() {
+        let mut tree = ActionTree::default();
+        let nested = all(vec![
+            any(vec![expiring_wait(), wait_input(10)]),
+            wait_input(5),
+        ]);
+        let id = tree
+            .append_action_instance(any(vec![wait_input(3000), nested]), tree.root())
+            .unwrap();
+        let branches = tree.get_node(id).unwrap().children().to_vec();
+        assert_eq!(branches.len(), 3);
+        for (branch, name) in branches.into_iter().zip(["slow", "nested", "timeout"]) {
+            tree.append_action_instance(test_action(name, PostRun::Stop), branch)
+                .unwrap();
+        }
+        assert_eq!(run_tree_and_collect_visits(tree).await.unwrap(), ["nested"]);
+    }
+
+    #[tokio::test]
+    async fn input_timeouts_propagate_to_a_single_outer_timeout_branch() {
+        use action_definition::actions::WithCommonParameters as _;
+        let mut timed_group = any(vec![wait_input(3000)]);
+        timed_group.set_timeout(Some(Duration::from_millis(1).into()));
+        let mut outer_deadline = all(vec![any(vec![wait_input(3000), expiring_wait()])]);
+        outer_deadline.set_timeout(Some(Duration::from_millis(10).into()));
+        for action in [
+            all(vec![expiring_wait(), wait_input(3000)]),
+            any(vec![expiring_wait(), all(vec![expiring_wait()])]),
+            all(vec![timed_group]),
+            outer_deadline,
+        ] {
+            let mut tree = ActionTree::default();
+            let id = tree.append_action_instance(action, tree.root()).unwrap();
+            let branches = tree.get_node(id).unwrap().children();
+            let timeout = *branches.last().unwrap();
+            assert!(matches!(
+                tree.get_node(timeout).unwrap().payload(),
+                NodePayload::Static(Static::Branch(BranchKind::Timeout))
+            ));
+            tree.append_action_instance(test_action("timeout", PostRun::Stop), timeout)
+                .unwrap();
+            assert_eq!(
+                run_tree_and_collect_visits(tree).await.unwrap(),
+                ["timeout"]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn nested_empty_groups_are_rejected_before_waiting() {
+        let mut tree = ActionTree::default();
+        tree.append_action_instance(any(vec![wait_input(1), all(vec![])]), tree.root())
+            .unwrap();
+        let error = run_tree_and_collect_visits(tree).await.unwrap_err();
+        assert!(matches!(
+            error.kind,
+            RunErrorKind::EmptyWaitInputs { action: "And" }
+        ));
     }
 
     #[tokio::test]
@@ -1532,13 +1699,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn if_evaluates_boolean_source_before_selecting_a_branch() {
+        for (source, expected) in [("1 + 1 === 2", "true"), ("1 + 1 === 3", "false")] {
+            let mut tree = ActionTree::default();
+            let action = tree
+                .append_action_instance(
+                    ActionInstance::If(
+                        If {
+                            value: SourceCode::new(source).into(),
+                        }
+                        .into(),
+                    ),
+                    tree.root(),
+                )
+                .unwrap();
+            let branches = tree.get_node(action).unwrap().children().to_vec();
+            for (branch, name) in branches.into_iter().zip(["true", "false"]) {
+                tree.append_action_instance(code_test_action(name, PostRun::Stop), branch)
+                    .unwrap();
+            }
+            assert_eq!(run_tree_and_collect_visits(tree).await.unwrap(), [expected]);
+        }
+    }
+
+    #[tokio::test]
     async fn switch_matches_case_values_without_string_coercion() {
         let mut tree = ActionTree::default();
         let action = tree
             .append_action_instance(
                 ActionInstance::Switch(
                     Switch {
-                        value: Value::from("vars.selected").into(),
+                        value: SourceCode::from("vars.selected").into(),
                         cases: vec![
                             LabelledBranch::new("number", "1"),
                             LabelledBranch::new("string", "'1'"),
@@ -1573,7 +1764,7 @@ mod tests {
             .append_action_instance(
                 ActionInstance::Switch(
                     Switch {
-                        value: Value::from("vars.selected").into(),
+                        value: SourceCode::from("vars.selected").into(),
                         cases: vec![
                             LabelledBranch::new("same", "vars.selected"),
                             LabelledBranch::new("other", "({})"),
@@ -1610,7 +1801,7 @@ mod tests {
             .append_action_instance(
                 ActionInstance::Switch(
                     Switch {
-                        value: Value::from("vars.selected").into(),
+                        value: SourceCode::from("vars.selected").into(),
                         cases: vec![LabelledBranch::new("array", "[1, 2]")].into(),
                     }
                     .into(),
@@ -1639,7 +1830,7 @@ mod tests {
             .append_action_instance(
                 ActionInstance::Switch(
                     Switch {
-                        value: Value::from("vars.selected").into(),
+                        value: SourceCode::from("vars.selected").into(),
                         cases: vec![
                             LabelledBranch::new("same", "vars.selected"),
                             LabelledBranch::new("other", "[1, 2]"),
@@ -1674,7 +1865,7 @@ mod tests {
             .append_action_instance(
                 ActionInstance::Switch(
                     Switch {
-                        value: Value::from("vars.selected").into(),
+                        value: SourceCode::from("vars.selected").into(),
                         cases: vec![LabelledBranch::new(
                             "object",
                             "({ nested: [1, { done: true }], name: 'case' })",
@@ -1709,7 +1900,7 @@ mod tests {
             .append_action_instance(
                 ActionInstance::Switch(
                     Switch {
-                        value: Value::from("new Point(1, 2)").into(),
+                        value: SourceCode::from("new Point(1, 2)").into(),
                         cases: vec![LabelledBranch::new("point", "new Point(1, 2)")].into(),
                     }
                     .into(),
@@ -1735,7 +1926,7 @@ mod tests {
             .append_action_instance(
                 ActionInstance::Switch(
                     Switch {
-                        value: Value::from("Number.POSITIVE_INFINITY").into(),
+                        value: SourceCode::from("Number.POSITIVE_INFINITY").into(),
                         cases: vec![LabelledBranch::new("infinity", "Number.POSITIVE_INFINITY")]
                             .into(),
                     }
@@ -1815,8 +2006,7 @@ value
         tree.append_action_instance(
             ActionInstance::Wait(
                 Wait {
-                    duration: Scriptable::new_static(0.0).into(),
-                    unit: Scriptable::new_static(WaitUnit::Milliseconds).into(),
+                    duration: Scriptable::new_static(Duration::ZERO).into(),
                 }
                 .into(),
             ),
@@ -1831,8 +2021,7 @@ value
                         ..Default::default()
                     },
                     action: Wait {
-                        duration: Scriptable::new_static(60.0).into(),
-                        unit: Scriptable::new_static(WaitUnit::Seconds).into(),
+                        duration: Scriptable::new_script(r#""1 min""#).into(),
                     },
                 }),
                 tree.root(),

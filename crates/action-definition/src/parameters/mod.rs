@@ -12,8 +12,7 @@ use crate::{
         enumeration::EnumParameter, integer::IntegerParameter, label::LabelParameter,
         labelled_branches::LabelledBranchesParameter, position::PositionParameter,
         source_code::SourceCodeParameter, text::TextParameter,
-        unsigned_integer::UnsignedIntegerParameter, value::ValueParameter,
-        variable::VariableParameter,
+        unsigned_integer::UnsignedIntegerParameter, variable::VariableParameter,
     },
     scriptable::Scriptable,
 };
@@ -33,7 +32,7 @@ pub mod source_code;
 mod summary;
 pub mod text;
 pub mod unsigned_integer;
-pub mod value;
+pub mod validation;
 pub mod variable;
 
 pub use summary::ParameterSummary;
@@ -42,7 +41,7 @@ pub use summary::ParameterSummary;
 pub enum ParameterKind {
     /// A list of actions used as inputs to a flow action.
     ActionList(ActionListParameter),
-    /// A JavaScript expression that must evaluate to an array.
+    /// A list of typed items or a script expression that returns an array.
     Array(ArrayParameter),
     /// A true-or-false value.
     Boolean(BooleanParameter),
@@ -70,8 +69,32 @@ pub enum ParameterKind {
     UnsignedInteger(UnsignedIntegerParameter),
     /// A script variable name.
     Variable(VariableParameter),
-    /// A dynamically typed script value.
-    Value(ValueParameter),
+}
+
+/// Parameter groups use stable Fluent message IDs, independent of the display language.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum ParameterSection {
+    Custom(&'static str),
+    Advanced,
+    Timing,
+}
+
+impl ParameterSection {
+    #[must_use]
+    pub const fn name(self) -> TranslationKey {
+        TranslationKey::new(match self {
+            Self::Custom(key) => key,
+            Self::Advanced => "parameter-section-advanced",
+            Self::Timing => "parameter-section-timing",
+        })
+    }
+}
+
+/// Both representations come from the same typed runtime default.
+#[derive(Clone, Copy, Debug)]
+pub struct ParameterDefaultValue {
+    pub summary: fn(&SummaryFormatter<'_>) -> Option<String>,
+    pub literal: fn() -> serde_json::Value,
 }
 
 #[derive(Debug)]
@@ -80,22 +103,61 @@ pub struct Parameter {
     pub name: TranslationKey,
     pub description: TranslationKey,
     pub kind: ParameterKind,
+    /// Ungrouped parameters stay visible above the collapsible sections.
+    pub section: Option<ParameterSection>,
+    /// Stored as a static value or a script expression.
+    pub scriptable: bool,
+    /// The literal value can be unset, independently of script mode.
+    pub optional: bool,
+    /// The concrete value used by execution when the literal is unset.
+    pub default_value: Option<ParameterDefaultValue>,
     pub platforms: Platforms,
 }
 
+impl Parameter {
+    /// The behavior of an optional parameter when its literal value is unset.
+    #[must_use]
+    pub const fn placeholder_key(&self) -> Option<TranslationKey> {
+        if self.optional && self.default_value.is_none() {
+            Some(TranslationKey::with_attribute(self.name.id, "placeholder"))
+        } else {
+            None
+        }
+    }
+
+    #[must_use]
+    pub fn placeholder(&self, format: &SummaryFormatter<'_>) -> Option<String> {
+        if let Some(default_value) = self.default_value {
+            format.value("summary-default", (default_value.summary)(format)?)
+        } else {
+            format.resolve(self.placeholder_key()?)
+        }
+    }
+}
+
 pub trait ParameterStorage {
+    /// The underlying value, without Scriptable, Option or Param wrappers.
+    type Literal;
     type Settings;
+    const SCRIPTABLE: bool = false;
+    const OPTIONAL: bool = false;
     const DEFAULT_SETTINGS: Self::Settings;
     const KIND: ParameterKind;
 }
 
 impl<T: ParameterStorage> ParameterStorage for Scriptable<T> {
+    type Literal = T::Literal;
+    const SCRIPTABLE: bool = true;
+    const OPTIONAL: bool = T::OPTIONAL;
     type Settings = T::Settings;
     const DEFAULT_SETTINGS: Self::Settings = T::DEFAULT_SETTINGS;
     const KIND: ParameterKind = T::KIND;
 }
 
 impl<T: ParameterStorage> ParameterStorage for Option<T> {
+    type Literal = T::Literal;
+    const SCRIPTABLE: bool = T::SCRIPTABLE;
+    const OPTIONAL: bool = true;
     type Settings = T::Settings;
     const DEFAULT_SETTINGS: Self::Settings = T::DEFAULT_SETTINGS;
     const KIND: ParameterKind = T::KIND;
@@ -175,6 +237,9 @@ impl<T, N> From<T> for Param<T, N> {
 }
 
 impl<T: ParameterStorage, N> ParameterStorage for Param<T, N> {
+    type Literal = T::Literal;
+    const SCRIPTABLE: bool = T::SCRIPTABLE;
+    const OPTIONAL: bool = T::OPTIONAL;
     type Settings = T::Settings;
     const DEFAULT_SETTINGS: Self::Settings = T::DEFAULT_SETTINGS;
     const KIND: ParameterKind = T::KIND;
@@ -183,5 +248,27 @@ impl<T: ParameterStorage, N> ParameterStorage for Param<T, N> {
 impl<T: ParameterSummary, N> ParameterSummary for Param<T, N> {
     fn parameter_summary(&self, format: &SummaryFormatter<'_>) -> Option<String> {
         self.value.parameter_summary(format)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::actions::{Click, MessageBox, RandomString};
+    #[test]
+    fn metadata_preserves_storage_wrappers() {
+        for (def, key, scriptable, optional) in [
+            (&Click::DEFINITION, "amount", true, true),
+            (&Click::DEFINITION, "button", true, false),
+            (&Click::DEFINITION, "timeout", false, true),
+            (&MessageBox::DEFINITION, "buttons", false, false),
+            (&RandomString::DEFINITION, "result", false, false),
+        ] {
+            let field = def.parameters.iter().find(|field| field.id == key).unwrap();
+            assert_eq!(
+                (field.scriptable, field.optional),
+                (scriptable, optional),
+                "{key}"
+            );
+        }
     }
 }

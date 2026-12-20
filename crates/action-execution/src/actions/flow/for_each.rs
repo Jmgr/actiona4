@@ -19,10 +19,9 @@ async fn initialize_state(
         return Ok(());
     }
 
-    let array = action.array.resolve(context).await?;
     let item_variable = action.item_variable.resolve(context).await?;
     let count = context
-        .store_array(array.inner())
+        .store_array(action.array.value())
         .await
         .map_err(|source| ResolveParamError::new(action.array.name(), &source))?;
 

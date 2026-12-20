@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     actions::{ActionDefinition, ActionInstance, Branching, WithCommonParameters, WithDefinition},
-    parameters::duration::DurationValue,
+    parameters::{ParameterKind, duration::DurationValue},
 };
 
 enum MoveVisit {
@@ -257,17 +257,92 @@ impl ActionTree {
         param_id: &str,
         value: serde_json::Value,
     ) -> Result<(), Error> {
-        let action = self.get_action_mut(node_id)?;
-        let mut json = serde_json::to_value(&*action)
+        let patched = self.patched_action(node_id, param_id, value)?;
+        *self.get_action_mut(node_id)? = patched;
+        self.reconcile_action_branches(node_id)
+    }
+
+    fn patched_action(
+        &self,
+        node_id: NodeId,
+        param_id: &str,
+        value: serde_json::Value,
+    ) -> Result<ActionInstance, Error> {
+        let action = self.get_action(node_id)?;
+        let mut json = serde_json::to_value(action)
             .map_err(|e| Error::ParameterSerialization(e.to_string()))?;
         let slot = json
             .get_mut(param_id)
             .ok_or_else(|| Error::UnknownParameter(param_id.to_owned()))?;
         *slot = value;
-        *action = serde_json::from_value(json)
-            .map_err(|e| Error::ParameterSerialization(e.to_string()))?;
-        self.reconcile_action_branches(node_id)?;
-        Ok(())
+        serde_json::from_value(json).map_err(|e| Error::ParameterSerialization(e.to_string()))
+    }
+
+    /// Each row names its original index, or None for a newly inserted branch.
+    /// Resolve all identities before renaming so even swapping two names is lossless.
+    pub fn set_named_branches(
+        &mut self,
+        node_id: NodeId,
+        param_id: &str,
+        value: serde_json::Value,
+        origins: &[Option<usize>],
+    ) -> Result<(), Error> {
+        let patched = self.patched_action(node_id, param_id, value)?;
+        let wait_handlers = matches!(patched, ActionInstance::Or(_)) && param_id == "inputs";
+        if !wait_handlers
+            && !patched.definition().parameters.iter().any(|p| {
+                p.id == param_id
+                    && matches!(
+                        p.kind,
+                        ParameterKind::Branches(_) | ParameterKind::LabelledBranches(_)
+                    )
+            })
+        {
+            return Err(Error::UnknownParameter(param_id.to_owned()));
+        }
+        let desired = patched.branches();
+        let existing = self.map[node_id]
+            .children
+            .iter()
+            .copied()
+            .filter(|&id| matches!(self.branch_kind(id), Some(BranchKind::Named(_))))
+            .collect::<Vec<_>>();
+        let mut used = HashSet::new();
+        let names = desired
+            .iter()
+            .filter_map(|kind| match kind {
+                BranchKind::Named(name) => Some(name),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if origins.len() != names.len()
+            || origins
+                .iter()
+                .flatten()
+                .any(|&i| i >= existing.len() || !used.insert(i))
+        {
+            return Err(Error::InvalidBranchOrigins);
+        }
+        for (name, origin) in names.into_iter().zip(origins) {
+            if let Some(i) = origin {
+                Arc::make_mut(&mut self.map[existing[*i]]).payload =
+                    NodePayload::Static(super::Static::Branch(BranchKind::Named(name.clone())));
+            }
+        }
+        // Remove discarded rows before reconciling, even if a new row reuses a removed name.
+        let removed = existing
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, id)| (!used.contains(&i)).then_some(id))
+            .collect::<HashSet<_>>();
+        Arc::make_mut(&mut self.map[node_id])
+            .children
+            .retain(|id| !removed.contains(id));
+        for id in removed {
+            self.remove_subtree(id);
+        }
+        *self.get_action_mut(node_id)? = patched;
+        self.reconcile_action_branches(node_id)
     }
 
     pub fn move_nodes(

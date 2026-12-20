@@ -1,6 +1,10 @@
 use std::{borrow::Cow, rc::Rc};
 
-use action_definition::TranslationKey;
+use action_definition::{
+    TranslationKey,
+    actions::{ActionDefinition, SummaryFormatter},
+    parameters::Parameter,
+};
 use color_eyre::{Result, eyre::eyre};
 use fluent::{FluentArgs, FluentBundle, FluentResource};
 use fluent_langneg::{NegotiationStrategy, negotiate_languages};
@@ -22,7 +26,7 @@ impl AsRef<LanguageIdentifier> for Locale {
 }
 
 impl Locale {
-    fn bundle(&self) -> Result<FluentBundle<FluentResource>> {
+    pub(crate) fn bundle(&self) -> Result<FluentBundle<FluentResource>> {
         let mut bundle = FluentBundle::new(vec![self.id.clone()]);
         for (name, source) in [
             ("action definitions", self.actions),
@@ -127,6 +131,44 @@ impl Translations {
             .or_else(|| key.resolve_with_args(&self.fallback, args))
     }
 
+    pub fn parameter_placeholder(&self, parameter: &Parameter) -> Option<SharedString> {
+        let resolve = |key, args: Option<&FluentArgs<'_>>| {
+            self.resolve_with_args(key, args).map(Cow::into_owned)
+        };
+        parameter
+            .placeholder(&SummaryFormatter::new(&resolve))
+            .map(SharedString::from)
+    }
+
+    pub fn input_name(&self, index: usize, definition: &ActionDefinition) -> SharedString {
+        let name = self
+            .resolve(definition.name)
+            .unwrap_or(Cow::Borrowed(definition.id));
+        let args = FluentArgs::from_iter([
+            ("index", fluent::FluentValue::from(index + 1)),
+            ("name", name.into()),
+        ]);
+        self.resolve_with_args(TranslationKey::new("editor-input-name"), Some(&args))
+            .unwrap_or_default()
+            .into_owned()
+            .into()
+    }
+
+    pub fn timeout_text(&self, value: String) -> String {
+        let args = FluentArgs::from_iter([("value", value)]);
+        self.resolve_with_args(TranslationKey::new("editor-input-timeout"), Some(&args))
+            .unwrap_or_default()
+            .into_owned()
+    }
+
+    pub fn input_count(&self, count: usize) -> SharedString {
+        let args = FluentArgs::from_iter([("value", count)]);
+        self.resolve_with_args(TranslationKey::new("summary-input-count"), Some(&args))
+            .unwrap_or_default()
+            .into_owned()
+            .into()
+    }
+
     pub fn text(&self, message: &'static str) -> SharedString {
         self.resolve(TranslationKey::new(message))
             .map_or_else(|| message.into(), SharedString::from)
@@ -216,6 +258,78 @@ mod tests {
             "Offset (10, 20)"
         );
         assert_eq!(translations.resolve(key), None);
+    }
+
+    #[test]
+    fn optional_parameters_have_localized_placeholders_without_fallback() {
+        use action_definition::actions::{ACTION_DEFINITIONS, CommonParameters, SummaryFormatter};
+
+        for locale in BUNDLED_LOCALES {
+            let bundle = locale.bundle().unwrap();
+            let parameters = ACTION_DEFINITIONS
+                .iter()
+                .flat_map(|action| action.parameters)
+                .chain([
+                    &CommonParameters::PAUSE_BEFORE_PARAMETER,
+                    &CommonParameters::PAUSE_AFTER_PARAMETER,
+                    &CommonParameters::TIMEOUT_PARAMETER,
+                    &CommonParameters::GROUP_TIMEOUT_PARAMETER,
+                    &CommonParameters::INPUT_TIMEOUT_PARAMETER,
+                ]);
+            for parameter in parameters.filter(|p| p.optional) {
+                let resolve = |key: TranslationKey, args: Option<&FluentArgs<'_>>| {
+                    key.resolve_with_args(&bundle, args)
+                        .map(std::borrow::Cow::into_owned)
+                };
+                assert!(
+                    parameter
+                        .placeholder(&SummaryFormatter::new(&resolve))
+                        .is_some_and(|text| !text.trim().is_empty()),
+                    "missing placeholder for {} in {}",
+                    parameter.name.id,
+                    locale.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn concrete_defaults_show_the_localized_value_first() {
+        use action_definition::actions::{Click, DoubleClick, MessageBox, MoveCursor};
+
+        let english = Translations::load(Some("en-US")).unwrap();
+        let french = Translations::load(Some("fr-FR")).unwrap();
+        for (action, id, en, fr) in [
+            (Click::DEFINITION, "amount", "1", "1"),
+            (Click::DEFINITION, "interval", "0 ms", "0 ms"),
+            (Click::DEFINITION, "duration", "0 ms", "0 ms"),
+            (DoubleClick::DEFINITION, "delay", "250 ms", "250 ms"),
+            (MoveCursor::DEFINITION, "speed", "2000", "2000"),
+            (MoveCursor::DEFINITION, "perlin_scale", "50", "50"),
+            (MoveCursor::DEFINITION, "perlin_amplitude", "5", "5"),
+            (MoveCursor::DEFINITION, "target_randomness", "0", "0"),
+            (MoveCursor::DEFINITION, "interval", "10 ms", "10 ms"),
+            (
+                MoveCursor::DEFINITION,
+                "tween",
+                "Sine out",
+                "Sinusoïdale à l’arrivée",
+            ),
+            (MessageBox::DEFINITION, "icon", "Info", "Information"),
+        ] {
+            let parameter = action.parameters.iter().find(|p| p.id == id).unwrap();
+            assert!(parameter.optional);
+            for (tr, value, suffix) in [(&english, en, "default"), (&french, fr, "par défaut")] {
+                assert_eq!(
+                    tr.parameter_placeholder(parameter)
+                        .unwrap()
+                        .replace(['\u{2068}', '\u{2069}'], ""),
+                    format!("{value} ({suffix})"),
+                    "{}.{id}",
+                    action.id
+                );
+            }
+        }
     }
 
     #[test]

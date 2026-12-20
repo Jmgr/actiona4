@@ -5,6 +5,7 @@ mod delegate;
 mod filter;
 mod history;
 mod metadata;
+pub mod parameters;
 mod selection;
 
 #[cfg(test)]
@@ -34,11 +35,13 @@ use crate::{
 pub(super) struct ActionRows {
     tree: ActionTree,
     history: TreeHistory,
+    document: u64,
     clipboard: Option<ClipboardTree>,
     visible: Vec<NodeId>,
     filter: Option<ScriptFilter>,
     columns: Vec<(ScriptColumn, Pixels)>,
     column_area_width: Pixels,
+    body_visible: bool,
     selected: HashSet<NodeId>,
     metadata_editor: Option<MetadataEditor>,
     // Starting point for Shift-click ranges and Up/Down navigation. If absent,
@@ -52,11 +55,13 @@ impl ActionRows {
         Self {
             tree,
             history: TreeHistory::default(),
+            document: 0,
             clipboard: None,
             visible,
             filter: None,
             columns: ScriptColumn::restore_layout(saved_columns),
             column_area_width: Pixels::ZERO,
+            body_visible: false,
             selected: HashSet::new(),
             metadata_editor: None,
             anchor: None,
@@ -67,6 +72,7 @@ impl ActionRows {
         self.cancel_metadata_edit();
         self.clear_selection();
         self.history.clear();
+        self.document += 1;
         self.filter = None;
         self.visible = tree.visible_rows();
         self.tree = tree;
@@ -196,7 +202,7 @@ impl ActionRows {
         self.reveal_actions(target, inserted.as_deref().unwrap_or(sources))
     }
 
-    pub(super) fn insert_dropped_action(
+    pub(super) fn insert_action(
         &mut self,
         definition: &ActionDefinition,
         target: ActionDrop,

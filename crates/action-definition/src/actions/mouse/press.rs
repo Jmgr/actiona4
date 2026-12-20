@@ -20,7 +20,7 @@ pub struct Press {
     #[parameter]
     pub button: Scriptable<MouseButton>,
 
-    #[parameter(translation = "action-click-relative-position")]
+    #[parameter(section = Advanced, translation = "action-click-relative-position")]
     pub relative_position: Scriptable<bool>,
 }
 

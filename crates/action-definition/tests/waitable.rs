@@ -21,6 +21,8 @@ mod tests {
     #[test]
     fn only_supported_wait_actions_are_waitable() {
         for id in [
+            "and",
+            "or",
             "wait",
             "wait_until",
             "wait_while",
@@ -32,7 +34,7 @@ mod tests {
             assert!(definition(id).is_waitable, "{id} should be waitable");
         }
 
-        for id in ["and", "or", "message_box", "move_cursor"] {
+        for id in ["message_box", "move_cursor"] {
             assert!(!definition(id).is_waitable, "{id} should not be waitable");
         }
     }

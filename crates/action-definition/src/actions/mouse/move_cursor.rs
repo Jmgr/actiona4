@@ -1,3 +1,4 @@
+use defaults::mouse as mouse_defaults;
 use macros::{ActionEnum, action};
 use serde::{Deserialize, Serialize};
 use types::Point;
@@ -52,22 +53,22 @@ pub struct MoveCursor {
     #[parameter]
     pub position: Scriptable<Point>,
 
-    #[parameter]
+    #[parameter(default_value = mouse_defaults::MOVE_SPEED)]
     pub speed: Scriptable<Option<f64>>,
 
-    #[parameter]
+    #[parameter(searchable = true, default_value = Tween::default())]
     pub tween: Scriptable<Option<Tween>>,
 
-    #[parameter]
+    #[parameter(section = Advanced, default_value = mouse_defaults::PERLIN_SCALE)]
     pub perlin_scale: Scriptable<Option<f64>>,
 
-    #[parameter]
+    #[parameter(section = Advanced, default_value = mouse_defaults::PERLIN_AMPLITUDE)]
     pub perlin_amplitude: Scriptable<Option<f64>>,
 
-    #[parameter]
+    #[parameter(section = Advanced, default_value = mouse_defaults::TARGET_RANDOMNESS)]
     pub target_randomness: Scriptable<Option<f64>>,
 
-    #[parameter]
+    #[parameter(section = Advanced, default_value = DurationValue::new(mouse_defaults::MOVE_INTERVAL))]
     pub interval: Scriptable<Option<DurationValue>>,
 }
 

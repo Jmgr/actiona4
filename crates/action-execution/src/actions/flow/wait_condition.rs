@@ -1,13 +1,13 @@
 use std::time::Duration;
 
-use action_definition::scriptable::Scriptable;
+use action_definition::parameters::source_code::SourceCode;
 use actiona_core::scripting::Engine as ScriptEngine;
 use tokio::{select, time::sleep};
 
 use crate::{PreparedWait, ResolveParamError, RunError, RunErrorKind};
 
 pub fn prepare_wait_condition(
-    condition: Scriptable<bool>,
+    condition: SourceCode,
     condition_parameter: &'static str,
     poll_interval: Duration,
     script_engine: ScriptEngine,
@@ -18,15 +18,9 @@ pub fn prepare_wait_condition(
             let condition_value = select! {
                 biased;
                 () = token.cancelled() => return Err(RunError::new(RunErrorKind::Canceled)),
-                result = async {
-                    match &condition {
-                        Scriptable::Static { value } => Ok(*value),
-                        Scriptable::Script { source } => script_engine
-                            .eval_async(source)
-                            .await
-                            .map_err(|source| ResolveParamError::new(condition_parameter, &source)),
-                    }
-                } => result?,
+                result = script_engine.eval_async::<bool>(condition.inner()) => {
+                    result.map_err(|source| ResolveParamError::new(condition_parameter, &source))?
+                }
             };
 
             if condition_value == completion_value {

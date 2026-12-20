@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use file_format::Script;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle, InteractiveElement as _,
-    IntoElement, ModifiersChangedEvent, MouseButton, MouseDownEvent, ParentElement as _,
-    PlatformInput, Render, Styled as _, WeakEntity, Window,
+    IntoElement, ModifiersChangedEvent, MouseDownEvent, ParentElement as _, PlatformInput, Render,
+    Styled as _, WeakEntity, Window,
     assets::IconName,
     base::StyledExt,
     component::{
@@ -24,9 +24,10 @@ use gpui_kit::{
 
 use self::recent::RecentScripts;
 use crate::{
-    action_list::ActionListPanel,
+    action_list::{ActionActivated, ActionListPanel},
     command_palette::CommandPalette,
     menubar::{CommandToolbar, MenuBar, MenuBarEntry, MenuBarItem},
+    parameters_panel::ParametersPanel,
     script_panel::{ClipboardCommand, ScriptPanel},
     settings::{
         EditorSettingsSaver, EditorState,
@@ -95,6 +96,7 @@ pub struct Editor {
     shortcut_dialog: Entity<ShortcutDialog>,
     command_palette: Entity<CommandPalette>,
     script_panel: Entity<ScriptPanel>,
+    parameters_panel: Entity<ParametersPanel>,
     dock_area: Entity<DockArea>,
     script: Script,
     recent: Entity<RecentScripts>,
@@ -257,15 +259,18 @@ impl Render for Editor {
                     .v_flex()
                     .flex_1()
                     .min_h_0()
-                    .capture_any_mouse_down(cx.listener(|editor, event: &MouseDownEvent, _, cx| {
-                        if event.button == MouseButton::Left
-                            && !editor.script_panel.read(cx).contains_point(event.position)
-                        {
-                            editor
-                                .script_panel
-                                .update(cx, |panel, cx| panel.clear_selection(cx));
-                        }
-                    }))
+                    .capture_any_mouse_down(cx.listener(
+                        |editor, event: &MouseDownEvent, window, cx| {
+                            if editor.script_panel.read(cx).contains_point(event.position)
+                                && !editor
+                                    .parameters_panel
+                                    .update(cx, |panel, cx| panel.commit(window, cx))
+                            {
+                                cx.stop_propagation();
+                                window.prevent_default();
+                            }
+                        },
+                    ))
                     .child(div().flex_1().min_h_0().child(self.dock_area.clone()))
                     .child(StatusBar::new().left(self.file_status(cx)).flex_shrink_0()),
             )
@@ -308,6 +313,18 @@ impl Editor {
         focus.focus(window, cx);
 
         let actions = cx.new(|cx| ActionListPanel::new(window, cx));
+        cx.subscribe_in(
+            &actions,
+            window,
+            |editor, _, event: &ActionActivated, window, cx| {
+                if editor.commit_edit(window, cx) {
+                    editor.script_panel.update(cx, |panel, cx| {
+                        panel.append_action(event.0, window, cx);
+                    });
+                }
+            },
+        )
+        .detach();
         let (undo_history_limit, recent_limit) = settings_saver
             .editor
             .with(|settings| (settings.undo_history_limit, settings.max_recent_files));
@@ -358,12 +375,16 @@ impl Editor {
             )
         });
         let command_palette = cx.new(|_| CommandPalette::new(menu_bar.clone(), focus.clone()));
+        let parameters_panel = cx.new(|cx| ParametersPanel::new(script_panel.clone(), window, cx));
         let (dock_area, _) = DockSkin::dock_area("actiona-editor", None, window, cx);
         dock_area.update(cx, |area, cx| {
             let center = DockLayout::tabs().panel_view(panel_handle(script_panel.clone()), cx);
             let left = DockLayout::tabs().panel_view(panel_handle(actions), cx);
 
+            let right = DockLayout::tabs().panel_view(panel_handle(parameters_panel.clone()), cx);
             area.set_center(center, window, cx);
+            area.set_dock(DockPlacement::Right, right, window, cx);
+            area.set_dock_size(DockPlacement::Right, px(416.), window, cx);
             area.set_dock(DockPlacement::Left, left, window, cx);
             area.set_dock_size(DockPlacement::Left, px(256.), window, cx);
         });
@@ -376,6 +397,7 @@ impl Editor {
             shortcut_dialog,
             command_palette,
             script_panel,
+            parameters_panel,
             dock_area,
             script,
             recent,

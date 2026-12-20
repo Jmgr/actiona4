@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
     parameters::{Param, ParameterSummary, array::Array, variable::Variable},
+    scriptable::Scriptable,
     tree::BranchKind,
 };
 
@@ -16,7 +17,7 @@ use crate::{
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ForEach {
     #[parameter]
-    pub array: Array,
+    pub array: Scriptable<Array>,
 
     #[parameter]
     pub item_variable: Variable,

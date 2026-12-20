@@ -53,7 +53,7 @@ impl ScriptFilter {
                 .map(|column| match column {
                     ScriptColumn::Label => normalize(node.label().unwrap_or_default()),
                     ScriptColumn::Comment => normalize(node.comment().unwrap_or_default()),
-                    _ => normalize(&column.text(node, &self.translations)),
+                    _ => normalize(&column.text(tree, id, &self.translations)),
                 })
                 .collect();
             self.index.push((id, fields));

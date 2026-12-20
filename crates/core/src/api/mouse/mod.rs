@@ -5,6 +5,7 @@ use std::{
 };
 
 use color_eyre::{Result, eyre::eyre};
+use defaults::mouse as mouse_defaults;
 use derive_more::Display;
 use enigo::Enigo;
 use indexmap::IndexSet;
@@ -515,7 +516,7 @@ impl Mouse {
 #[derive(Clone, Copy, Debug, FromJsObject)]
 pub struct MoveOptions {
     /// Movement speed in pixels per second.
-    #[default(2000.0)]
+    #[default(mouse_defaults::MOVE_SPEED, ts = "2000")]
     pub speed: f64,
 
     /// Easing function used for the movement.
@@ -523,18 +524,19 @@ pub struct MoveOptions {
     pub tween: Tween,
 
     /// Scale of the Perlin noise applied to the movement path.
-    #[default(50.0)]
+    #[default(mouse_defaults::PERLIN_SCALE, ts = "50")]
     pub perlin_scale: f64,
 
     /// Amplitude of the Perlin noise applied to the movement path.
-    #[default(5.0)]
+    #[default(mouse_defaults::PERLIN_AMPLITUDE, ts = "5")]
     pub perlin_amplitude: f64,
 
     /// Random offset applied to the target position, in pixels.
+    #[default(mouse_defaults::TARGET_RANDOMNESS, ts = "0")]
     pub target_randomness: f64,
 
     /// Interval in seconds
-    #[default(Duration::from_millis(10).into(), ts = "0.01")]
+    #[default(mouse_defaults::MOVE_INTERVAL.into(), ts = "0.01")]
     pub interval: JsDuration,
 }
 
@@ -650,15 +652,15 @@ pub struct ClickOptions {
     pub press: PressOptions,
 
     /// Number of times to click.
-    #[default(1)]
+    #[default(mouse_defaults::CLICK_AMOUNT, ts = "1")]
     pub amount: i32,
 
     /// Delay between consecutive clicks, in seconds.
-    #[default(Duration::ZERO.into(), ts = "0")]
+    #[default(mouse_defaults::CLICK_INTERVAL.into(), ts = "0")]
     pub interval: JsDuration,
 
     /// How long to hold each click, in seconds.
-    #[default(Duration::ZERO.into(), ts = "0")]
+    #[default(mouse_defaults::CLICK_DURATION.into(), ts = "0")]
     pub duration: JsDuration,
 }
 
@@ -752,7 +754,7 @@ pub struct DoubleClickOptions {
     pub click: ClickOptions,
 
     /// Delay between the two clicks, in seconds.
-    #[default(Duration::from_millis(250).into(), ts = "0.25")]
+    #[default(mouse_defaults::DOUBLE_CLICK_DELAY.into(), ts = "0.25")]
     pub delay: JsDuration,
 }
 

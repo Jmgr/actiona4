@@ -53,6 +53,8 @@ pub enum RunErrorKind {
     Run(#[from] eyre::Report),
     #[error("canceled")]
     Canceled,
+    #[error("wait input timed out")]
+    InputTimeout,
     #[error("{action} has no inputs")]
     EmptyWaitInputs { action: &'static str },
     #[error("{action} cannot be used as an And/Or input")]
@@ -63,10 +65,6 @@ pub enum RunErrorKind {
     Tree(#[from] tree::Error),
     #[error("no node found with label {0}")]
     LabelNotFound(String),
-    #[error("invalid wait unit")]
-    InvalidWaitUnit { value: String },
-    #[error("invalid wait duration")]
-    InvalidWaitDuration,
     #[error("random number minimum {minimum} must be less than maximum {maximum}")]
     InvalidRandomNumberRange { minimum: f64, maximum: f64 },
     #[error("random integer minimum {minimum} must not exceed maximum {maximum}")]

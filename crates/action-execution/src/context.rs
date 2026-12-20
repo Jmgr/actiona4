@@ -1,11 +1,15 @@
 use std::sync::Arc;
 
-use action_definition::tree::{ActionTree, NodeId};
+use action_definition::{
+    parameters::array::Array,
+    scriptable::Scriptable,
+    tree::{ActionTree, NodeId},
+};
 use actiona_core::{
     runtime::Runtime,
     scripting::{Engine as ScriptEngine, ScriptError},
 };
-use rquickjs::{Array, Error, IntoJs, Object, Value};
+use rquickjs::{Array as JsArray, Error, IntoJs, Object, Value};
 use tokio_util::sync::CancellationToken;
 
 use crate::ExecutionState;
@@ -40,7 +44,15 @@ impl ExecutionContext {
             .await
     }
 
-    pub(crate) async fn store_array(&self, source: &str) -> Result<u32, ScriptError> {
+    pub(crate) async fn store_array(&self, array: &Scriptable<Array>) -> Result<u32, ScriptError> {
+        let generated;
+        let source = match array {
+            Scriptable::Static { value } => {
+                generated = value.expression();
+                &generated
+            }
+            Scriptable::Script { source } => source,
+        };
         let slot = self.array_slot();
         self.script_engine
             .eval_async_with(source, move |ctx, value| {
@@ -70,7 +82,7 @@ impl ExecutionContext {
         self.script_engine
             .with(|ctx| {
                 let globals = ctx.globals();
-                let array = globals.get::<_, Array>(&slot)?;
+                let array = globals.get::<_, JsArray>(&slot)?;
                 let value = array.get::<Value>(index as usize)?;
                 let vars = if globals.contains_key("vars")? {
                     globals.get::<_, Object>("vars")?

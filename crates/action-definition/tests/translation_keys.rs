@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use action_definition::{
     TranslationKey,
-    actions::{ACTION_DEFINITIONS, ActionCategory},
+    actions::{ACTION_DEFINITIONS, ActionCategory, CommonParameters},
     parameters::{Parameter, ParameterKind},
 };
 use fluent::{FluentBundle, FluentResource};
@@ -53,6 +53,8 @@ fn english_bundle() -> FluentBundle<FluentResource> {
 
 fn parameter_translation_keys(parameter: &Parameter) -> Vec<TranslationKey> {
     let mut keys = vec![parameter.name, parameter.description];
+    keys.extend(parameter.section.map(|section| section.name()));
+    keys.extend(parameter.placeholder_key());
 
     if let ParameterKind::Enum(enum_parameter) = &parameter.kind {
         keys.extend(enum_parameter.variants.iter().map(|variant| variant.name));
@@ -72,6 +74,18 @@ fn action_metadata_keys() -> impl Iterator<Item = TranslationKey> {
                     .flat_map(parameter_translation_keys),
             )
         })
+        .chain(parameter_translation_keys(
+            &CommonParameters::PAUSE_BEFORE_PARAMETER,
+        ))
+        .chain(parameter_translation_keys(
+            &CommonParameters::PAUSE_AFTER_PARAMETER,
+        ))
+        .chain(parameter_translation_keys(
+            &CommonParameters::INPUT_TIMEOUT_PARAMETER,
+        ))
+        .chain(parameter_translation_keys(
+            &CommonParameters::GROUP_TIMEOUT_PARAMETER,
+        ))
         .chain(ActionCategory::iter().map(ActionCategory::name))
 }
 

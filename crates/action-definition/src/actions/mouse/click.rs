@@ -1,3 +1,4 @@
+use defaults::mouse as mouse_defaults;
 use macros::ActionEnum;
 use serde::{Deserialize, Serialize};
 use types::Point;
@@ -29,16 +30,16 @@ pub struct Click {
     #[parameter(translation = "action-click-button")]
     pub button: Scriptable<MouseButton>,
 
-    #[parameter(translation = "action-click-relative-position")]
+    #[parameter(section = Advanced, translation = "action-click-relative-position")]
     pub relative_position: Scriptable<bool>,
 
-    #[parameter(translation = "action-click-amount", min = Some(0), max = Some(i32::MAX as i64))]
+    #[parameter(translation = "action-click-amount", min = Some(0), max = Some(i32::MAX as i64), default_value = i64::from(mouse_defaults::CLICK_AMOUNT))]
     pub amount: Scriptable<Option<i64>>,
 
-    #[parameter]
+    #[parameter(section = Advanced, default_value = DurationValue::new(mouse_defaults::CLICK_INTERVAL))]
     pub interval: Scriptable<Option<DurationValue>>,
 
-    #[parameter]
+    #[parameter(section = Advanced, default_value = DurationValue::new(mouse_defaults::CLICK_DURATION))]
     pub duration: Scriptable<Option<DurationValue>>,
 }
 

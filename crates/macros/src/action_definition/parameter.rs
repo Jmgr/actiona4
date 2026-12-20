@@ -45,6 +45,7 @@ pub fn derive(input: TokenStream) -> TokenStream {
     let storage_impl = storage.map(|storage| {
         quote! {
             impl crate::parameters::ParameterStorage for #storage {
+                type Literal = Self;
                 type Settings = #name;
                 const DEFAULT_SETTINGS: Self::Settings = #name::DEFAULT;
                 const KIND: crate::parameters::ParameterKind = Self::DEFAULT_SETTINGS.into_kind();

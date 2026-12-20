@@ -4,10 +4,9 @@ use crate::{ExecutionContext, ResolveParam, ResolveParamError, RunError, RunErro
 
 impl Runnable for RandomItem {
     async fn run(&self, context: &mut ExecutionContext) -> Result<PostRun, RunError> {
-        let array = self.array.resolve(context).await?;
         let result = self.result.resolve(context).await?;
         let count = context
-            .store_array(array.inner())
+            .store_array(self.array.value())
             .await
             .map_err(|source| ResolveParamError::new(self.array.name(), &source))?;
         if count == 0 {

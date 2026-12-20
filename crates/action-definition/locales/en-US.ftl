@@ -15,7 +15,8 @@ action-click =
 
 action-click-position =
     .name = Position
-    .description = The screen position to click.
+    .description = Leave empty to click at the current cursor position.
+    .placeholder = Current position
 
 action-click-button =
     .name = Button
@@ -71,6 +72,7 @@ action-message-box =
 action-message-box-title =
     .name = Title
     .description = The title shown in the message box.
+    .placeholder = No title
 
 action-message-box-text =
     .name = Text
@@ -95,21 +97,27 @@ enum-message-box-icon =
     .warning = Warning
     .error = Error
 
+action-message-box-button-labels = Button labels
+
 action-message-box-ok-label =
     .name = OK label
     .description = The custom label for the OK button.
+    .placeholder = Default label
 
 action-message-box-yes-label =
     .name = Yes label
     .description = The custom label for the Yes button.
+    .placeholder = { action-message-box-ok-label.placeholder }
 
 action-message-box-no-label =
     .name = No label
     .description = The custom label for the No button.
+    .placeholder = { action-message-box-ok-label.placeholder }
 
 action-message-box-cancel-label =
     .name = Cancel label
     .description = The custom label for the Cancel button.
+    .placeholder = { action-message-box-ok-label.placeholder }
 
 action-move-cursor =
     .name = Move cursor
@@ -121,7 +129,7 @@ action-move-cursor-position =
 
 action-move-cursor-speed =
     .name = Speed
-    .description = The cursor movement speed.
+    .description = The cursor movement speed in pixels per second.
 
 action-move-cursor-tween =
     .name = Tween
@@ -170,7 +178,7 @@ action-move-cursor-perlin-amplitude =
 
 action-move-cursor-target-randomness =
     .name = Target randomness
-    .description = The amount of random variation applied to the target position.
+    .description = The maximum random offset from the target in pixels.
 
 action-move-cursor-interval =
     .name = Interval
@@ -190,7 +198,8 @@ action-press =
 
 action-press-position =
     .name = Position
-    .description = The screen position to move to before pressing.
+    .description = Leave empty to press at the current cursor position.
+    .placeholder = { action-click-position.placeholder }
 
 action-press-button =
     .name = Button
@@ -203,6 +212,7 @@ action-release =
 action-release-button =
     .name = Button
     .description = The mouse button to release. If unset, releases the most recently pressed button.
+    .placeholder = { summary-last-button }
 
 action-scroll =
     .name = Scroll
@@ -210,7 +220,7 @@ action-scroll =
 
 action-scroll-amount =
     .name = Amount
-    .description = The scroll amount.
+    .description = Number of mouse wheel notches to scroll. Positive values scroll down or right, negative values scroll up or left. For example, −3 scrolls three notches up on the vertical axis. The distance depends on your system settings and the application.
 
 action-scroll-axis =
     .name = Axis
@@ -227,10 +237,12 @@ action-wait-for-button =
 action-wait-for-button-button =
     .name = Button
     .description = The mouse button to wait for. If unset, waits for any button.
+    .placeholder = Any button
 
 action-wait-for-button-direction =
     .name = Direction
     .description = The button direction to wait for. If unset, waits for either press or release.
+    .placeholder = Any direction
 
 enum-button-direction =
     .press = Press
@@ -247,10 +259,13 @@ action-wait-for-scroll =
 action-wait-for-scroll-axis =
     .name = Axis
     .description = The scroll axis to wait for. If unset, waits for any axis.
+    .placeholder = Any axis
 
 enum-clipboard-mode =
-    .clipboard = Clipboard
-    .selection = Primary selection
+    .clipboard = Standard
+    .selection = Selection
+
+-clipboard-modes = Use Ctrl+V to paste from the standard clipboard. On Linux, middle-click to paste the last text you selected.
 
 action-clear-clipboard =
     .name = Clear clipboard
@@ -258,7 +273,7 @@ action-clear-clipboard =
 
 action-clear-clipboard-mode =
     .name = Clipboard
-    .description = The clipboard to clear.
+    .description = Choose which clipboard to clear. { -clipboard-modes }
 
 action-get-clipboard-text =
     .name = Get clipboard text
@@ -270,7 +285,7 @@ action-get-clipboard-text-result =
 
 action-get-clipboard-text-mode =
     .name = Clipboard
-    .description = The clipboard to read from.
+    .description = Choose which clipboard to read from. { -clipboard-modes }
 
 action-set-clipboard-text =
     .name = Set clipboard text
@@ -282,7 +297,7 @@ action-set-clipboard-text-text =
 
 action-set-clipboard-text-mode =
     .name = Clipboard
-    .description = The clipboard to write to.
+    .description = Choose which clipboard to write to. { -clipboard-modes }
 
 action-wait-for-clipboard-changed =
     .name = Wait for clipboard changed
@@ -294,7 +309,7 @@ action-wait-for-clipboard-changed-check-interval =
 
 action-wait-for-clipboard-changed-mode =
     .name = Clipboard
-    .description = The clipboard to watch for changes.
+    .description = Choose which clipboard to watch for changes. { -clipboard-modes }
 
 action-code =
     .name = Code
@@ -315,6 +330,8 @@ action-test =
 action-test-percent =
     .name = Percent
     .description = The percentage value used by the test action.
+
+action-test-simulation = Simulation
 
 action-test-duration =
     .name = Duration
@@ -348,17 +365,13 @@ action-wait-duration =
     .name = Duration
     .description = The amount of time to wait.
 
-action-wait-unit =
-    .name = Unit
-    .description = The time unit for the duration.
-
 action-wait-until =
     .name = Wait until
     .description = Wait until a condition becomes true.
 
 action-wait-until-condition =
     .name = Condition
-    .description = The condition to poll.
+    .description = Enter a JavaScript or TypeScript expression that returns true or false. The wait ends when it returns true.
 
 action-wait-until-poll-interval =
     .name = Poll interval
@@ -370,7 +383,7 @@ action-wait-while =
 
 action-wait-while-condition =
     .name = Condition
-    .description = The condition to poll.
+    .description = Enter a JavaScript or TypeScript expression that returns true or false. The wait ends when it returns false.
 
 action-wait-while-poll-interval =
     .name = Poll interval
@@ -444,13 +457,6 @@ action-random-string-result =
     .name = Result
     .description = The variable that receives the random string.
 
-enum-wait-unit =
-    .milliseconds = Milliseconds
-    .seconds = Seconds
-    .minutes = Minutes
-    .hours = Hours
-    .days = Days
-
 action-for =
     .name = For
     .description = Run its body once for every index below a count.
@@ -485,7 +491,7 @@ action-while =
 
 action-while-condition =
     .name = Condition
-    .description = The condition to evaluate before every iteration.
+    .description = A JavaScript or TypeScript expression that must return true or false on each iteration.
 
 action-break =
     .name = Break
@@ -497,7 +503,7 @@ action-continue =
 
 action-and =
     .name = Wait for all
-    .description = Wait until every input completes.
+    .description = Start all inputs together and wait for every one to succeed.
 
 action-and-inputs =
     .name = Inputs
@@ -505,7 +511,7 @@ action-and-inputs =
 
 action-or =
     .name = Wait for any
-    .description = Wait until one input completes.
+    .description = Start all inputs together and run the branch of the first one to succeed.
 
 action-or-inputs =
     .name = Inputs
@@ -529,13 +535,29 @@ action-switch-value =
 
 action-switch-cases =
     .name = Cases
-    .description = The labelled branches and values used to select them.
+    .description = Give each branch a name and a JS/TS expression. The first matching case runs.
+
+parameter-section-advanced = Advanced
+parameter-section-timing = Timing
+
+action-group-timeout =
+    .name = { action-timeout.name }
+    .description = The maximum time for the whole group. Individual input deadlines can also trigger the Timeout branch even when this field is empty.
+    .placeholder = No overall timeout
 
 action-timeout =
+    .input-description = How long this input can wait. If it expires, Wait for all times out immediately. Wait for any keeps waiting for the other inputs. If the whole group times out, the script follows its Timeout branch.
     .name = Timeout
     .description = The maximum time this action can run before continuing through the timeout branch.
+    .placeholder = No timeout
+
+summary-input-count = { $value ->
+    [one] { $value } input
+   *[other] { $value } inputs
+}
 
 summary-pair = { $first } · { $second }
+summary-default = { $value } (default)
 summary-expression = = { $value }
 summary-quoted-text = “{ $value }”
 summary-destination = → { $value }
@@ -549,13 +571,6 @@ summary-last-button = Last pressed button
 summary-click-count = ×{ $value }
 summary-true = True
 summary-false = False
-summary-duration = { $amount } { $unit }
-summary-wait-unit =
-    .milliseconds = ms
-    .seconds = s
-    .minutes = min
-    .hours = h
-    .days = d
 summary-repeat-count =
     { $value ->
         [one] { $value } time
@@ -565,3 +580,18 @@ summary-minimum = Min { $value }
 summary-maximum = Max { $value }
 summary-length = Length { $value }
 summary-percent = { $value }%
+
+action-pause-before =
+    .name = Pause before
+    .description = Wait this long before running the action.
+    .placeholder = No pause
+
+action-pause-after =
+    .name = Pause after
+    .description = Wait this long after running the action.
+    .placeholder = { action-pause-before.placeholder }
+
+summary-array-items = { $value ->
+    [one] { $value } item
+   *[other] { $value } items
+    }

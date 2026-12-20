@@ -1,9 +1,8 @@
-use macros::ActionEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     actions::{ActionBranches, ActionSummary, ParameterAvailability, SummaryFormatter, action},
-    parameters::{Param, ParameterSummary, label::Label, source_code::SourceCode, value::Value},
+    parameters::{ParameterSummary, source_code::SourceCode},
     tree::BranchKind,
 };
 
@@ -12,7 +11,7 @@ use crate::{
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct If {
     #[parameter]
-    pub value: Value,
+    pub value: SourceCode,
 }
 
 impl ActionSummary for If {

@@ -2,7 +2,8 @@ use std::cell::OnceCell;
 
 use action_definition::{
     TranslationKey,
-    tree::{ActionTree, DropMode, NodeId},
+    actions::ActionDefinition,
+    tree::{ActionTree, DropMode, Error, NodeId},
 };
 use fluent::FluentArgs;
 use gpui_kit::{
@@ -190,8 +191,7 @@ impl ActionDrop {
         }
         let theme = cx.theme();
         match self {
-            Self::AppendToBranch(_) => style.bg(theme.tokens.drop_target),
-            Self::AppendToRoot => style.opacity(1.),
+            Self::AppendToBranch(_) | Self::AppendToRoot => style.opacity(1.),
             Self::Before(_) => style.border_t_2().border_color(theme.drag_border),
             Self::After(_) => style.border_b_2().border_color(theme.drag_border),
         }
@@ -216,6 +216,24 @@ impl ActionDrop {
         )
     }
 
+    pub(super) fn insert_action(
+        self,
+        definition: &ActionDefinition,
+        table: &mut TableState<ActionRows>,
+        window: &mut Window,
+        cx: &mut Context<TableState<ActionRows>>,
+    ) {
+        match table.delegate_mut().insert_action(definition, self) {
+            Ok(row) => {
+                table.focus_handle(cx).focus(window, cx);
+                table.scroll_to_row(row, cx);
+            }
+            Err(Error::DropNotAllowed) => {}
+            Err(error) => eprintln!("Failed to insert action: {error}"),
+        }
+        cx.notify();
+    }
+
     fn register(self, area: Div, cx: &Context<TableState<ActionRows>>) -> Div {
         let table = cx.entity();
         let table_id = cx.entity_id();
@@ -235,17 +253,11 @@ impl ActionDrop {
         })
         .on_drop(
             cx.listener(move |table, action: &DraggedAction, window, cx| {
-                let rows = table.delegate_mut();
-                if rows.commit_metadata_edit(cx) {
-                    match rows.insert_dropped_action(action.definition, self) {
-                        Ok(row) => {
-                            table.focus_handle(cx).focus(window, cx);
-                            table.scroll_to_row(row, cx);
-                        }
-                        Err(error) => eprintln!("Failed to insert dropped action: {error}"),
-                    }
+                if table.delegate_mut().commit_metadata_edit(cx) {
+                    self.insert_action(action.definition, table, window, cx);
+                } else {
+                    cx.notify();
                 }
-                cx.notify();
             }),
         )
         .on_drop(
@@ -283,6 +295,19 @@ pub(super) fn render_row_drop_targets(
     } else {
         Pixels::ZERO
     };
+    let main_area = div().absolute().top_0().w_full().h(split).when(
+        matches!(main, ActionDrop::AppendToBranch(_)),
+        |area| {
+            // Extend only the highlight over the root drop edge, leaving its hit area intact.
+            area.opacity(0.).child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bottom(-bottom)
+                    .bg(cx.theme().tokens.drop_target),
+            )
+        },
+    );
     div()
         .absolute()
         .inset_0()
@@ -293,7 +318,7 @@ pub(super) fn render_row_drop_targets(
                 .left_0()
                 .right_0()
                 .bottom(bottom)
-                .child(main.register(div().absolute().top_0().w_full().h(split), cx))
+                .child(main.register(main_area, cx))
                 .when_some(after, |area, after| {
                     area.child(
                         after.register(div().absolute().bottom_0().w_full().h(relative(0.5)), cx),

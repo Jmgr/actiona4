@@ -2,6 +2,8 @@ use super::NodeId;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("invalid original branch indices")]
+    InvalidBranchOrigins,
     #[error("node {0:?} cannot have children")]
     NodeCannotHaveChildren(NodeId),
     #[error("node {0:?} cannot be removed")]
