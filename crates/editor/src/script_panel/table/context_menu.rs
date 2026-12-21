@@ -41,7 +41,7 @@ impl ActionRows {
             table.set_right_clicked_row(Some(row_ix), cx);
         }
         let rows = table.delegate();
-        if rows.selected.len() != 1
+        if rows.selected.is_empty()
             && !rows.can_run_clipboard(ClipboardCommand::Copy)
             && !rows.can_run_clipboard(ClipboardCommand::Paste)
         {
@@ -91,6 +91,16 @@ impl ActionRows {
                 item("editor-script-duplicate", IconName::CopyPlus)
                     .action(Box::new(editor::Duplicate)),
             );
+        }
+        if let Some(enable) = self.enable_target() {
+            let (key, icon) = if enable {
+                ("editor-script-enable", IconName::Check)
+            } else {
+                ("editor-script-disable", IconName::CircleSlash)
+            };
+            menu = menu
+                .separator()
+                .item(item(key, icon).action(Box::new(editor::ToggleEnabled)));
         }
         if self.selected.len() == 1
             && let Some((id, node)) = node

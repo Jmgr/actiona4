@@ -14,6 +14,44 @@ use crate::{
     translations::Translations,
 };
 
+#[test]
+fn enabled_commands_preserve_selection_and_skip_redundant_edits() {
+    use crate::script_panel::EnabledCommand::{All, InvertSelection, Selection};
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    let ids = rows.visible.clone();
+    let (parent, branch, child, sibling) = (ids[0], ids[1], ids[2], ids[5]);
+    rows.select(2, false, false);
+    rows.change_enabled(Selection(false));
+    rows.select(5, true, false);
+    let selected = rows.selected.clone();
+    rows.change_enabled(InvertSelection);
+    assert!(rows.tree.get_node(child).unwrap().is_enabled());
+    assert!(!rows.tree.get_node(sibling).unwrap().is_enabled());
+    assert_eq!(rows.selected, selected);
+    rows.change_enabled(Selection(true));
+    assert!(!rows.can_change_enabled(Selection(true)));
+    rows.change_enabled(Selection(true));
+    assert_eq!(rows.revision(), 3);
+    rows.toggle_collapsed(parent);
+    rows.clear_selection();
+    assert!(!rows.can_change_enabled(InvertSelection));
+    rows.change_enabled(All(false));
+    assert!(rows.tree.get_node(rows.tree.root()).unwrap().is_enabled());
+    assert!(
+        ids.iter()
+            .all(|&id| !rows.tree.get_node(id).unwrap().is_enabled())
+    );
+    assert!(!rows.tree.get_node(branch).unwrap().is_enabled());
+    assert!(rows.restore_history(false));
+    assert!(
+        ids.iter()
+            .all(|&id| rows.tree.get_node(id).unwrap().is_enabled())
+    );
+    assert!(rows.restore_history(true));
+    rows.change_enabled(All(true));
+    assert!(!rows.can_change_enabled(All(true)));
+}
+
 struct BranchDragFixture {
     actions: Entity<ActionListPanel>,
     script: Entity<ScriptPanel>,

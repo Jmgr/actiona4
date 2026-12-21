@@ -90,6 +90,25 @@ fn progress_events<T>(mut receiver: mpsc::UnboundedReceiver<T>) -> Vec<T> {
 }
 
 #[tokio::test]
+async fn disabled_action_survives_save_and_load() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("script.actiona");
+    let mut script = Script::new();
+    append_labeled_action(script.actions_mut(), "disabled");
+    let id = script.actions().node_by_label("disabled").unwrap();
+    script.actions_mut().set_node_enabled(id, false).unwrap();
+    let (sender, _) = mpsc::unbounded_channel();
+    script
+        .save_as(&path, false, save_metadata("test"), sender)
+        .await
+        .unwrap();
+    let loaded = load_script(&path).await;
+    let tree = loaded.actions();
+    let id = tree.node_by_label("disabled").unwrap();
+    assert!(!tree.get_node(id).unwrap().is_enabled());
+}
+
+#[tokio::test]
 async fn load_restores_actions_and_reports_progress() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("script.actiona");

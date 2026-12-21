@@ -10,9 +10,10 @@ use gpui_kit::{
 
 use crate::{
     editor::{
-        Copy, Cut, DeleteAction, Duplicate, FocusScriptFilter, InvertSelection, MoveDown, MoveUp,
+        About, Copy, Cut, DeleteAction, DisableAll, DisableSelection, Duplicate, EnableAll,
+        EnableSelection, FocusScriptFilter, Help, InvertEnabled, InvertSelection, MoveDown, MoveUp,
         NewScript, OpenCommandPalette, OpenScript, Paste, Quit, Redo, SaveScript, SaveScriptAs,
-        SelectAll, SelectNone, Settings, Undo,
+        SelectAll, SelectNone, Settings, ToggleEnabled, Undo,
     },
     script_panel::ScriptPanel,
     translations::Translations,
@@ -61,6 +62,10 @@ impl ShortcutCommand {
         }
     }
 
+    pub(crate) fn action(&self) -> Box<dyn Action> {
+        (self.action)()
+    }
+
     pub fn id(&self) -> &'static str {
         (self.id)()
     }
@@ -71,8 +76,9 @@ impl ShortcutCommand {
             .map_or_else(|| self.label.into(), SharedString::from)
     }
 
-    pub fn default_shortcut(&self, cx: &App) -> Shortcut {
-        Shortcut::load(self, self.default, cx).expect("valid default editor shortcut")
+    pub fn default_shortcut(&self, cx: &App) -> Option<Shortcut> {
+        (!self.default.is_empty())
+            .then(|| Shortcut::load(self, self.default, cx).expect("valid default editor shortcut"))
     }
 }
 
@@ -90,11 +96,31 @@ pub static COMMANDS: &[ShortcutCommand] = &[
         "ctrl-shift-p",
         Editor,
     ),
+    ShortcutCommand::new::<Help>("editor-menu-help-help", "f1", Editor),
+    ShortcutCommand::new::<About>("editor-menu-help-about", "", Editor),
     ShortcutCommand::new::<Undo>("editor-menu-edit-undo", "ctrl-z", ScriptScope),
     ShortcutCommand::new::<Redo>("editor-menu-edit-redo", "ctrl-y", ScriptScope),
     ShortcutCommand::new::<Cut>("editor-menu-edit-cut", "ctrl-x", ScriptScope),
     ShortcutCommand::new::<Copy>("editor-menu-edit-copy", "ctrl-c", ScriptScope),
     ShortcutCommand::new::<Paste>("editor-menu-edit-paste", "ctrl-v", ScriptScope),
+    ShortcutCommand::new::<ToggleEnabled>("editor-menu-edit-toggle-enabled", "ctrl-e", ScriptScope),
+    ShortcutCommand::new::<EnableSelection>(
+        "editor-menu-edit-enable-selection",
+        "ctrl-shift-e",
+        ScriptScope,
+    ),
+    ShortcutCommand::new::<DisableSelection>(
+        "editor-menu-edit-disable-selection",
+        "ctrl-shift-d",
+        ScriptScope,
+    ),
+    ShortcutCommand::new::<InvertEnabled>(
+        "editor-menu-edit-invert-enabled",
+        "ctrl-alt-e",
+        ScriptScope,
+    ),
+    ShortcutCommand::new::<EnableAll>("editor-menu-edit-enable-all", "", ScriptScope),
+    ShortcutCommand::new::<DisableAll>("editor-menu-edit-disable-all", "", ScriptScope),
     ShortcutCommand::new::<Duplicate>("editor-menu-edit-duplicate", "ctrl-d", ScriptScope),
     ShortcutCommand::new::<FocusScriptFilter>("editor-menu-edit-filter", "ctrl-f", ScriptScope),
     ShortcutCommand::new::<SelectAll>("editor-menu-edit-select-all", "ctrl-a", ScriptScope),
@@ -132,7 +158,7 @@ impl Shortcut {
             .expect("valid editor shortcut context");
         let binding = KeyBinding::load(
             &source,
-            (command.action)(),
+            command.action(),
             Some(predicate.into()),
             false,
             None,
@@ -194,7 +220,7 @@ impl KeyboardShortcuts {
         Self {
             entries: COMMANDS
                 .iter()
-                .map(|command| (command.id(), Some(command.default_shortcut(cx))))
+                .map(|command| (command.id(), command.default_shortcut(cx)))
                 .collect(),
             invalid_settings: true,
         }
@@ -207,7 +233,7 @@ impl KeyboardShortcuts {
         };
         for command in COMMANDS {
             let shortcut = match overrides.get(command.id()) {
-                None => Some(command.default_shortcut(cx)),
+                None => command.default_shortcut(cx),
                 Some(source) if source.is_empty() => None,
                 Some(source) => Some(Shortcut::load(command, source, cx)?),
             };
@@ -256,7 +282,8 @@ impl KeyboardShortcuts {
 
     pub fn is_default(&self, command: &ShortcutCommand) -> bool {
         self.get(command)
-            .is_some_and(|shortcut| shortcut.source == command.default)
+            .map_or("", |shortcut| shortcut.source.as_str())
+            == command.default
     }
 
     pub fn overrides(&self) -> ShortcutOverrides {
@@ -329,6 +356,20 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn help_shortcut_can_be_reassigned(cx: &TestAppContext) {
+        cx.update(|cx| {
+            let overrides =
+                ShortcutOverrides::from([(Help::name_for_type().to_owned(), "f2".to_owned())]);
+            KeyboardShortcuts::load(&overrides, cx).install(cx);
+            assert!(actions("f1", &[EDITOR_CONTEXT], cx).is_empty());
+            assert_eq!(
+                actions("f2", &[EDITOR_CONTEXT], cx),
+                [Help::name_for_type()]
+            );
+        });
+    }
+
+    #[gpui_kit::test]
     fn replacing_shortcuts_preserves_table_and_input_bindings(cx: &TestAppContext) {
         cx.update(|cx| {
             cx.bind_keys([
@@ -388,6 +429,35 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn enabled_state_shortcuts_are_scoped_and_global_commands_reset_to_unbound(
+        cx: &TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let defaults = KeyboardShortcuts::load(&ShortcutOverrides::new(), cx);
+            defaults.clone().install(cx);
+            let table = [EDITOR_CONTEXT, ScriptPanel::KEY_CONTEXT, "DataTable"];
+            for (key, action) in [
+                ("ctrl-e", ToggleEnabled::name_for_type()),
+                ("ctrl-shift-e", EnableSelection::name_for_type()),
+                ("ctrl-shift-d", DisableSelection::name_for_type()),
+                ("ctrl-alt-e", InvertEnabled::name_for_type()),
+            ] {
+                assert_eq!(actions(key, &table, cx), [action]);
+                assert!(actions(key, &[EDITOR_CONTEXT], cx).is_empty());
+            }
+            for command in [command::<EnableAll>(), command::<DisableAll>()] {
+                assert!(defaults.get(command).is_none());
+                let assigned =
+                    defaults.changed(command, Shortcut::load(command, "ctrl-shift-g", cx));
+                let loaded = KeyboardShortcuts::load(&assigned.overrides(), cx);
+                assert!(loaded.get(command).is_some());
+                let reset = loaded.changed(command, command.default_shortcut(cx));
+                assert!(reset.overrides().is_empty());
+            }
+        });
+    }
+
+    #[gpui_kit::test]
     fn resetting_reassigns_a_conflicting_shortcut(cx: &TestAppContext) {
         cx.update(|cx| {
             let save = command::<SaveScript>();
@@ -400,7 +470,7 @@ mod tests {
                 cx,
             );
             assert!(shortcuts.get(save).is_none());
-            let default = save.default_shortcut(cx);
+            let default = save.default_shortcut(cx).unwrap();
             assert_eq!(
                 shortcuts.conflict(save, &default).map(ShortcutCommand::id),
                 Some(move_up.id())

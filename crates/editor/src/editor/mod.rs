@@ -1,6 +1,8 @@
 #![allow(clippy::derive_partial_eq_without_eq)] // due to gpui_kit::actions!
 
+mod about;
 mod open;
+mod panels;
 mod recent;
 mod save;
 
@@ -13,13 +15,9 @@ use gpui_kit::{
     Styled as _, WeakEntity, Window,
     assets::IconName,
     base::StyledExt,
-    component::{
-        dock::{DockArea, DockLayout, DockPlacement, DockSkin, panel_handle},
-        status_bar::StatusBar,
-    },
+    component::{dock::DockArea, status_bar::StatusBar},
     div,
     prelude::FluentBuilder as _,
-    px,
 };
 
 use self::recent::RecentScripts;
@@ -28,9 +26,9 @@ use crate::{
     command_palette::CommandPalette,
     menubar::{CommandToolbar, MenuBar, MenuBarEntry, MenuBarItem},
     parameters_panel::ParametersPanel,
-    script_panel::{ClipboardCommand, ScriptPanel},
+    script_panel::{ClipboardCommand, EnabledCommand, ScriptPanel},
     settings::{
-        EditorSettingsSaver, EditorState,
+        EditorSettingsSaver, EditorState, PanelKind,
         dialog::{LimitChanged, SettingsDialog},
     },
     shortcuts::{EDITOR_CONTEXT, dialog::ShortcutDialog},
@@ -61,6 +59,12 @@ gpui_kit::actions!(
         InvertSelection,
         Execute,
         ExecuteSelection,
+        ToggleEnabled,
+        EnableSelection,
+        DisableSelection,
+        InvertEnabled,
+        EnableAll,
+        DisableAll,
         DeleteAction,
         MoveUp,
         MoveDown,
@@ -76,6 +80,8 @@ gpui_kit::actions!(
         NewActionWindow,
         ConsoleWindow,
         ToolbarWindow,
+        ActionsWindow,
+        ParametersWindow,
         // ?
         Help,
         About,
@@ -97,6 +103,8 @@ pub struct Editor {
     command_palette: Entity<CommandPalette>,
     script_panel: Entity<ScriptPanel>,
     parameters_panel: Entity<ParametersPanel>,
+    actions: Entity<ActionListPanel>,
+    panels: panels::Panels,
     dock_area: Entity<DockArea>,
     script: Script,
     recent: Entity<RecentScripts>,
@@ -155,6 +163,12 @@ impl Render for Editor {
                 editor.toolbar_hidden = !editor.toolbar_hidden;
                 cx.notify();
             }))
+            .on_action(cx.listener(|editor, _: &ActionsWindow, window, cx| {
+                editor.toggle_panel(PanelKind::Actions, window, cx);
+            }))
+            .on_action(cx.listener(|editor, _: &ParametersWindow, window, cx| {
+                editor.toggle_panel(PanelKind::Parameters, window, cx);
+            }))
             .on_action(cx.listener(Self::on_quit))
             .on_action(cx.listener(|editor, _: &Undo, _, cx| {
                 editor
@@ -206,6 +220,24 @@ impl Render for Editor {
                     .script_panel
                     .update(cx, |panel, cx| panel.invert_selection(cx));
             }))
+            .on_action(cx.listener(|editor, _: &ToggleEnabled, window, cx| {
+                editor.change_enabled(EnabledCommand::Toggle, window, cx);
+            }))
+            .on_action(cx.listener(|editor, _: &EnableSelection, window, cx| {
+                editor.change_enabled(EnabledCommand::Selection(true), window, cx);
+            }))
+            .on_action(cx.listener(|editor, _: &DisableSelection, window, cx| {
+                editor.change_enabled(EnabledCommand::Selection(false), window, cx);
+            }))
+            .on_action(cx.listener(|editor, _: &InvertEnabled, window, cx| {
+                editor.change_enabled(EnabledCommand::InvertSelection, window, cx);
+            }))
+            .on_action(cx.listener(|editor, _: &EnableAll, window, cx| {
+                editor.change_enabled(EnabledCommand::All(true), window, cx);
+            }))
+            .on_action(cx.listener(|editor, _: &DisableAll, window, cx| {
+                editor.change_enabled(EnabledCommand::All(false), window, cx);
+            }))
             .on_action(cx.listener(|editor, _: &DeleteAction, window, cx| {
                 editor
                     .script_panel
@@ -221,6 +253,8 @@ impl Render for Editor {
                     .script_panel
                     .update(cx, |panel, cx| panel.move_selected_actions(true, cx));
             }))
+            .on_action(|_: &Help, _, cx| cx.open_url(about::WEBSITE))
+            .on_action(|_: &About, window, cx| about::open(window, cx))
             .on_action(cx.listener(|editor, _: &Settings, window, cx| {
                 editor
                     .settings_dialog
@@ -262,9 +296,7 @@ impl Render for Editor {
                     .capture_any_mouse_down(cx.listener(
                         |editor, event: &MouseDownEvent, window, cx| {
                             if editor.script_panel.read(cx).contains_point(event.position)
-                                && !editor
-                                    .parameters_panel
-                                    .update(cx, |panel, cx| panel.commit(window, cx))
+                                && !editor.commit_parameters(window, cx)
                             {
                                 cx.stop_propagation();
                                 window.prevent_default();
@@ -278,6 +310,11 @@ impl Render for Editor {
 }
 
 impl Editor {
+    fn change_enabled(&self, command: EnabledCommand, window: &mut Window, cx: &mut Context<Self>) {
+        self.script_panel
+            .update(cx, |panel, cx| panel.change_enabled(command, window, cx));
+    }
+
     const fn file_commands_available(&self) -> bool {
         !self.opening && !self.unsaved_prompt_open && self.pending_save.is_none()
     }
@@ -293,9 +330,20 @@ impl Editor {
         dialog.update(cx, |dialog, cx| dialog.close(window, cx));
     }
 
-    pub fn collect_state(&self, window: &Window, cx: &App) -> EditorState {
+    pub fn collect_state(&self, window: &Window, cx: &mut App) -> EditorState {
         EditorState {
             toolbar_hidden: self.toolbar_hidden,
+            hidden_panels: self.panels.hidden.clone(),
+            detached_panels: self
+                .panels
+                .detached
+                .iter()
+                .filter_map(|(&kind, handle)| {
+                    handle
+                        .update(cx, |_, window, _| (kind, window.window_bounds().into()))
+                        .ok()
+                })
+                .collect(),
             window_bounds: Some(window.window_bounds().into()),
             script_columns: self.script_panel.read(cx).collect_column_layout(cx),
             recent_files: self.recent.read(cx).paths.clone(),
@@ -376,20 +424,10 @@ impl Editor {
         });
         let command_palette = cx.new(|_| CommandPalette::new(menu_bar.clone(), focus.clone()));
         let parameters_panel = cx.new(|cx| ParametersPanel::new(script_panel.clone(), window, cx));
-        let (dock_area, _) = DockSkin::dock_area("actiona-editor", None, window, cx);
-        dock_area.update(cx, |area, cx| {
-            let center = DockLayout::tabs().panel_view(panel_handle(script_panel.clone()), cx);
-            let left = DockLayout::tabs().panel_view(panel_handle(actions), cx);
-
-            let right = DockLayout::tabs().panel_view(panel_handle(parameters_panel.clone()), cx);
-            area.set_center(center, window, cx);
-            area.set_dock(DockPlacement::Right, right, window, cx);
-            area.set_dock_size(DockPlacement::Right, px(416.), window, cx);
-            area.set_dock(DockPlacement::Left, left, window, cx);
-            area.set_dock_size(DockPlacement::Left, px(256.), window, cx);
-        });
-
+        let dock_area = panels::dock_area(window, cx);
         let editor = Self {
+            actions,
+            panels: panels::Panels::new(state.hidden_panels),
             menu_bar,
             toolbar_hidden: state.toolbar_hidden,
             focus,
@@ -406,6 +444,14 @@ impl Editor {
             opening: false,
             unsaved_prompt_open: false,
         };
+        editor.initialize_layout(window, cx);
+        if !state.detached_panels.is_empty() {
+            cx.defer_in(window, move |editor, window, cx| {
+                for (kind, bounds) in state.detached_panels {
+                    editor.detach_panel(kind, Some(bounds.into()), window, cx);
+                }
+            });
+        }
         editor.update_title(window, cx);
         editor
     }
@@ -416,6 +462,15 @@ impl Editor {
         recent: Entity<RecentScripts>,
         editor: WeakEntity<Self>,
     ) -> Vec<MenuBarEntry> {
+        let panel_item = |item: MenuBarItem, kind| {
+            let editor = editor.clone();
+            item.checked_when(move |cx| {
+                editor
+                    .upgrade()
+                    .is_some_and(|editor| !editor.read(cx).panels.hidden.contains(&kind))
+            })
+            .in_palette()
+        };
         let file_editor = editor.clone();
         let file_enabled = move |cx: &App| {
             file_editor
@@ -428,6 +483,7 @@ impl Editor {
                 .enabled_when(move |cx| panel.read(cx).can_run_clipboard(command, cx))
                 .in_palette()
         };
+        let toggle_panel = script_panel.clone();
         let delete_panel = script_panel.clone();
         let move_up_panel = script_panel.clone();
         let move_down_panel = script_panel.clone();
@@ -520,26 +576,112 @@ impl Editor {
                         ClipboardCommand::Duplicate,
                     ),
                     MenuBarItem::separator(),
+                    MenuBarItem::submenu("editor-menu-edit-selection", translations, |cx| {
+                        let translations = cx.global::<Translations>();
+                        vec![
+                            MenuBarItem::new(
+                                "editor-menu-edit-select-all",
+                                translations,
+                                SelectAll,
+                            )
+                            .with_icon(IconName::SquareCheck)
+                            .with_shortcut_context(ScriptPanel::KEY_CONTEXT)
+                            .in_palette(),
+                            MenuBarItem::new(
+                                "editor-menu-edit-select-none",
+                                translations,
+                                SelectNone,
+                            )
+                            .with_icon(IconName::SquareDashed)
+                            .with_shortcut_context(ScriptPanel::KEY_CONTEXT)
+                            .in_palette(),
+                            MenuBarItem::new(
+                                "editor-menu-edit-invert-selection",
+                                translations,
+                                InvertSelection,
+                            )
+                            .with_icon(IconName::ArrowLeftRight)
+                            .with_shortcut_context(ScriptPanel::KEY_CONTEXT)
+                            .in_palette(),
+                        ]
+                    }),
+                    MenuBarItem::submenu(
+                        "editor-menu-edit-enabled-state",
+                        translations,
+                        move |cx| {
+                            let translations = cx.global::<Translations>();
+                            let item = |item: MenuBarItem, command| {
+                                let panel = toggle_panel.clone();
+                                item.with_shortcut_context(ScriptPanel::KEY_CONTEXT)
+                                    .enabled_when(move |cx| {
+                                        panel.read(cx).can_change_enabled(command, cx)
+                                    })
+                                    .in_palette()
+                            };
+                            vec![
+                                item(
+                                    MenuBarItem::new(
+                                        "editor-menu-edit-toggle-enabled",
+                                        translations,
+                                        ToggleEnabled,
+                                    )
+                                    .with_icon(IconName::CircleSlash),
+                                    EnabledCommand::Toggle,
+                                ),
+                                item(
+                                    MenuBarItem::new(
+                                        "editor-menu-edit-enable-selection",
+                                        translations,
+                                        EnableSelection,
+                                    )
+                                    .with_icon(IconName::Check),
+                                    EnabledCommand::Selection(true),
+                                ),
+                                item(
+                                    MenuBarItem::new(
+                                        "editor-menu-edit-disable-selection",
+                                        translations,
+                                        DisableSelection,
+                                    )
+                                    .with_icon(IconName::CircleSlash),
+                                    EnabledCommand::Selection(false),
+                                ),
+                                item(
+                                    MenuBarItem::new(
+                                        "editor-menu-edit-invert-enabled",
+                                        translations,
+                                        InvertEnabled,
+                                    )
+                                    .with_icon(IconName::ArrowLeftRight),
+                                    EnabledCommand::InvertSelection,
+                                ),
+                                MenuBarItem::separator(),
+                                item(
+                                    MenuBarItem::new(
+                                        "editor-menu-edit-enable-all",
+                                        translations,
+                                        EnableAll,
+                                    )
+                                    .with_icon(IconName::Check),
+                                    EnabledCommand::All(true),
+                                ),
+                                item(
+                                    MenuBarItem::new(
+                                        "editor-menu-edit-disable-all",
+                                        translations,
+                                        DisableAll,
+                                    )
+                                    .with_icon(IconName::CircleSlash),
+                                    EnabledCommand::All(false),
+                                ),
+                            ]
+                        },
+                    ),
+                    MenuBarItem::separator(),
                     MenuBarItem::new("editor-menu-edit-filter", translations, FocusScriptFilter)
                         .with_icon(IconName::Search)
                         .with_shortcut_context(ScriptPanel::KEY_CONTEXT)
                         .in_palette(),
-                    MenuBarItem::new("editor-menu-edit-select-all", translations, SelectAll)
-                        .with_icon(IconName::SquareCheck)
-                        .with_shortcut_context(ScriptPanel::KEY_CONTEXT)
-                        .in_palette(),
-                    MenuBarItem::new("editor-menu-edit-select-none", translations, SelectNone)
-                        .with_icon(IconName::SquareDashed)
-                        .with_shortcut_context(ScriptPanel::KEY_CONTEXT)
-                        .in_palette(),
-                    MenuBarItem::new(
-                        "editor-menu-edit-invert-selection",
-                        translations,
-                        InvertSelection,
-                    )
-                    .with_icon(IconName::ArrowLeftRight)
-                    .with_shortcut_context(ScriptPanel::KEY_CONTEXT)
-                    .in_palette(),
                     MenuBarItem::separator(),
                     MenuBarItem::new("editor-menu-edit-delete-action", translations, DeleteAction)
                         .with_icon(IconName::Trash)
@@ -589,6 +731,18 @@ impl Editor {
                 "editor-menu-window",
                 translations,
                 [
+                    panel_item(
+                        MenuBarItem::new("editor-menu-window-actions", translations, ActionsWindow),
+                        PanelKind::Actions,
+                    ),
+                    panel_item(
+                        MenuBarItem::new(
+                            "editor-menu-window-parameters",
+                            translations,
+                            ParametersWindow,
+                        ),
+                        PanelKind::Parameters,
+                    ),
                     MenuBarItem::new("editor-menu-window-toolbar", translations, ToolbarWindow)
                         .checked_when(move |cx| {
                             editor
@@ -598,7 +752,14 @@ impl Editor {
                         .in_palette(),
                 ],
             ),
-            MenuBarEntry::new("editor-menu-help", translations, []),
+            MenuBarEntry::new(
+                "editor-menu-help",
+                translations,
+                [
+                    MenuBarItem::new("editor-menu-help-help", translations, Help).in_palette(),
+                    MenuBarItem::new("editor-menu-help-about", translations, About).in_palette(),
+                ],
+            ),
         ]
     }
 }

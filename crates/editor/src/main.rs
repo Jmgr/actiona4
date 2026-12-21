@@ -86,6 +86,25 @@ fn restore_x11_position(window: &Window, bounds: Bounds<Pixels>) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn restore_window_position(window: &Window, input_bounds: Option<WindowBounds>) {
+    // Workaround GPUI bug #64447 -- https://github.com/zed-industries/zed/issues/64447
+    if let Some(WindowBounds::Windowed(bounds)) = input_bounds {
+        let mut pending_bounds = Some(bounds);
+
+        window
+            .observe_window_visibility(move |visibility, window, _| {
+                if visibility.is_visible()
+                    && let Some(bounds) = pending_bounds.take()
+                    && let Err(err) = restore_x11_position(window, bounds)
+                {
+                    eprintln!("Failed to restore window position ({err})");
+                }
+            })
+            .detach();
+    }
+}
+
 fn run(
     cx: &mut App,
     output_state: Rc<Cell<Option<EditorState>>>,
@@ -105,23 +124,8 @@ fn run(
         },
         cx,
         move |window, cx| {
-            // Workaround GPUI bug #64447 -- https://github.com/zed-industries/zed/issues/64447
             #[cfg(target_os = "linux")]
-            if let Some(WindowBounds::Windowed(bounds)) = input_bounds {
-                let mut pending_bounds = Some(bounds);
-
-                window
-                    .observe_window_visibility(move |visibility, window, _| {
-                        if visibility.is_visible()
-                            && let Some(bounds) = pending_bounds.take()
-                            && let Err(err) = restore_x11_position(window, bounds)
-                        {
-                            eprintln!("Failed to restore window position ({err})");
-                        }
-                    })
-                    .detach();
-            }
-
+            restore_window_position(window, input_bounds);
             let editor_settings = settings_saver.editor.clone();
             editor_settings
                 .with(|settings| settings.theme)
@@ -142,7 +146,10 @@ fn run(
                 }
 
                 Editor::close_settings(&close_editor, window, cx);
-                close_state.set(Some(close_editor.read(cx).collect_state(window, cx)));
+                close_editor.update(cx, |editor, cx| {
+                    close_state.set(Some(editor.collect_state(window, cx)));
+                    editor.close_panels(cx);
+                });
                 true
             });
 
@@ -155,7 +162,7 @@ fn run(
     cx.on_app_quit(move |cx| {
         if let Ok(state) = window.update(cx, |_, window, cx| {
             Editor::close_settings(&editor, window, cx);
-            editor.read(cx).collect_state(window, cx)
+            editor.update(cx, |editor, cx| editor.collect_state(window, cx))
         }) {
             output_state.set(Some(state));
         }

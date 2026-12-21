@@ -7,13 +7,17 @@ use file_format::Script;
 use futures::executor::block_on;
 use gpui_kit::{
     AppContext as _, Bounds, Entity, ExternalPaths, FileDropEvent, Modifiers, MouseButton,
-    TestAppContext, VisualTestContext, WindowBounds, WindowOptions, point, px, size,
+    TestAppContext, VisualTestContext, WindowBounds, WindowOptions,
+    component::WindowExt as _,
+    point, px, size,
     test::{ClickOptions, TestWindowExt as _},
 };
 use tempfile::tempdir;
 use tokio::sync::mpsc;
 
-use super::{ClearRecentScripts, Editor, OpenRecentScript, Redo, SaveScriptCopyAs, Undo};
+use super::{
+    About, ClearRecentScripts, Editor, Help, OpenRecentScript, Redo, SaveScriptCopyAs, Undo,
+};
 use crate::{
     script::save_metadata,
     script_panel::sample::build_sample_tree,
@@ -35,14 +39,25 @@ fn fixture(
 ) -> (Entity<Editor>, VisualTestContext) {
     // SQLite runs on Tokio workers, outside GPUI’s deterministic test scheduler.
     cx.background_executor.allow_parking();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_global(Translations::load(Some("en-US")).unwrap());
+        KeyboardShortcuts::load(&ShortcutOverrides::new(), cx).install(cx);
+    });
+    open_fixture(cx, directory, script, EditorState::default())
+}
+
+fn open_fixture(
+    cx: &TestAppContext,
+    directory: &Path,
+    script: Script,
+    state: EditorState,
+) -> (Entity<Editor>, VisualTestContext) {
     let settings = EditorSettingsSaver::new(
         Store::new(directory.to_owned(), "editor-settings.toml"),
         Store::new(directory.to_owned(), "settings.toml"),
     );
     let (window, editor) = cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_global(Translations::load(Some("en-US")).unwrap());
-        KeyboardShortcuts::load(&ShortcutOverrides::new(), cx).install(cx);
         gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -53,9 +68,7 @@ fn fixture(
                 ..WindowOptions::default()
             },
             cx,
-            |window, cx| {
-                cx.new(|cx| Editor::new(window, cx, settings, EditorState::default(), script))
-            },
+            |window, cx| cx.new(|cx| Editor::new(window, cx, settings, state, script)),
         )
         .unwrap()
     });
@@ -660,7 +673,7 @@ fn recent_scripts_only_promote_successfully_opened_files(cx: &TestAppContext) {
     cx.cx.simulate_prompt_answer("OK");
     cx.run_until_parked();
     cx.update(|window, cx| {
-        let state = editor.read(cx).collect_state(window, cx);
+        let state = editor.update(cx, |editor, cx| editor.collect_state(window, cx));
         assert_eq!(state.recent_files, [first, second]);
     });
     cx.dispatch_action(ClearRecentScripts);
@@ -718,7 +731,9 @@ fn window_menu_toggles_the_toolbar_and_saves_visibility(cx: &TestAppContext) {
             window.render_frame(cx);
             assert_eq!(window.try_find("editor::NewScript").is_none(), hidden);
             assert_eq!(
-                editor.read(cx).collect_state(window, cx).toolbar_hidden,
+                editor
+                    .update(cx, |editor, cx| editor.collect_state(window, cx))
+                    .toolbar_hidden,
                 hidden
             );
         });
@@ -858,6 +873,95 @@ fn choose_script_item(cx: &mut VisualTestContext, label: &str) {
 }
 
 #[gpui_kit::test]
+fn help_opens_the_website_and_about_can_be_dismissed(cx: &TestAppContext) {
+    let dir = tempdir().unwrap();
+    let (editor, mut window) = sample_fixture(cx, dir.path());
+    cx.read(|cx| {
+        let commands = editor.read(cx).menu_bar.read(cx).palette_commands(cx);
+        for label in ["Help", "About…"] {
+            assert!(
+                commands
+                    .iter()
+                    .any(|command| command.label == label && command.is_enabled(cx))
+            );
+        }
+    });
+    window.simulate_keystrokes("f1");
+    assert_eq!(cx.opened_url().as_deref(), Some("https://actiona.app"));
+    window.dispatch_action(About);
+    window.update(|window, cx| {
+        assert!(window.has_active_dialog(cx));
+        window.click("license-label", cx);
+    });
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://github.com/Jmgr/actiona4/blob/main/LICENSE")
+    );
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| assert!(!window.has_active_dialog(cx)));
+    window.dispatch_action(Help);
+    assert_eq!(cx.opened_url().as_deref(), Some("https://actiona.app"));
+    window.dispatch_action(About);
+    window.update(|window, cx| {
+        window.click("about-close", cx);
+        assert!(!window.has_active_dialog(cx));
+    });
+}
+
+#[gpui_kit::test]
+fn submenu_commands_remain_available_in_the_palette(cx: &TestAppContext) {
+    let dir = tempdir().unwrap();
+    let (editor, cx) = sample_fixture(cx, dir.path());
+    cx.cx.read(|cx| {
+        let commands = editor.read(cx).menu_bar.read(cx).palette_commands(cx);
+        for label in [
+            "Select All",
+            "Enable or Disable",
+            "Enable Selection",
+            "Disable Selection",
+            "Invert Selected States",
+            "Enable All",
+            "Disable All",
+        ] {
+            let command = commands
+                .iter()
+                .find(|command| command.label == label)
+                .unwrap_or_else(|| panic!("missing {label}"));
+            assert_eq!(
+                command.is_enabled(cx),
+                matches!(label, "Select All" | "Disable All")
+            );
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn disabled_branch_preserves_child_settings_and_supports_undo(cx: &TestAppContext) {
+    let dir = tempdir().unwrap();
+    let (editor, mut cx) = sample_fixture(cx, dir.path());
+    assert!(script_menu(&mut cx, 1).contains(&"Disable".to_owned()));
+    choose_script_item(&mut cx, "Disable");
+    let tree = cx
+        .cx
+        .read(|cx| editor.read(cx).script_panel.read(cx).snapshot(cx));
+    let branch = tree.visible_rows()[1];
+    let child = tree.visible_rows()[2];
+    assert!(tree.get_node(child).unwrap().is_enabled());
+    assert_eq!(tree.disabled_subtree_root(child), Some(branch));
+    assert!(script_menu(&mut cx, 1).contains(&"Enable".to_owned()));
+    cx.simulate_keystrokes("escape ctrl-e");
+    let tree = cx
+        .cx
+        .read(|cx| editor.read(cx).script_panel.read(cx).snapshot(cx));
+    assert_eq!(tree.disabled_subtree_root(child), None);
+    cx.simulate_keystrokes("ctrl-z");
+    let tree = cx
+        .cx
+        .read(|cx| editor.read(cx).script_panel.read(cx).snapshot(cx));
+    assert_eq!(tree.disabled_subtree_root(child), Some(branch));
+}
+
+#[gpui_kit::test]
 fn script_menu_cuts_branch_contents_and_pastes_before_an_action(cx: &TestAppContext) {
     let dir = tempdir().unwrap();
     let (editor, mut cx) = sample_fixture(cx, dir.path());
@@ -866,6 +970,7 @@ fn script_menu_cuts_branch_contents_and_pastes_before_an_action(cx: &TestAppCont
         [
             "Cut contents",
             "Copy contents",
+            "Disable",
             "Edit label",
             "Edit comment",
             "Collapse"
@@ -883,7 +988,7 @@ fn script_menu_cuts_branch_contents_and_pastes_before_an_action(cx: &TestAppCont
     );
     assert_eq!(
         script_menu(&mut cx, 1),
-        ["Paste into branch", "Edit label", "Edit comment"]
+        ["Paste into branch", "Disable", "Edit label", "Edit comment"]
     );
     cx.simulate_keystrokes("escape");
     assert_eq!(
@@ -893,6 +998,7 @@ fn script_menu_cuts_branch_contents_and_pastes_before_an_action(cx: &TestAppCont
             "Copy",
             "Paste before",
             "Duplicate",
+            "Disable",
             "Edit label",
             "Edit comment",
             "Collapse",
@@ -919,7 +1025,7 @@ fn script_menu_preserves_selection_and_pastes_on_blank_space(cx: &TestAppContext
     cx.simulate_keystrokes("ctrl-a");
     assert_eq!(
         script_menu(&mut cx, 5),
-        ["Cut", "Copy", "Duplicate", "Delete"]
+        ["Cut", "Copy", "Duplicate", "Disable", "Delete"]
     );
     choose_script_item(&mut cx, "Copy");
     assert!(!cx.window_title().unwrap().starts_with('*'));
@@ -1030,13 +1136,13 @@ fn script_menu_filters_commands_and_shares_the_edit_menu_clipboard(cx: &TestAppC
     cx.run_until_parked();
     assert_eq!(
         script_menu(&mut cx, 0),
-        ["Copy", "Edit label", "Edit comment"]
+        ["Copy", "Disable", "Edit label", "Edit comment"]
     );
     cx.simulate_keystrokes("escape enter");
     cx.run_until_parked();
     assert_eq!(
         script_menu(&mut cx, 3),
-        ["Paste into branch", "Edit label", "Edit comment"]
+        ["Paste into branch", "Disable", "Edit label", "Edit comment"]
     );
     choose_script_item(&mut cx, "Paste into branch");
     cx.cx.read(|cx| {
@@ -2583,14 +2689,14 @@ fn parameter_wait_group_fits_its_content(cx: &TestAppContext) {
 
 #[gpui_kit::test]
 fn parameter_wait_group_cards_keep_separate_drafts_and_reveal_new_conditions(cx: &TestAppContext) {
-    use action_definition::actions::{And, Wait};
+    use action_definition::actions::{And, WaitUntil};
     let dir = tempdir().unwrap();
     let mut script = Script::new();
     let tree = script.actions_mut();
     let id = tree
         .append_new_action(&And::DEFINITION, tree.root())
         .unwrap();
-    let wait = (Wait::DEFINITION.create_instance)();
+    let wait = (WaitUntil::DEFINITION.create_instance)();
     tree.set_action_parameter(id, "inputs", serde_json::json!([wait, wait]))
         .unwrap();
     let (editor, mut cx) = fixture(cx, dir.path(), script);
@@ -2604,7 +2710,7 @@ fn parameter_wait_group_cards_keep_separate_drafts_and_reveal_new_conditions(cx:
         window.render_frame(cx);
         window.within(first).find("timeout");
         assert!(window.within(second).try_find("timeout").is_none());
-        window.within(first).click("duration", cx);
+        window.within(first).click("poll_interval", cx);
     });
     cx.simulate_keystrokes("ctrl-a");
     cx.update(|window, cx| window.input("3 s", cx));
@@ -2612,8 +2718,15 @@ fn parameter_wait_group_cards_keep_separate_drafts_and_reveal_new_conditions(cx:
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);
-        assert!(window.within(first).try_find("duration").is_none());
-        window.within(second).click("duration", cx);
+        assert!(window.within(first).try_find("poll_interval").is_none());
+        window
+            .within(second)
+            .click("parameter-section-advanced", cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.within(second).click("poll_interval", cx);
     });
     cx.simulate_keystrokes("ctrl-a");
     cx.update(|window, cx| window.input("4 s", cx));
@@ -2637,7 +2750,316 @@ fn parameter_wait_group_cards_keep_separate_drafts_and_reveal_new_conditions(cx:
         assert_eq!(panel.revision(cx), 1);
         let inputs = panel.snapshot(cx).action_parameter(id, "inputs").unwrap();
         assert_eq!(inputs.as_array().unwrap().len(), 5);
-        assert_eq!(inputs[0]["duration"]["value"], "3s");
-        assert_eq!(inputs[1]["duration"]["value"], "4s");
+        assert_eq!(inputs[0]["poll_interval"]["value"], "3s");
+        assert_eq!(inputs[1]["poll_interval"]["value"], "4s");
+    });
+}
+
+#[gpui_kit::test]
+fn window_menu_toggles_side_panels_without_discarding_edits(cx: &TestAppContext) {
+    use super::PanelKind;
+    let dir = tempdir().unwrap();
+    let (editor, mut cx) = sample_fixture(cx, dir.path());
+    edit_label(&mut cx, "preserved");
+    for (kind, keys) in [
+        (PanelKind::Actions, "alt-w a"),
+        (PanelKind::Parameters, "alt-w p"),
+    ] {
+        for hidden in [true, false] {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                assert_eq!(
+                    editor
+                        .update(cx, |editor, cx| editor.collect_state(window, cx))
+                        .hidden_panels
+                        .contains(&kind),
+                    hidden
+                );
+                assert_eq!(
+                    window.try_find(("detach-panel", kind as usize)).is_none(),
+                    hidden,
+                    "{kind:?}"
+                );
+                assert!(
+                    editor
+                        .read(cx)
+                        .script_panel
+                        .read(cx)
+                        .snapshot(cx)
+                        .node_by_label("preserved")
+                        .is_some()
+                );
+            });
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn panel_header_detaches_docks_and_closes(cx: &TestAppContext) {
+    use super::PanelKind;
+    let dir = tempdir().unwrap();
+    let (editor, mut cx) = sample_fixture(cx, dir.path());
+    for kind in [PanelKind::Actions, PanelKind::Parameters] {
+        let ix = kind as usize;
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.click(("detach-panel", ix), cx);
+        });
+        cx.run_until_parked();
+        let handle = cx.cx.read(|cx| editor.read(cx).panels.detached[&kind]);
+        cx.cx.update(|cx| {
+            handle
+                .update(cx, |_, window, cx| {
+                    window.render_frame(cx);
+                    window.click(("dock-panel", ix), cx);
+                })
+                .unwrap();
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            assert!(editor.read(cx).panels.detached.is_empty());
+            window.render_frame(cx);
+            window.click(("close-panel", ix), cx);
+        });
+        cx.run_until_parked();
+        cx.cx
+            .read(|cx| assert!(editor.read(cx).panels.hidden.contains(&kind)));
+    }
+}
+
+#[gpui_kit::test]
+fn detached_panels_share_selection_edits_and_shortcuts(cx: &TestAppContext) {
+    use super::PanelKind;
+    let dir = tempdir().unwrap();
+    let (editor, mut main) = sample_fixture(cx, dir.path());
+    let mut detach = |kind| {
+        main.update(|window, cx| {
+            window.render_frame(cx);
+            window.click(("detach-panel", kind as usize), cx);
+        });
+        main.run_until_parked();
+        let handle = cx.read(|cx| editor.read(cx).panels.detached[&kind]);
+        VisualTestContext::from_window(handle, cx)
+    };
+    let mut actions = detach(PanelKind::Actions);
+    let mut parameters = detach(PanelKind::Parameters);
+
+    let revision = || cx.read(|cx| editor.read(cx).script_panel.read(cx).revision(cx));
+    actions.update(|window, cx| {
+        window.render_frame(cx);
+        window.double_click("click", cx);
+    });
+    actions.run_until_parked();
+    assert_eq!(revision(), 1);
+    parameters.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("pause_before", cx);
+        window.input("5s", cx);
+    });
+    parameters.simulate_keystrokes("enter");
+    parameters.run_until_parked();
+    assert_eq!(revision(), 2);
+    main.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(("script-row", 0_usize), cx);
+    });
+    main.simulate_keystrokes("ctrl-z");
+    main.run_until_parked();
+    assert_eq!(revision(), 1);
+    let kind = PanelKind::Parameters;
+    parameters.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(("close-panel", kind as usize), cx);
+    });
+    main.run_until_parked();
+    cx.read(|cx| assert!(editor.read(cx).panels.hidden.contains(&kind)));
+    main.simulate_keystrokes("alt-w p");
+    main.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("detach-panel", kind as usize)).is_some());
+        assert!(!editor.read(cx).panels.detached.contains_key(&kind));
+        editor.update(cx, |editor, cx| editor.close_panels(cx));
+    });
+}
+
+#[gpui_kit::test]
+fn script_has_no_detach_or_close_controls(cx: &TestAppContext) {
+    use super::PanelKind;
+    let dir = tempdir().unwrap();
+    let (_editor, mut cx) = sample_fixture(cx, dir.path());
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("script-row", 0_usize)).is_some());
+        for control in ["detach-panel", "close-panel"] {
+            assert!(
+                window
+                    .try_find((control, PanelKind::Script as usize))
+                    .is_none()
+            );
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn drag_side_panel_to_tab(cx: &TestAppContext) {
+    drag_side_panel(cx, false);
+}
+
+#[gpui_kit::test]
+fn drag_side_panel_to_split(cx: &TestAppContext) {
+    drag_side_panel(cx, true);
+}
+
+fn drag_side_panel(cx: &TestAppContext, split: bool) {
+    use super::PanelKind;
+    let dir = tempdir().unwrap();
+    let (editor, mut cx) = sample_fixture(cx, dir.path());
+    cx.update(|window, cx| {
+        let handle = window
+            .find(("detach-panel", PanelKind::Actions as usize))
+            .bounds()
+            .center();
+        let table = window.find("table").bounds();
+        let from = point(handle.x / 2., handle.y);
+        let to = if split {
+            point(table.center().x, table.bottom() - px(15.))
+        } else {
+            point(table.center().x, handle.y)
+        };
+        window.drag(from, to, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let state = editor.read(cx).dock_area.read(cx).dump(cx);
+        assert_eq!(state.center.children.len(), 2, "{state:?}");
+        assert_eq!(window.try_find("table").is_some(), split, "{state:?}");
+        assert!(
+            window
+                .try_find(("detach-panel", PanelKind::Actions as usize))
+                .is_some()
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn drag_script_into_tabs_then_split_it_out(cx: &TestAppContext) {
+    use super::PanelKind;
+    let dir = tempdir().unwrap();
+    let (editor, mut cx) = sample_fixture(cx, dir.path());
+    let actions = ("detach-panel", PanelKind::Actions as usize);
+    let parameters = ("detach-panel", PanelKind::Parameters as usize);
+    cx.update(|window, cx| {
+        let handle = window.find(actions).bounds().center();
+        let from = point(window.find("table").bounds().center().x, handle.y);
+        window.drag(from, point(handle.x / 2., handle.y), cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let state = editor.read(cx).dock_area.read(cx).dump(cx);
+        assert_eq!(state.center.children.len(), 2, "{state:?}");
+        assert_eq!(state.center.children[0].children.len(), 2);
+        assert!(window.try_find(actions).is_none());
+        assert!(window.try_find("table").is_some());
+        assert!(
+            window
+                .try_find(("close-panel", PanelKind::Script as usize))
+                .is_none()
+        );
+        let handle = window.find(parameters).bounds().center();
+        let from = point(window.find("table").bounds().center().x, handle.y);
+        window.drag(from, point(handle.x, px(300.)), cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let state = editor.read(cx).dock_area.read(cx).dump(cx);
+        assert_eq!(state.center.children.len(), 3, "{state:?}");
+        assert!(window.find("table").bounds().left() > window.find(parameters).bounds().center().x);
+        assert!(window.try_find(actions).is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn drag_parameters_before_script(cx: &TestAppContext) {
+    use super::PanelKind;
+    let dir = tempdir().unwrap();
+    let (_editor, mut cx) = sample_fixture(cx, dir.path());
+    let parameters = ("detach-panel", PanelKind::Parameters as usize);
+    cx.update(|window, cx| {
+        let handle = window.find(parameters).bounds().center();
+        let table = window.find("table").bounds();
+        let from = point(handle.x - px(100.), handle.y);
+        window.drag(from, point(table.left() + px(15.), table.center().y), cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.find(parameters).bounds().center().x < window.find("table").bounds().left());
+    });
+}
+
+#[gpui_kit::test]
+fn detached_panel_survives_restart_until_docked(cx: &TestAppContext) {
+    use super::PanelKind;
+    let dir = tempdir().unwrap();
+    let (editor, mut main) = fixture(cx, dir.path(), Script::new());
+    let kind = PanelKind::Parameters;
+    main.simulate_keystrokes("alt-w a");
+    main.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(("detach-panel", kind as usize), cx);
+    });
+    main.run_until_parked();
+    let state = main.update(|window, cx| {
+        let state = editor.update(cx, |editor, cx| {
+            let state = editor.collect_state(window, cx);
+            editor.close_panels(cx);
+            state
+        });
+        window.remove_window();
+        state
+    });
+    let bounds = state.detached_panels[&kind];
+    let state = block_on(Compat::new(async {
+        Store::new(dir.path().to_owned(), "editor-state.toml")
+            .replace(state)
+            .await
+            .unwrap();
+        let store = Store::<EditorState>::new(dir.path().to_owned(), "editor-state.toml");
+        store.load().await.unwrap();
+        store.with(Clone::clone)
+    }));
+    let (editor, mut main) = open_fixture(cx, dir.path(), Script::new(), state);
+    main.run_until_parked();
+    let handle = main.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("detach-panel", kind as usize)).is_none());
+        let state = editor.update(cx, |editor, cx| editor.collect_state(window, cx));
+        assert_eq!(state.detached_panels[&kind], bounds);
+        assert!(state.hidden_panels.contains(&PanelKind::Actions));
+        editor.read(cx).panels.detached[&kind]
+    });
+    cx.update(|cx| {
+        handle
+            .update(cx, |_, window, cx| {
+                window.render_frame(cx);
+                window.click(("dock-panel", kind as usize), cx);
+            })
+            .unwrap();
+    });
+    main.run_until_parked();
+    main.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("detach-panel", kind as usize)).is_some());
+        assert!(
+            editor
+                .update(cx, |editor, cx| editor.collect_state(window, cx))
+                .detached_panels
+                .is_empty()
+        );
     });
 }

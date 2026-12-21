@@ -29,6 +29,14 @@ pub use self::table::{
 use self::{action_drop::ActionDrop, filter_bar::FilterBar, table::ActionRows};
 use crate::{settings::ScriptColumnLayout, translations::Translations};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EnabledCommand {
+    Toggle,
+    Selection(bool),
+    InvertSelection,
+    All(bool),
+}
+
 pub struct ScriptPanel {
     filter: FilterBar,
     table: Entity<TableState<ActionRows>>,
@@ -281,6 +289,24 @@ impl ScriptPanel {
                 Err(error) => eprintln!("Failed to edit script actions: {error}"),
             }
             cx.notify();
+        });
+    }
+
+    pub fn can_change_enabled(&self, command: EnabledCommand, cx: &App) -> bool {
+        self.table.read(cx).delegate().can_change_enabled(command)
+    }
+
+    pub fn change_enabled(
+        &self,
+        command: EnabledCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.table.update(cx, |table, cx| {
+            if ActionRows::finish_metadata_edit(table, window, cx) {
+                table.delegate_mut().change_enabled(command);
+                cx.notify();
+            }
         });
     }
 

@@ -1,8 +1,29 @@
-use std::sync::Arc;
+use std::{iter, sync::Arc};
 
 use super::{ActionTree, Error, NodeId};
 
 impl ActionTree {
+    /// Changes only this node, preserving each descendant's setting.
+    pub fn set_node_enabled(&mut self, node_id: NodeId, enabled: bool) -> Result<(), Error> {
+        let node = self.get_node(node_id)?;
+        if node.is_root() && !enabled {
+            return Err(Error::CannotDisableRoot);
+        }
+        if node.is_enabled() != enabled {
+            self.get_node_mut(node_id)?.metadata.disabled = !enabled;
+        }
+        Ok(())
+    }
+
+    /// The outermost disabled node on the path from the root through this node.
+    #[must_use]
+    pub fn disabled_subtree_root(&self, node_id: NodeId) -> Option<NodeId> {
+        iter::once(node_id)
+            .chain(self.ancestors(node_id))
+            .filter(|&id| self.map.get(id).is_some_and(|node| !node.is_enabled()))
+            .last()
+    }
+
     #[must_use]
     pub fn node_by_label(&self, label: &str) -> Option<NodeId> {
         self.label_map.get(label).copied()

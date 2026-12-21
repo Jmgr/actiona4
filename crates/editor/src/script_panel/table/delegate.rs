@@ -94,7 +94,11 @@ impl TableDelegate for ActionRows {
         let cell_widths = self.visible.iter().map(|&id| {
             let node = self.tree.get_node(id).expect("visible node exists");
             let text_width = measure(column.text(&self.tree, id, translations));
-            if matches!(column, ScriptColumn::ActionType) {
+            if matches!(column, ScriptColumn::Label)
+                && self.tree.disabled_subtree_root(id).is_some()
+            {
+                text_width + window.rem_size() * 1.5
+            } else if matches!(column, ScriptColumn::ActionType) {
                 // Include the indentation, expand control, size_4 icon and gap_2.
                 let indent = if self.filter.is_some() {
                     Pixels::ZERO
@@ -302,17 +306,28 @@ impl TableDelegate for ActionRows {
     ) -> impl IntoElement {
         let id = self.visible[row_ix];
         let node = self.tree.get_node(id).expect("visible node exists");
-        let cell = div().truncate();
+        let disabled = self.tree.disabled_subtree_root(id).is_some();
+        let cell = div().truncate().when(disabled, |cell| {
+            cell.text_color(cx.theme().muted_foreground)
+        });
         let column = self.columns[col_ix].0;
         match column {
-            ScriptColumn::Label => div().size_full().child(render_metadata_cell(
-                row_ix,
-                id,
-                MetadataField::Label,
-                node.label(),
-                self.metadata_editor.as_ref(),
-                cx,
-            )),
+            ScriptColumn::Label => cell
+                .size_full()
+                .flex()
+                .items_center()
+                .when(disabled, |cell| {
+                    cell.gap_2()
+                        .child(Icon::new(IconName::CircleSlash).size_4().flex_shrink_0())
+                })
+                .child(render_metadata_cell(
+                    row_ix,
+                    id,
+                    MetadataField::Label,
+                    node.label(),
+                    self.metadata_editor.as_ref(),
+                    cx,
+                )),
             ScriptColumn::ActionType => {
                 let name = column.text(&self.tree, id, cx.global::<Translations>());
                 let icon = node.payload().try_as_action_ref().map_or_else(
@@ -348,14 +363,18 @@ impl TableDelegate for ActionRows {
                         .items_center()
                         .min_w_0()
                         .gap_2()
-                        .child(icon.size_4().flex_shrink_0())
+                        .child(
+                            icon.size_4()
+                                .flex_shrink_0()
+                                .when(disabled, |icon| icon.opacity(0.5)),
+                        )
                         .child(div().min_w_0().truncate().child(name)),
                 )
             }
             ScriptColumn::Summary => {
                 cell.child(column.text(&self.tree, id, cx.global::<Translations>()))
             }
-            ScriptColumn::Comment => div().size_full().child(render_metadata_cell(
+            ScriptColumn::Comment => cell.size_full().child(render_metadata_cell(
                 row_ix,
                 id,
                 MetadataField::Comment,

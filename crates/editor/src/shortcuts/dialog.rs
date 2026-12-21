@@ -185,7 +185,10 @@ impl ShortcutDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let shortcut = command.default_shortcut(cx);
+        let Some(shortcut) = command.default_shortcut(cx) else {
+            self.save(command, None, cx);
+            return;
+        };
         if cx
             .global::<KeyboardShortcuts>()
             .conflict(command, &shortcut)

@@ -72,6 +72,7 @@ pub struct Metadata {
     pub(super) depth: usize,
     /// Whether the node's children are hidden (collapsed) in the UI.
     pub(super) collapsed: bool,
+    pub(super) disabled: bool,
 }
 
 impl Serialize for Metadata {
@@ -88,16 +89,19 @@ impl Serialize for Metadata {
                 comment: Option<&'a str>,
                 #[serde(skip_serializing_if = "is_false")]
                 collapsed: bool,
+                #[serde(skip_serializing_if = "is_false")]
+                disabled: bool,
             }
 
             HumanReadable {
                 label: self.label.as_deref(),
                 comment: self.comment.as_deref(),
                 collapsed: self.collapsed,
+                disabled: self.disabled,
             }
             .serialize(serializer)
         } else {
-            (&self.label, &self.comment, self.collapsed).serialize(serializer)
+            (&self.label, &self.comment, self.collapsed, self.disabled).serialize(serializer)
         }
     }
 }
@@ -114,25 +118,29 @@ impl<'de> Deserialize<'de> for Metadata {
                 label: Option<String>,
                 comment: Option<String>,
                 collapsed: bool,
+                disabled: bool,
             }
 
             let HumanReadable {
                 label,
                 comment,
                 collapsed,
+                disabled,
             } = HumanReadable::deserialize(deserializer)?;
             Ok(Self {
                 label,
                 comment,
                 collapsed,
+                disabled,
                 ..Default::default()
             })
         } else {
-            let (label, comment, collapsed) = Deserialize::deserialize(deserializer)?;
+            let (label, comment, collapsed, disabled) = Deserialize::deserialize(deserializer)?;
             Ok(Self {
                 label,
                 comment,
                 collapsed,
+                disabled,
                 ..Default::default()
             })
         }
@@ -141,7 +149,7 @@ impl<'de> Deserialize<'de> for Metadata {
 
 impl Metadata {
     pub(super) const fn is_empty(&self) -> bool {
-        self.label.is_none() && self.comment.is_none() && !self.collapsed
+        self.label.is_none() && self.comment.is_none() && !self.collapsed && !self.disabled
     }
 }
 
@@ -330,6 +338,12 @@ impl Node {
     #[must_use]
     pub const fn has_children(&self) -> bool {
         !self.children.is_empty()
+    }
+
+    /// The node's own setting, independent of its ancestors.
+    #[must_use]
+    pub const fn is_enabled(&self) -> bool {
+        !self.metadata.disabled
     }
 
     /// Whether the node's children are hidden (collapsed) in the UI.

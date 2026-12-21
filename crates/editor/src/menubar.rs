@@ -236,7 +236,13 @@ impl MenuBarItem {
         self
     }
 
-    fn palette_command(&self, cx: &App) -> Option<PaletteCommand> {
+    fn collect_palette_commands(&self, cx: &App, commands: &mut Vec<PaletteCommand>) {
+        if let MenuBarItemKind::Submenu { items, .. } = &self.0 {
+            for item in items(cx) {
+                item.collect_palette_commands(cx, commands);
+            }
+            return;
+        }
         let MenuBarItemKind::Command {
             label,
             dynamic_label,
@@ -248,16 +254,16 @@ impl MenuBarItem {
             ..
         } = &self.0
         else {
-            return None;
+            return;
         };
 
-        Some(PaletteCommand {
+        commands.push(PaletteCommand {
             label: label.resolve(dynamic_label.as_ref(), cx).text,
             action: action.boxed_clone(),
             icon: *icon,
             shortcut_context: *shortcut_context,
             enabled: enabled.clone(),
-        })
+        });
     }
 
     fn toolbar_button(&self, editor_focus: &FocusHandle, cx: &App) -> Option<Button> {
@@ -347,7 +353,7 @@ impl MenuBarItem {
             }
         };
 
-        let item = if label.mnemonic.is_none() {
+        let item = if label.mnemonic.is_none() && shortcut_context.is_none() {
             PopupMenuItem::element(move |_, _| {
                 div()
                     .id("menu-label")
@@ -467,11 +473,11 @@ pub struct MenuBar {
 
 impl MenuBar {
     pub fn palette_commands(&self, cx: &App) -> Vec<PaletteCommand> {
-        self.entries
-            .iter()
-            .flat_map(|entry| &entry.items)
-            .filter_map(|item| item.palette_command(cx))
-            .collect()
+        let mut commands = Vec::new();
+        for item in self.entries.iter().flat_map(|entry| &entry.items) {
+            item.collect_palette_commands(cx, &mut commands);
+        }
+        commands
     }
 
     pub fn new(

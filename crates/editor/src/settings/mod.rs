@@ -1,4 +1,9 @@
-use std::{cell::Cell, path::PathBuf, rc::Rc};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    rc::Rc,
+};
 
 use async_compat::Compat;
 use color_eyre::Result;
@@ -158,10 +163,19 @@ where
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub enum PanelKind {
+    Actions,
+    Script,
+    Parameters,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct EditorState {
     pub toolbar_hidden: bool,
+    pub hidden_panels: BTreeSet<PanelKind>,
+    pub detached_panels: BTreeMap<PanelKind, WindowBounds>,
     pub recent_files: Vec<PathBuf>,
     pub window_bounds: Option<WindowBounds>,
     pub script_columns: Vec<ScriptColumnLayout>,

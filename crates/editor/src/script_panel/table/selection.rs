@@ -1,6 +1,7 @@
 use action_definition::tree::{Node, NodeId};
 
 use super::{ActionRows, HistoryEdit};
+use crate::script_panel::EnabledCommand;
 
 impl ActionRows {
     pub(super) fn find_anchor_row(&self) -> Option<usize> {
@@ -83,6 +84,59 @@ impl ActionRows {
         self.selected.clear();
         self.anchor = None;
         changed
+    }
+
+    pub(in crate::script_panel) fn enable_target(&self) -> Option<bool> {
+        (!self.selected.is_empty()).then(|| {
+            self.selected.iter().any(|&id| {
+                !self
+                    .tree
+                    .get_node(id)
+                    .expect("selected node exists")
+                    .is_enabled()
+            })
+        })
+    }
+
+    fn enabled_targets(&self, command: EnabledCommand) -> Box<dyn Iterator<Item = NodeId> + '_> {
+        if matches!(command, EnabledCommand::All(_)) {
+            // The first row is the hidden script root.
+            Box::new(self.tree.rows().iter().skip(1).copied())
+        } else {
+            Box::new(self.selected.iter().copied())
+        }
+    }
+
+    pub(in crate::script_panel) fn can_change_enabled(&self, command: EnabledCommand) -> bool {
+        match command {
+            EnabledCommand::Toggle | EnabledCommand::InvertSelection => !self.selected.is_empty(),
+            EnabledCommand::All(enabled) | EnabledCommand::Selection(enabled) => self
+                .enabled_targets(command)
+                .any(|id| self.tree.get_node(id).expect("target exists").is_enabled() != enabled),
+        }
+    }
+
+    pub(in crate::script_panel) fn change_enabled(&mut self, command: EnabledCommand) {
+        if !self.can_change_enabled(command) {
+            return;
+        }
+        let target = match command {
+            EnabledCommand::Toggle => self.enable_target(),
+            EnabledCommand::All(enabled) | EnabledCommand::Selection(enabled) => Some(enabled),
+            EnabledCommand::InvertSelection => None,
+        };
+        self.edit_tree(|rows, tree| {
+            for id in rows.enabled_targets(command) {
+                let enabled = match target {
+                    Some(enabled) => enabled,
+                    None => !rows.tree.get_node(id)?.is_enabled(),
+                };
+                tree.set_node_enabled(id, enabled)?;
+            }
+            let edit = target.map_or(HistoryEdit::InvertEnabled, HistoryEdit::SetEnabled);
+            Ok(Some(((), edit)))
+        })
+        .expect("target nodes can be updated");
     }
 
     pub(in crate::script_panel) fn can_delete_selected_actions(&self) -> bool {

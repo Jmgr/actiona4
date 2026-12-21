@@ -44,6 +44,7 @@ use crate::{
 };
 
 pub struct ParametersPanel {
+    bindings: Vec<gpui_kit::Subscription>,
     script: Entity<ScriptPanel>,
     targets: Option<Targets>,
     fields: Vec<Entity<Field>>,
@@ -55,15 +56,8 @@ pub struct ParametersPanel {
 
 impl ParametersPanel {
     pub fn new(script: Entity<ScriptPanel>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe_in(&script, window, |panel, _, window, cx| {
-            panel.refresh(false, window, cx);
-        })
-        .detach();
-        cx.observe_global_in::<Translations>(window, |panel, window, cx| {
-            panel.refresh(true, window, cx);
-        })
-        .detach();
         let mut panel = Self {
+            bindings: Vec::new(),
             script,
             targets: None,
             fields: Vec::new(),
@@ -72,8 +66,23 @@ impl ParametersPanel {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
         };
-        panel.refresh(false, window, cx);
+        panel.bind_window(window, cx);
         panel
+    }
+
+    pub(crate) fn bind_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.bindings = vec![
+            cx.observe_in(&self.script, window, |panel, _, window, cx| {
+                panel.refresh(false, window, cx);
+            }),
+            cx.observe_global_in::<Translations>(window, |panel, window, cx| {
+                panel.refresh(true, window, cx);
+            }),
+        ];
+        // Fields subscribe to focus and input events in their host window.
+        self.targets = None;
+        self.fields.clear();
+        self.refresh(false, window, cx);
     }
 
     fn refresh(&mut self, locale_changed: bool, window: &mut Window, cx: &mut Context<Self>) {

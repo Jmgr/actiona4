@@ -77,6 +77,9 @@ editor-history-delete =
         [one] la suppression d’une action
        *[other] la suppression de { $count } actions
     }
+editor-history-invert-enabled = l’inversion des états d’activation
+editor-history-enable = l’activation de lignes
+editor-history-disable = la désactivation de lignes
 editor-history-edit-label = la modification d’une étiquette
 editor-history-edit-comment = la modification d’un commentaire
 
@@ -96,8 +99,33 @@ editor-menu-edit-duplicate =
     .label = Dupliquer
     .accesskey = Q
 
+editor-menu-edit-selection =
+    .label = Sélection
+
+editor-menu-edit-enabled-state =
+    .label = Activer/Désactiver
+
+editor-menu-edit-enable-selection =
+    .label = Activer la sélection
+
+editor-menu-edit-disable-selection =
+    .label = Désactiver la sélection
+
+editor-menu-edit-invert-enabled =
+    .label = Inverser l’état des éléments sélectionnés
+
+editor-menu-edit-enable-all =
+    .label = Tout activer
+
+editor-menu-edit-disable-all =
+    .label = Tout désactiver
+
+editor-menu-edit-toggle-enabled =
+    .label = Activer ou désactiver
+    .accesskey = A
+
 editor-menu-edit-filter =
-    .label = Filtrer les actions du script
+    .label = Filtrer les actions
     .accesskey = F
 
 editor-menu-edit-select-all =
@@ -154,9 +182,31 @@ editor-menu-window-toolbar =
     .label = Barre d’outils
     .accesskey = B
 
+editor-menu-window-actions =
+    .label = Actions
+    .accesskey = A
+
+editor-menu-window-parameters =
+    .label = Paramètres
+    .accesskey = P
+
+editor-panel-detach = Détacher
+editor-panel-dock = Ancrer
+editor-panel-close = Fermer
+
 editor-menu-help =
     .label = ?
     .accesskey = ?
+editor-menu-help-help =
+    .label = Aide
+    .accesskey = A
+editor-menu-help-about =
+    .label = À propos…
+    .accesskey = p
+
+editor-about-title = À propos d’Actiona
+editor-about-tagline = Automatisation de tâches depuis 2005
+editor-about-license = Licence { $license }
 
 editor-panel-actions = Actions
 editor-action-filter-placeholder = Filtrer les actions…
@@ -238,6 +288,8 @@ editor-script-copy-contents = Copier le contenu
 editor-script-paste-before = Coller avant
 editor-script-paste-branch = Coller dans la branche
 editor-script-paste-end = Coller à la fin
+editor-script-enable = Activer
+editor-script-disable = Désactiver
 editor-script-delete = Supprimer
 editor-script-expand = Développer
 editor-script-collapse = Réduire

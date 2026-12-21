@@ -199,6 +199,7 @@ fn action_tree_deserialization_rebuilds_indexes_and_depths() {
     tree.set_node_label(nested, "click_target").unwrap();
     tree.set_node_collapsed(action, true).unwrap();
 
+    tree.set_node_enabled(true_branch, false).unwrap();
     let shared = serde_json::to_value(&tree).expect("serialize shared nodes");
     let inline: InlineTree = serde_json::from_value(shared.clone()).expect("read as inline nodes");
     let mut json = serde_json::to_value(inline).expect("serialize inline nodes");
@@ -220,6 +221,12 @@ fn action_tree_deserialization_rebuilds_indexes_and_depths() {
     assert_eq!(deserialized.map[false_branch].depth(), 2);
     assert_eq!(deserialized.map[nested].depth(), 3);
     assert!(deserialized.map[action].is_collapsed());
+    assert!(!deserialized.map[true_branch].is_enabled());
+    assert!(deserialized.map[nested].is_enabled());
+    assert_eq!(
+        deserialized.disabled_subtree_root(nested),
+        Some(true_branch)
+    );
 }
 
 #[test]

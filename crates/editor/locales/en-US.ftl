@@ -77,6 +77,9 @@ editor-history-delete =
         [one] deleting an action
        *[other] deleting { $count } actions
     }
+editor-history-invert-enabled = inverting enabled states
+editor-history-enable = enabling rows
+editor-history-disable = disabling rows
 editor-history-edit-label = editing a label
 editor-history-edit-comment = editing a comment
 
@@ -96,8 +99,33 @@ editor-menu-edit-duplicate =
     .label = Duplicate
     .accesskey = L
 
+editor-menu-edit-selection =
+    .label = Selection
+
+editor-menu-edit-enabled-state =
+    .label = Enable/Disable
+
+editor-menu-edit-enable-selection =
+    .label = Enable Selection
+
+editor-menu-edit-disable-selection =
+    .label = Disable Selection
+
+editor-menu-edit-invert-enabled =
+    .label = Invert Selected States
+
+editor-menu-edit-enable-all =
+    .label = Enable All
+
+editor-menu-edit-disable-all =
+    .label = Disable All
+
+editor-menu-edit-toggle-enabled =
+    .label = Enable or Disable
+    .accesskey = E
+
 editor-menu-edit-filter =
-    .label = Filter Script Actions
+    .label = Filter Actions
     .accesskey = F
 
 editor-menu-edit-select-all =
@@ -154,9 +182,31 @@ editor-menu-window-toolbar =
     .label = Toolbar
     .accesskey = T
 
+editor-menu-window-actions =
+    .label = Actions
+    .accesskey = A
+
+editor-menu-window-parameters =
+    .label = Parameters
+    .accesskey = P
+
+editor-panel-detach = Detach
+editor-panel-dock = Dock
+editor-panel-close = Close
+
 editor-menu-help =
     .label = ?
     .accesskey = ?
+editor-menu-help-help =
+    .label = Help
+    .accesskey = H
+editor-menu-help-about =
+    .label = About…
+    .accesskey = A
+
+editor-about-title = About Actiona
+editor-about-tagline = Desktop automation since 2005
+editor-about-license = { $license } License
 
 editor-panel-actions = Actions
 editor-action-filter-placeholder = Filter actions…
@@ -238,6 +288,8 @@ editor-script-copy-contents = Copy contents
 editor-script-paste-before = Paste before
 editor-script-paste-branch = Paste into branch
 editor-script-paste-end = Paste at end
+editor-script-enable = Enable
+editor-script-disable = Disable
 editor-script-delete = Delete
 editor-script-expand = Expand
 editor-script-collapse = Collapse

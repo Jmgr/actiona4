@@ -101,7 +101,7 @@ mod tests {
 
     use super::{ActionRows, ClipboardCommand::*, HistoryEdit};
     use crate::{
-        script_panel::{sample::build_sample_tree, table::FilterScope},
+        script_panel::{EnabledCommand, sample::build_sample_tree, table::FilterScope},
         translations::Translations,
     };
 
@@ -153,10 +153,35 @@ mod tests {
     }
 
     #[test]
+    fn filtered_toggle_preserves_independent_settings_and_history() {
+        let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+        let (parent, child) = (rows.visible[0], rows.visible[2]);
+        rows.select(2, false, false);
+        rows.change_enabled(EnabledCommand::Toggle);
+        rows.select(0, false, false);
+        rows.change_enabled(EnabledCommand::Toggle);
+        assert_eq!(rows.tree.disabled_subtree_root(child), Some(parent));
+        rows.change_enabled(EnabledCommand::Toggle);
+        assert_eq!(rows.tree.disabled_subtree_root(child), Some(child));
+
+        let translations = Translations::load(Some("en-US")).unwrap();
+        rows.set_filter("click", FilterScope::Everything, &translations);
+        rows.select_all();
+        assert_eq!(rows.enable_target(), Some(true));
+        rows.change_enabled(EnabledCommand::Toggle);
+        assert_eq!(rows.tree.disabled_subtree_root(child), None);
+        assert!(rows.restore_history(false));
+        assert_eq!(rows.tree.disabled_subtree_root(child), Some(child));
+        assert!(rows.restore_history(true));
+        assert_eq!(rows.tree.disabled_subtree_root(child), None);
+    }
+
+    #[test]
     fn duplicate_preserves_sibling_groups_and_the_clipboard() {
         let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
         let (yes, click, scroll) = (rows.visible[1], rows.visible[2], rows.visible[5]);
         rows.select(2, false, false);
+        rows.change_enabled(EnabledCommand::Toggle);
         rows.run_clipboard(Copy).unwrap();
         let definition = rows.tree.definition(scroll).unwrap().unwrap();
         let sibling = rows.tree.append_new_action(definition, yes).unwrap();
@@ -168,6 +193,7 @@ mod tests {
         rows.run_clipboard(Duplicate).unwrap();
         let children = rows.tree.get_node(yes).unwrap().children();
         assert_eq!(children.len(), 7);
+        assert!(!rows.tree.get_node(children[2]).unwrap().is_enabled());
         assert_eq!(&children[..2], [click, sibling]);
         assert_eq!(
             rows.tree.node_by_label("click_target_copy"),
@@ -188,6 +214,13 @@ mod tests {
         rows.run_clipboard(Paste).unwrap();
         rows.run_clipboard(Paste).unwrap();
         assert_eq!(rows.visible.len(), original.len() + 2);
+        assert!(
+            !rows
+                .tree
+                .get_node(rows.visible[original.len()])
+                .unwrap()
+                .is_enabled()
+        );
         assert_eq!(
             rows.tree.node_by_label("click_target_copy_2"),
             Some(rows.visible[original.len()])

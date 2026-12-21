@@ -88,11 +88,27 @@ impl Runner<'_> {
         loop {
             let (node_id, node, post_run) = match next {
                 RunStep::Normal(node_id) => {
-                    self.context.prepare_action(node_id, self.tree)?;
                     let node = self
                         .tree
                         .get_node(node_id)
                         .map_err(|err| RunError::new(err).at_node(node_id))?;
+                    if !node.is_enabled() {
+                        // Sibling branches are alternative outcomes, never fallbacks.
+                        let skip = if node.is_branch() {
+                            self.tree
+                                .ancestors(node_id)
+                                .next()
+                                .expect("branch has an owner")
+                        } else {
+                            node_id
+                        };
+                        let Some(following) = self.next_sibling_or_branch_completion(skip) else {
+                            break;
+                        };
+                        next = following;
+                        continue;
+                    }
+                    self.context.prepare_action(node_id, self.tree)?;
                     let post_run = self
                         .run_node(node, NodeRun::Normal)
                         .await
@@ -146,7 +162,9 @@ impl Runner<'_> {
                     let branch = self
                         .find_branch(node_id, node, &branch_kind)
                         .map_err(|err| RunError::new(err).at_node(node_id))?;
-                    if branch_kind == BranchKind::Body {
+                    if branch_kind == BranchKind::Body
+                        && self.tree.get_node(branch).is_ok_and(Node::is_enabled)
+                    {
                         RunStep::body_enter(node_id, RunStep::normal(branch))
                     } else {
                         RunStep::normal(branch)
@@ -156,7 +174,7 @@ impl Runner<'_> {
                     let target = self.tree.node_by_label(&label).ok_or_else(|| {
                         RunError::new(RunErrorKind::LabelNotFound(label)).at_node(node_id)
                     })?;
-                    self.enter_body(target)
+                    self.enter_body(self.tree.disabled_subtree_root(target).unwrap_or(target))
                 }
                 PostRun::Stop => break,
                 PostRun::Exit => {
@@ -340,6 +358,9 @@ impl Runner<'_> {
                 let NodePayload::Static(Static::Branch(BranchKind::Body)) = node.payload() else {
                     return None;
                 };
+                if !node.is_enabled() {
+                    return None;
+                }
                 self.tree.ancestors(node_id).next()
             })
             .collect::<Vec<_>>();
@@ -505,18 +526,6 @@ mod tests {
         )
     }
 
-    fn wait_action(duration: Duration, timeout: Duration) -> ActionInstance {
-        ActionInstance::Wait(WithCommon {
-            common: CommonParameters {
-                timeout: Some(DurationValue::new(timeout)).into(),
-                ..Default::default()
-            },
-            action: Wait {
-                duration: Scriptable::new_static(duration).into(),
-            },
-        })
-    }
-
     fn wait_until_action(condition: &str, poll_interval: Duration) -> ActionInstance {
         ActionInstance::WaitUntil(
             WaitUntil {
@@ -677,6 +686,69 @@ mod tests {
         let visits = run_tree_and_collect_visits(tree).await.unwrap();
 
         assert_eq!(visits, ["first", "child"]);
+    }
+
+    #[tokio::test]
+    async fn disabled_nodes_skip_subtrees_and_alternate_branches() {
+        let mut tree = ActionTree::default();
+        let owner = tree
+            .append_action_instance(
+                test_action("owner", PostRun::Branch(BranchKind::True)),
+                tree.root(),
+            )
+            .unwrap();
+        for branch in tree.get_node(owner).unwrap().children().to_vec() {
+            tree.append_action_instance(test_action("unexpected", PostRun::Stop), branch)
+                .unwrap();
+        }
+        tree.set_node_enabled(tree.get_node(owner).unwrap().children()[0], false)
+            .unwrap();
+        let looping = tree
+            .append_action_instance(loop_action(), tree.root())
+            .unwrap();
+        let body = tree.get_node(looping).unwrap().children()[0];
+        tree.set_node_enabled(body, false).unwrap();
+        for _ in 0..2 {
+            let stop = tree
+                .append_action_instance(test_action("stop", PostRun::Stop), tree.root())
+                .unwrap();
+            tree.set_node_enabled(stop, false).unwrap();
+        }
+        tree.append_action_instance(test_action("after", PostRun::NextSibling), tree.root())
+            .unwrap();
+        assert_eq!(
+            run_tree_and_collect_visits(tree).await.unwrap(),
+            ["owner", "after"]
+        );
+    }
+
+    #[tokio::test]
+    async fn goto_skips_the_outermost_disabled_subtree() {
+        let mut tree = ActionTree::default();
+        tree.append_action_instance(
+            test_action("jump", PostRun::GotoLabel("inner".into())),
+            tree.root(),
+        )
+        .unwrap();
+        let owner = tree
+            .append_action_instance(loop_action(), tree.root())
+            .unwrap();
+        let body = tree.get_node(owner).unwrap().children()[0];
+        let inner = tree
+            .append_action_instance(test_action("inner", PostRun::Stop), body)
+            .unwrap();
+        tree.set_node_label(inner, "inner").unwrap();
+        tree.set_node_enabled(owner, false).unwrap();
+        tree.append_action_instance(test_action("after", PostRun::NextSibling), tree.root())
+            .unwrap();
+        let last = tree
+            .append_action_instance(test_action("last", PostRun::Stop), tree.root())
+            .unwrap();
+        tree.set_node_enabled(last, false).unwrap();
+        assert_eq!(
+            run_tree_and_collect_visits(tree).await.unwrap(),
+            ["jump", "after"]
+        );
     }
 
     #[tokio::test]
@@ -1449,10 +1521,7 @@ mod tests {
     async fn action_timeout_runs_timeout_branch() {
         let mut tree = ActionTree::default();
         let wait = tree
-            .append_action_instance(
-                wait_action(Duration::from_millis(60), Duration::from_millis(1)),
-                tree.root(),
-            )
+            .append_action_instance(expiring_wait(), tree.root())
             .unwrap();
         let timeout_branch = tree
             .get_node(wait)
@@ -1466,7 +1535,7 @@ mod tests {
                     NodePayload::Static(Static::Branch(BranchKind::Timeout))
                 )
             })
-            .expect("wait action should have a timeout branch");
+            .expect("Wait While should have a timeout branch");
         tree.append_action_instance(test_action("timeout", PostRun::Stop), timeout_branch)
             .unwrap();
         tree.append_action_instance(test_action("after", PostRun::Stop), tree.root())
@@ -1542,7 +1611,10 @@ mod tests {
     }
 
     fn expiring_wait() -> ActionInstance {
-        wait_action(Duration::from_secs(3), Duration::from_millis(1))
+        use action_definition::actions::WithCommonParameters as _;
+        let mut action = wait_while_action("true", Duration::from_secs(3));
+        action.set_timeout(Some(Duration::from_millis(1).into()));
+        action
     }
 
     #[tokio::test]
@@ -2014,18 +2086,7 @@ value
         )
         .unwrap();
         let timeout_wait = tree
-            .append_action_instance(
-                ActionInstance::Wait(WithCommon {
-                    common: CommonParameters {
-                        timeout: Some(DurationValue::new(Duration::from_millis(1))).into(),
-                        ..Default::default()
-                    },
-                    action: Wait {
-                        duration: Scriptable::new_script(r#""1 min""#).into(),
-                    },
-                }),
-                tree.root(),
-            )
+            .append_action_instance(expiring_wait(), tree.root())
             .unwrap();
         let timeout_branch = tree
             .get_node(timeout_wait)
@@ -2039,7 +2100,7 @@ value
                     NodePayload::Static(Static::Branch(BranchKind::Timeout))
                 )
             })
-            .expect("wait action should have a timeout branch");
+            .expect("Wait While should have a timeout branch");
         tree.append_action_instance(test_action("timeout", PostRun::default()), timeout_branch)
             .unwrap();
 
