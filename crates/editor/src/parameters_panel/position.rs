@@ -4,12 +4,13 @@ use gpui_kit::{
     InteractiveElement as _, MouseButton, ParentElement as _, SharedString, Styled as _, Window,
     base::input::{Backspace, Copy, Cut, Delete, InputEvent, InputState, SelectAll},
     component::{
-        ActiveTheme as _, Sizable as _,
-        input::{Input, InputGroup},
+        ActiveTheme as _, Disableable as _, Sizable as _,
+        input::{Input, InputGroup, InputGroupButton},
     },
     div,
     prelude::FluentBuilder as _,
 };
+use icons::common::IconType;
 use serde_json::{Value, json};
 
 use super::{
@@ -17,6 +18,7 @@ use super::{
     codec::Invalid,
     editor::{LineInput, ParameterEditor},
 };
+use crate::{action_icons::to_gpui_icon, editor::picker, translations::Translations};
 
 #[derive(Clone)]
 pub(super) struct PositionEditor {
@@ -87,6 +89,26 @@ impl PositionEditor {
             .detach();
         }
         editor
+    }
+
+    fn pick(
+        field: &mut Field,
+        event: &gpui_kit::MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Field>,
+    ) {
+        if field.scripting || field.data.disabled {
+            return;
+        }
+        let original = field.literal.clone();
+        let field = cx.weak_entity();
+        picker::pick(event, window, cx, move |point, window, cx| {
+            let _ = field.update(cx, |field, cx| {
+                if !field.scripting && field.literal == original {
+                    field.choose(json!(point), window, cx);
+                }
+            });
+        });
     }
 
     fn unlink(input: &LineInput, window: &mut Window, cx: &mut App) {
@@ -262,14 +284,34 @@ impl ParameterEditor for PositionEditor {
             .child(self.coordinate(&self.x, "X", field, cx).text_right())
             .child(":")
             .child(self.coordinate(&self.y, "Y", field, cx));
-        group.addon(
-            Field::value_addon()
-                .relative()
-                .when_some(placeholder, |addon, text| {
-                    addon.child(div().absolute().w_full().px_2().truncate().child(text))
-                })
-                .child(pair),
-        )
+        let wayland = picker::on_wayland(window);
+        let enabled = !wayland && !field.data.disabled && picker::is_available(cx);
+        let title = cx.global::<Translations>().text(if wayland {
+            "editor-param-pick-position-wayland"
+        } else {
+            "editor-param-pick-position"
+        });
+        let target = div()
+            .when(enabled, |button| {
+                button.capture_any_mouse_down(cx.listener(Self::pick))
+            })
+            .child(
+                InputGroupButton::new("pick-position")
+                    .icon(to_gpui_icon(IconType::Crosshair))
+                    .tooltip(title.clone())
+                    .accessibility_label(title)
+                    .disabled(!enabled),
+            );
+        group
+            .addon(
+                Field::value_addon()
+                    .relative()
+                    .when_some(placeholder, |addon, text| {
+                        addon.child(div().absolute().w_full().px_2().truncate().child(text))
+                    })
+                    .child(pair),
+            )
+            .addon(Field::end_addon("pick-position-addon").child(target))
     }
 
     fn reset(&mut self, value: Option<&Value>, _: SharedString, window: &mut Window, cx: &mut App) {

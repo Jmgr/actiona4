@@ -35,9 +35,8 @@ async fn load_rejects_an_unsupported_version_before_decoding_actions() {
         .set_document(&json!({"format_version": actual, "content": null}))
         .unwrap();
 
-    let (sender, _) = mpsc::unbounded_channel();
     assert!(matches!(
-        Script::load(&path, sender).await,
+        Script::load(&path, None).await,
         Err(Error::UnsupportedVersion { actual: found, expected: FORMAT_VERSION })
             if found == actual
     ));
@@ -73,8 +72,7 @@ fn create_script(path: &Path) -> Value {
 }
 
 async fn load_script(path: &Path) -> Script {
-    let (sender, _) = mpsc::unbounded_channel();
-    Script::load(path, sender).await.unwrap()
+    Script::load(path, None).await.unwrap()
 }
 
 fn read_document(path: &Path) -> Value {
@@ -115,7 +113,7 @@ async fn load_restores_actions_and_reports_progress() {
     let original = create_script(&path);
 
     let (sender, receiver) = mpsc::unbounded_channel();
-    let script = Script::load(&path, sender).await.unwrap();
+    let script = Script::load(&path, Some(sender)).await.unwrap();
 
     let saved = script.saved_file.as_ref().unwrap();
     assert_eq!(script.path(), Some(path.as_path()));
@@ -158,7 +156,7 @@ async fn load_rejects_missing_save_metadata() {
 
     let (sender, receiver) = mpsc::unbounded_channel();
     assert!(matches!(
-        Script::load(&path, sender).await,
+        Script::load(&path, Some(sender)).await,
         Err(Error::InvalidDocument(_))
     ));
     assert!(matches!(
@@ -447,4 +445,69 @@ async fn save_as_through_a_hard_link_updates_the_original_in_place() {
             .node_by_label("edited")
             .is_some()
     );
+}
+
+#[tokio::test]
+async fn snapshot_keeps_edits_and_reads_large_attachments_across_saves() {
+    use std::{io::Read as _, time::Instant};
+
+    const SIZE: u64 = 100 * 1024 * 1024;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("original.actiona");
+    let mut document = create_script(&path);
+    let database = Database::open_read_write(&path).unwrap();
+    let id = database
+        .write_attachment(io::repeat(42).take(SIZE), None::<&fn(u64)>)
+        .unwrap();
+    let hidden = database
+        .write_attachment(&b"unreferenced"[..], None::<&fn(u64)>)
+        .unwrap();
+    document["content"]["attachments"] = json!({
+        (id.to_string()): {"name": "large", "filename": null, "kind": "Raw"}
+    });
+    database.set_document(&document).unwrap();
+    drop(database);
+    let mut script = load_script(&path).await;
+    let mut edits = script.actions().clone();
+    append_labeled_action(&mut edits, "before run");
+    let expected = serde_json::to_value(&edits).unwrap();
+    let start = Instant::now();
+    let snapshot = script.execution_snapshot(edits).unwrap();
+    let (bytes, resources) = snapshot.encode().unwrap();
+    eprintln!(
+        "100 MiB snapshot: {} bytes in {:?}",
+        bytes.len(),
+        start.elapsed()
+    );
+    assert!(bytes.len() < 16 * 1024);
+    append_labeled_action(script.actions_mut(), "after run");
+    script
+        .save(save_metadata("saved"), mpsc::unbounded_channel().0)
+        .await
+        .unwrap();
+    let content = ScriptContent::decode_snapshot(&bytes).unwrap();
+    assert_eq!(serde_json::to_value(&content.actions).unwrap(), expected);
+    assert_eq!(content.attachments[&id].name, "large");
+    assert!(matches!(
+        resources.chunk(hidden, 0),
+        Err(Error::UnknownAttachment(_))
+    ));
+    assert_eq!(resources.chunk(id, 0).unwrap().unwrap()[0], 42);
+    // Unix allows replacing an open file. Windows may deny the rename until
+    // SQLite closes its handle.
+    #[cfg(unix)]
+    {
+        let replacement = directory.path().join("replacement.actiona");
+        create_script(&replacement);
+        fs::rename(replacement, &path).unwrap();
+    }
+    let mut length = 0;
+    for index in 0.. {
+        let Some(chunk) = resources.chunk(id, index).unwrap() else {
+            break;
+        };
+        assert!(chunk.iter().all(|byte| *byte == 42));
+        length += chunk.len() as u64;
+    }
+    assert_eq!(length, SIZE);
 }

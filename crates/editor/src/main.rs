@@ -5,6 +5,7 @@ use std::{cell::Cell, future::ready, rc::Rc};
 use actiona_common::sentry::setup_crash_reporting;
 use async_compat::Compat;
 use color_eyre::{Result, eyre::eyre};
+use execution::ExecutionManager;
 use file_format::Script;
 use futures::executor::block_on;
 use gpui_kit::{
@@ -37,6 +38,8 @@ mod settings;
 mod shortcuts;
 mod theme;
 mod translations;
+#[cfg(unix)]
+mod x11;
 
 #[allow(clippy::needless_raw_strings)]
 pub(crate) mod built_info {
@@ -46,7 +49,6 @@ pub(crate) mod built_info {
 #[cfg(target_os = "linux")]
 fn restore_x11_position(window: &Window, bounds: Bounds<Pixels>) -> Result<()> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt, EventMask, Gravity};
 
     let native_handle = HasWindowHandle::window_handle(window)
         .map_err(|err| eyre!("failed to get native window handle ({err})"))?;
@@ -55,35 +57,8 @@ fn restore_x11_position(window: &Window, bounds: Bounds<Pixels>) -> Result<()> {
         return Ok(());
     };
 
-    let (connection, _) = x11rb::connect(None)?;
-    let window_id = handle.window.get();
-    let root = connection.get_geometry(window_id)?.reply()?.root;
-    let message_type = connection
-        .intern_atom(false, b"_NET_MOVERESIZE_WINDOW")?
-        .reply()?
-        .atom;
-
     let origin = bounds.to_device_pixels(window.scale_factor()).origin;
-    // Bits 8 and 9 mark X and Y as present. Bit 12 identifies the application.
-    let flags = u32::from(Gravity::STATIC) | (1 << 8) | (1 << 9) | (1 << 12);
-    let data = [
-        flags,
-        origin.x.0.cast_unsigned(),
-        origin.y.0.cast_unsigned(),
-        0,
-        0,
-    ];
-
-    connection
-        .send_event(
-            false,
-            root,
-            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
-            ClientMessageEvent::new(32, window_id, message_type, data),
-        )?
-        .check()?;
-
-    Ok(())
+    x11::Window::connect(handle.window.get())?.move_to(origin.x.0, origin.y.0)
 }
 
 #[cfg(target_os = "linux")]
@@ -108,6 +83,7 @@ fn restore_window_position(window: &Window, input_bounds: Option<WindowBounds>) 
 fn run(
     cx: &mut App,
     output_state: Rc<Cell<Option<EditorState>>>,
+    shutdown: Rc<Cell<ExecutionManager>>,
     state: EditorState,
     settings_saver: EditorSettingsSaver,
 ) -> Result<()> {
@@ -139,6 +115,7 @@ fn run(
                 .detach();
 
             let editor = cx.new(|cx| Editor::new(window, cx, settings_saver, state, Script::new()));
+            editor.update(cx, |editor, cx| editor.start_interactive(window, cx));
             let close_editor = editor.clone();
             window.on_window_should_close(cx, move |window, cx| {
                 if !close_editor.update(cx, |editor, cx| editor.confirm_close(window, cx)) {
@@ -160,6 +137,7 @@ fn run(
 
     // App-wide quit can bypass the window's close callback.
     cx.on_app_quit(move |cx| {
+        shutdown.set(editor.update(cx, |editor, _| editor.take_manager()));
         if let Ok(state) = window.update(cx, |_, window, cx| {
             Editor::close_settings(&editor, window, cx);
             editor.update(cx, |editor, cx| editor.collect_state(window, cx))
@@ -187,6 +165,8 @@ fn main() -> Result<()> {
         .with(|settings| Translations::load(settings.language.as_deref()))?;
 
     let local_output_state = output_state.clone();
+    let shutdown = Rc::new(Cell::new(ExecutionManager::default()));
+    let on_quit = shutdown.clone();
     let settings_saver = EditorSettingsSaver::new(config.editor, config.common);
     let window_settings_saver = settings_saver.clone();
     application().with_assets(AllAssets).run(move |cx| {
@@ -197,7 +177,13 @@ fn main() -> Result<()> {
 
         cx.set_global(translations);
 
-        let result = run(cx, local_output_state, state, window_settings_saver);
+        let result = run(
+            cx,
+            local_output_state,
+            on_quit,
+            state,
+            window_settings_saver,
+        );
 
         if result.is_err() {
             cx.spawn(async |cx| cx.update(|app| app.quit())).detach();
@@ -208,6 +194,9 @@ fn main() -> Result<()> {
 
     startup_rx.try_recv()??;
     block_on(Compat::new(async {
+        // GPUI limits quit callbacks. Wait outside the event loop so a busy
+        // worker still gets its full graceful shutdown interval.
+        shutdown.take().shutdown().await;
         settings_saver.finish().await;
         if let Some(window_state) = output_state.take() {
             config.state.replace(window_state).await?;

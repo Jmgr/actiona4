@@ -13,7 +13,6 @@ categories.workspace = true
 default-run = "actiona-editor"
 
 [target.'cfg(unix)'.dependencies]
-raw-window-handle.workspace = true
 x11rb.workspace = true
 
 [package.metadata.actiona]
@@ -23,10 +22,14 @@ notification-aumid = "app.actiona.editor"
 name = "actiona-editor"
 path = "src/main.rs"
 
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
+
 [dependencies]
 action-definition = { path = "../action-definition" }
 common = { path = "../common" }
 config = { path = "../config" }
+execution = { path = "../execution" }
 file-format = { path = "../file-format" }
 types = { path = "../types" }
 updater = { path = "../updater" }
@@ -41,6 +44,7 @@ futures.workspace = true
 gpui-kit = { workspace = true, features = ["gpui-fast", "tree-sitter-typescript"] }
 humansize.workspace = true
 icons.workspace = true
+raw-window-handle.workspace = true
 regex.workspace = true
 same-file.workspace = true
 serde.workspace = true

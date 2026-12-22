@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use pixels::{Pixels, PixelsBuilder, SurfaceTexture, wgpu};
 use satint::SaturatingInto;
 use tokio::sync::oneshot;
+use tokio_util::task::TaskTracker;
 use types::{Point, Rect, point, rect, size};
 #[cfg(not(windows))]
 use winit::platform::x11::WindowAttributesExtX11;
@@ -22,8 +23,9 @@ use crate::cursor_tracker::{get_window_xid, spawn_cursor_tracker};
 use crate::{
     events::AppEvent,
     magnifier::{
-        MAGNIFIER_BOX_SIZE, MAGNIFIER_OFFSET, MagnifierPipeline, MagnifierRenderInput,
-        compute_magnifier_origin, create_magnifier_pipeline, update_magnifier_params,
+        DEFAULT_ZOOM, MAGNIFIER_BOX_SIZE, MAGNIFIER_OFFSET, MagnifierPipeline,
+        MagnifierRenderInput, compute_magnifier_origin, create_magnifier_pipeline,
+        update_magnifier_params,
     },
     screenshot::Screenshot,
     text::{draw_text, line_height},
@@ -36,7 +38,6 @@ const SELECTION_BORDER_COLOR: [u8; 4] = [255, 255, 255, 255];
 /// change, 255 = fully black). Applied as a per-channel multiplier; the alpha
 /// channel of the resulting overlay is left at fully opaque.
 const RECT_OVERLAY_DARKEN: u8 = 140;
-const DEFAULT_ZOOM: f32 = 10.0;
 
 #[allow(clippy::cast_possible_truncation)]
 fn saturating_f64_to_f32(value: f64) -> f32 {
@@ -47,6 +48,7 @@ fn saturating_f64_to_f32(value: f64) -> f32 {
 enum SelectionMode {
     Rect,
     Position,
+    Pick(Point),
 }
 
 enum SelectionResponse {
@@ -64,6 +66,8 @@ pub struct App {
     screenshot: Option<Screenshot>,
     #[cfg(not(windows))]
     proxy: EventLoopProxy<AppEvent>,
+    #[cfg(not(windows))]
+    tasks: TaskTracker,
     #[cfg(not(windows))]
     cursor_tracker_stop: Option<Arc<AtomicBool>>,
     window: Option<Arc<Window>>,
@@ -84,14 +88,16 @@ impl App {
             reason = "the non-Windows implementation clones the event-loop proxy"
         )
     )]
-    pub fn new(proxy: &EventLoopProxy<AppEvent>) -> Self {
+    pub fn new(proxy: &EventLoopProxy<AppEvent>, tasks: &TaskTracker) -> Self {
         #[cfg(windows)]
-        let _ = proxy;
+        let _ = (proxy, tasks);
         Self {
             active_selection: None,
             screenshot: None,
             #[cfg(not(windows))]
             proxy: proxy.clone(),
+            #[cfg(not(windows))]
+            tasks: tasks.clone(),
             #[cfg(not(windows))]
             cursor_tracker_stop: None,
             window: None,
@@ -140,7 +146,8 @@ impl App {
                     window_height,
                 );
             }
-            (Some(SelectionMode::Rect), None) | (Some(SelectionMode::Position), _) => {
+            (Some(SelectionMode::Rect), None)
+            | (Some(SelectionMode::Position | SelectionMode::Pick(_)), _) => {
                 draw_crosshair(
                     frame,
                     screenshot_rgba,
@@ -189,7 +196,7 @@ impl App {
                         screenshot.size.height.into_inner(),
                     )
                 });
-        let zoom = DEFAULT_ZOOM;
+        let zoom = f32::from(DEFAULT_ZOOM);
 
         let _ = pixels.render_with(|encoder, render_target, context| {
             context.scaling_renderer.render(encoder, render_target);
@@ -233,6 +240,11 @@ impl App {
 
             Ok(())
         });
+    }
+
+    fn move_cursor(&mut self, position: Point) {
+        self.current_cursor = local_position(position, self.desktop_origin);
+        self.request_redraw();
     }
 
     fn position_selection(&self, position: PhysicalPosition<f64>) -> Point {
@@ -289,6 +301,7 @@ impl App {
         event_loop: &ActiveEventLoop,
         screenshot: Screenshot,
         response: oneshot::Sender<Option<Point>>,
+        held: Option<Point>,
     ) {
         if self.active_selection.is_some() {
             let _ = response.send(None);
@@ -296,7 +309,7 @@ impl App {
         }
 
         self.active_selection = Some(ActiveSelection {
-            mode: SelectionMode::Position,
+            mode: held.map_or(SelectionMode::Position, SelectionMode::Pick),
             response: SelectionResponse::Position(response),
         });
         self.screenshot = Some(screenshot);
@@ -304,6 +317,7 @@ impl App {
     }
 
     fn finish_position_selection(&mut self, selection: Option<Point>) {
+        self.clear_selection_window();
         if let Some(active_selection) = self.active_selection.take() {
             match active_selection.response {
                 SelectionResponse::Position(response) => {
@@ -314,10 +328,10 @@ impl App {
                 }
             }
         }
-        self.clear_selection_window();
     }
 
     fn finish_rect_selection(&mut self, selection: Option<Rect>) {
+        self.clear_selection_window();
         if let Some(active_selection) = self.active_selection.take() {
             match active_selection.response {
                 SelectionResponse::Rect(response) => {
@@ -328,10 +342,10 @@ impl App {
                 }
             }
         }
-        self.clear_selection_window();
     }
 
     fn cancel_selection(&mut self) {
+        self.clear_selection_window();
         if let Some(active_selection) = self.active_selection.take() {
             match active_selection.response {
                 SelectionResponse::Rect(response) => {
@@ -342,7 +356,6 @@ impl App {
                 }
             }
         }
-        self.clear_selection_window();
     }
 
     fn clear_selection_window(&mut self) {
@@ -379,6 +392,9 @@ impl App {
 
         let (desktop_origin, desktop_size) = compute_desktop_bounds(event_loop);
         self.desktop_origin = desktop_origin;
+        if let Some(SelectionMode::Pick(initial)) = self.active_mode() {
+            self.move_cursor(initial);
+        }
 
         let window_attributes = Window::default_attributes()
             .with_position(desktop_origin)
@@ -434,9 +450,9 @@ impl App {
         {
             let stop = Arc::new(AtomicBool::new(false));
             spawn_cursor_tracker(
+                &self.tasks,
                 self.proxy.clone(),
                 window_xid,
-                self.desktop_origin,
                 Arc::clone(&stop),
             );
             self.cursor_tracker_stop = Some(stop);
@@ -462,25 +478,21 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::SelectPosition {
                 screenshot,
                 response,
-            } => self.start_position_selection(event_loop, screenshot, response),
+                held,
+            } => self.start_position_selection(event_loop, screenshot, response, held),
+            AppEvent::CursorMoved(position) => self.move_cursor(position),
+            AppEvent::PositionFinished(point) => {
+                if matches!(
+                    self.active_mode(),
+                    Some(SelectionMode::Pick(_) | SelectionMode::Position)
+                ) {
+                    self.finish_position_selection(point);
+                }
+            }
             AppEvent::Shutdown => {
                 self.cancel_selection();
                 event_loop.exit();
             }
-            #[cfg(not(windows))]
-            AppEvent::CursorMoved(position) => {
-                self.current_cursor = position;
-                self.request_redraw();
-            }
-            #[cfg(not(windows))]
-            AppEvent::Click(position)
-                if matches!(self.active_mode(), Some(SelectionMode::Position)) =>
-            {
-                let selection = self.position_selection(position);
-                self.finish_position_selection(Some(selection));
-            }
-            #[cfg(not(windows))]
-            AppEvent::Click(_) => {}
         }
     }
 
@@ -491,10 +503,19 @@ impl ApplicationHandler<AppEvent> for App {
     fn window_event(
         &mut self,
         _event_loop: &ActiveEventLoop,
-        _window_id: WindowId,
+        window_id: WindowId,
         event: WindowEvent,
     ) {
+        if self.window.as_ref().is_none_or(|w| w.id() != window_id) {
+            return;
+        }
         match event {
+            #[cfg(windows)]
+            WindowEvent::Focused(false)
+                if matches!(self.active_mode(), Some(SelectionMode::Pick(_))) =>
+            {
+                self.cancel_selection();
+            }
             WindowEvent::CloseRequested => self.cancel_selection(),
             WindowEvent::Moved(position) => {
                 self.desktop_origin = position;
@@ -552,6 +573,22 @@ fn draw_crosshair(
     frame[..copy_len].copy_from_slice(&screenshot_rgba[..copy_len]);
     frame[copy_len..].fill(0);
 
+    paint_crosshair(
+        frame,
+        window_width,
+        window_height,
+        cursor_position,
+        CROSSHAIR_COLOR,
+    );
+}
+
+pub fn paint_crosshair(
+    frame: &mut [u8],
+    window_width: u32,
+    window_height: u32,
+    cursor_position: PhysicalPosition<f64>,
+    color: [u8; 4],
+) {
     let cursor_x: u32 = cursor_position.x.saturating_into();
     let cursor_y: u32 = cursor_position.y.saturating_into();
     let stride = window_width as usize * 4;
@@ -562,7 +599,7 @@ fn draw_crosshair(
             if x_position.abs_diff(cursor_x) > CROSSHAIR_GAP {
                 let pixel_index = row_start + x_position as usize * 4;
                 if let Some(pixel) = frame.get_mut(pixel_index..pixel_index + 4) {
-                    pixel.copy_from_slice(&CROSSHAIR_COLOR);
+                    pixel.copy_from_slice(&color);
                 }
             }
         }
@@ -573,7 +610,7 @@ fn draw_crosshair(
         if y_position.abs_diff(cursor_y) > CROSSHAIR_GAP {
             let pixel_index = y_position as usize * stride + column_offset;
             if let Some(pixel) = frame.get_mut(pixel_index..pixel_index + 4) {
-                pixel.copy_from_slice(&CROSSHAIR_COLOR);
+                pixel.copy_from_slice(&color);
             }
         }
     }
@@ -763,6 +800,13 @@ fn build_rect_overlay(screenshot_rgba: &[u8], window_width: u32, window_height: 
     overlay
 }
 
+fn local_position(position: Point, origin: PhysicalPosition<i32>) -> PhysicalPosition<f64> {
+    PhysicalPosition::new(
+        f64::from(position.x) - f64::from(origin.x),
+        f64::from(position.y) - f64::from(origin.y),
+    )
+}
+
 fn compute_desktop_bounds(
     event_loop: &ActiveEventLoop,
 ) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
@@ -799,4 +843,22 @@ fn compute_desktop_bounds(
         PhysicalPosition::new(min_x, min_y),
         PhysicalSize::new((max_x - min_x) as u32, (max_y - min_y) as u32),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PhysicalPosition, local_position, point};
+
+    #[test]
+    fn cursor_is_relative_to_the_full_desktop_for_drawing() {
+        let origin = PhysicalPosition::new(-1920, -240);
+        assert_eq!(
+            local_position(point(-1600, -100), origin),
+            PhysicalPosition::new(320., 140.)
+        );
+        assert_eq!(
+            local_position(point(50, 30), origin),
+            PhysicalPosition::new(1970., 270.)
+        );
+    }
 }

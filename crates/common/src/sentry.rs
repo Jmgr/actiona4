@@ -24,12 +24,26 @@ const SENTRY_DSN: &str =
 pub const DISABLE_CRASH_REPORTING_ENV: &str = "ACTIONA_DISABLE_CRASH_REPORTING";
 
 pub struct CrashReportingGuard {
-    _sentry: Option<sentry::ClientInitGuard>,
+    sentry: Option<sentry::ClientInitGuard>,
+}
+
+impl CrashReportingGuard {
+    /// Update both the local scope and the separate minidump reporter's scope.
+    pub fn set_tag(&self, key: &str, value: &str) {
+        if self.sentry.is_none() {
+            return;
+        }
+
+        sentry::configure_scope(|scope| scope.set_tag(key, value));
+        sentry::with_integration(|minidump: &MinidumpIntegration, _| {
+            minidump.set_tag(key.to_owned(), Some(value.to_owned()));
+        });
+    }
 }
 
 pub fn setup_crash_reporting(app_name: &str) -> Result<CrashReportingGuard> {
     if env::var_os(DISABLE_CRASH_REPORTING_ENV).is_some() {
-        return Ok(CrashReportingGuard { _sentry: None });
+        return Ok(CrashReportingGuard { sentry: None });
     }
 
     let options = sentry::ClientOptions::new()
@@ -78,7 +92,7 @@ pub fn setup_crash_reporting(app_name: &str) -> Result<CrashReportingGuard> {
     install_abort_panic_metadata_hook();
 
     Ok(CrashReportingGuard {
-        _sentry: Some(client),
+        sentry: Some(client),
     })
 }
 

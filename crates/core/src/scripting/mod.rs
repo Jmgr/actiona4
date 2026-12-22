@@ -27,7 +27,7 @@ use rquickjs::{
 use tokio_util::sync::CancellationToken;
 use tracing::instrument;
 
-use crate::{error::CommonError, runtime::WithUserData, scripting::typescript::TsToJs};
+use crate::{error::CANCELLED_MARKER, runtime::WithUserData, scripting::typescript::TsToJs};
 
 pub mod callbacks;
 mod diagnostics;
@@ -84,6 +84,9 @@ impl Engine {
 
                     if let Ok(object) = reason.try_into_exception() {
                         let processed = Self::process_exception(&object, sourcemaps_clone.as_ref());
+                        if processed.cancelled {
+                            return;
+                        }
                         let mut unhandled_exceptions_clone = unhandled_exceptions_clone.lock();
                         unhandled_exceptions_clone.push((processed.message, processed.stack));
                     }
@@ -334,7 +337,10 @@ impl Engine {
         let raw_message = exception.message().unwrap_or_default();
         // QuickJS throws an uncatchable "InternalError: interrupted" when the runtime's
         // interrupt handler fires, which only happens after cancellation.
-        let cancelled = raw_message == CommonError::Cancelled.to_string()
+        let cancelled = exception
+            .as_object()
+            .get::<_, bool>(CANCELLED_MARKER)
+            .unwrap_or(false)
             || (name == "InternalError" && raw_message == "interrupted");
         let message = format!("{name}: {raw_message}");
         let stack = exception.stack().unwrap_or_default();
@@ -395,10 +401,15 @@ impl Engine {
         }
     }
 
-    /// Retrieves and formats a pending JavaScript exception before QuickJS can overwrite it.
-    pub(crate) fn process_js_error(&self, ctx: &Ctx<'_>, error: rquickjs::Error) -> ScriptError {
+    /// Consume the pending exception even when the callback was cancelled.
+    pub(crate) fn callback_failure(
+        &self,
+        ctx: &Ctx<'_>,
+        error: rquickjs::Error,
+    ) -> Option<ScriptError> {
         let error = CaughtError::from_error(ctx, error);
-        Self::process_caught_error(error, self.sourcemaps.as_ref())
+        let error = Self::process_caught_error(error, self.sourcemaps.as_ref());
+        (!error.is_cancelled()).then_some(error)
     }
 
     /// Sets (or clears) a scoped cancellation token on the JS context.
@@ -1200,6 +1211,28 @@ await fail();
     }
 
     #[tokio::test]
+    async fn callback_cancellation_is_silent_but_same_named_failure_is_reported() {
+        use color_eyre::eyre::eyre;
+
+        use crate::error::CommonError;
+
+        let engine = Engine::new().await.unwrap();
+        engine
+            .with(|ctx| {
+                let cancelled = eyre!(CommonError::Cancelled).wrap_err("waiting for input");
+                let error = Err::<(), _>(cancelled).into_js_result(&ctx).unwrap_err();
+                assert!(engine.callback_failure(&ctx, error).is_none());
+                let error = ctx
+                    .eval::<(), _>("throw new Error('Cancelled')")
+                    .unwrap_err();
+                assert!(engine.callback_failure(&ctx, error).is_some());
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
     async fn callback_error_processing_retrieves_pending_exception() {
         let engine = Engine::new().await.unwrap();
         let error_processor = engine.clone();
@@ -1211,7 +1244,10 @@ await fail();
                         "function callback() { return missingCallbackValue; } callback();",
                     )
                     .unwrap_err();
-                Ok(error_processor.process_js_error(&ctx, error).to_string())
+                Ok(error_processor
+                    .callback_failure(&ctx, error)
+                    .unwrap()
+                    .to_string())
             })
             .await
             .unwrap();

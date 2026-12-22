@@ -1,0 +1,758 @@
+#[cfg(test)]
+mod tests {
+    use std::{
+        fs,
+        path::Path,
+        process::{Output, Stdio},
+        time::Duration,
+    };
+
+    use action_definition::{
+        actions::{
+            ActionInstance,
+            flow::{Exit, Loop, Stop},
+            system::code::Code,
+        },
+        parameters::source_code::SourceCode,
+        tree::ActionTree,
+    };
+    use actiona_common::sentry::DISABLE_CRASH_REPORTING_ENV;
+    use execution::{
+        DocumentId, Event, EventReply, ExecutionId, ExecutionManager, Input, InteractiveRequest,
+        InteractiveResult, InteractiveState, Outcome, PROTOCOL_VERSION, Phase, RPC_TIMEOUT, Reply,
+        Request, Worker, WorkerProcess, WorkerRole,
+    };
+    use extension::IpcHost;
+    use file_format::{Script, script::Metadata};
+    use tokio::{
+        io::{AsyncBufReadExt as _, BufReader, Lines},
+        process::{ChildStdout, Command},
+        sync::{mpsc, oneshot, watch},
+        time::{sleep, timeout},
+    };
+    use tokio_util::task::TaskTracker;
+
+    const WAIT: Duration = Duration::from_secs(20);
+
+    fn command() -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_actiona-run"));
+        command
+            .args(["--update-check", "false"])
+            .env(DISABLE_CRASH_REPORTING_ENV, "1")
+            .stdin(Stdio::null())
+            .kill_on_drop(true);
+        command
+    }
+
+    fn code(source: &str) -> ActionInstance {
+        ActionInstance::Code(Code::new(SourceCode::new(source)).into())
+    }
+
+    async fn save(path: &Path, mut script: Script) {
+        let metadata = Metadata {
+            program: "test".into(),
+            version: "1".into(),
+            environment: updater::collect_environment(),
+            monitors: vec![],
+        };
+        script
+            .save_as(path, false, metadata, mpsc::unbounded_channel().0)
+            .await
+            .unwrap();
+    }
+
+    async fn run(cwd: &Path, path: &Path, explicit: bool) -> Output {
+        let mut cmd = command();
+        if explicit {
+            cmd.arg("run");
+        }
+        timeout(
+            WAIT,
+            cmd.current_dir(cwd)
+                .args(["--no-tray", "--no-stop-hotkey"])
+                .arg(path)
+                .output(),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    }
+
+    async fn worker_script(
+        directory: &Path,
+        source: &str,
+    ) -> (WorkerProcess, oneshot::Receiver<()>) {
+        let path = directory.join("worker.actiona");
+        let mut script = Script::new();
+        let tree = script.actions_mut();
+        tree.append_action_instance(code(source), tree.root())
+            .unwrap();
+        save(&path, script).await;
+        WorkerProcess::spawn(
+            Path::new(env!("CARGO_BIN_EXE_actiona-run")),
+            &path,
+            &TaskTracker::new(),
+        )
+        .await
+        .unwrap()
+    }
+
+    async fn ready_pid(state: &mut watch::Receiver<InteractiveState>) -> u32 {
+        let ready = timeout(
+            WAIT,
+            state.wait_for(|s| matches!(s, InteractiveState::Ready { .. })),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let InteractiveState::Ready { pid, .. } = *ready else {
+            unreachable!()
+        };
+        pid
+    }
+
+    async fn query_position(manager: &ExecutionManager) {
+        let task = manager.submit(InteractiveRequest::CursorPosition).unwrap();
+        let result = timeout(WAIT, task.wait()).await.unwrap().unwrap();
+        assert!(
+            matches!(result, InteractiveResult::CursorPosition(_)),
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn interactive_worker_reuses_one_process_alongside_script_execution() {
+        let mut manager = ExecutionManager::default();
+        let runner = Path::new(env!("CARGO_BIN_EXE_actiona-run"));
+        let mut state = manager.start_interactive(runner.into()).unwrap();
+        let pid = ready_pid(&mut state).await;
+        assert!(!manager.is_active());
+        let pending = manager.submit(InteractiveRequest::CursorPosition).unwrap();
+        assert!(matches!(*state.borrow(), InteractiveState::Busy {id,..} if id == pending.id));
+        assert!(manager.submit(InteractiveRequest::CursorPosition).is_err());
+        pending.cancel();
+        assert_eq!(
+            timeout(WAIT, pending.wait()).await.unwrap().unwrap(),
+            InteractiveResult::Cancelled
+        );
+        query_position(&manager).await;
+        assert_eq!(ready_pid(&mut state).await, pid);
+
+        let mut script = Script::new();
+        let tree = script.actions_mut();
+        tree.append_action_instance(code("while (true) {}"), tree.root())
+            .unwrap();
+        let snapshot = script.execution_snapshot(script.actions().clone()).unwrap();
+        let mut run = manager
+            .start(runner.into(), DocumentId::default(), 0, snapshot)
+            .unwrap();
+        timeout(WAIT, run.wait_for(|s| matches!(s.phase, Phase::Running)))
+            .await
+            .unwrap()
+            .unwrap();
+        query_position(&manager).await;
+        manager.stop();
+        timeout(WAIT, run.wait_for(|s| s.phase.is_terminal()))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            run.borrow().phase,
+            Phase::Finished(Outcome::Cancelled)
+        ));
+        query_position(&manager).await;
+        assert_eq!(ready_pid(&mut state).await, pid);
+        timeout(WAIT, manager.shutdown()).await.unwrap();
+        assert_eq!(*state.borrow(), InteractiveState::Stopped);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "requires bare Xvfb without a window manager, xdotool and a built extension-selection"]
+    async fn position_picker_tracks_the_original_press_and_releases_capture() {
+        use std::iter::repeat_n;
+
+        async fn input(args: &[&str]) {
+            assert!(
+                Command::new("xdotool")
+                    .args(args)
+                    .status()
+                    .await
+                    .unwrap()
+                    .success()
+            );
+        }
+
+        async fn overlay_visible() -> bool {
+            Command::new("xdotool")
+                .args(["search", "--onlyvisible", "--name", "^Select$"])
+                .output()
+                .await
+                .unwrap()
+                .status
+                .success()
+        }
+
+        let mut manager = ExecutionManager::default();
+        let runner = Path::new(env!("CARGO_BIN_EXE_actiona-run"));
+        let mut state = manager.start_interactive(runner.into()).unwrap();
+        timeout(
+            WAIT,
+            state.wait_for(|s| matches!(s, InteractiveState::Ready { picker: true, .. })),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let pid = ready_pid(&mut state).await;
+        // Already released while the editor was handing off to the worker.
+        input(&["mousemove", "53", "97", "click", "1"]).await;
+        let quick = manager.submit(InteractiveRequest::PickPosition).unwrap();
+        assert!(
+            matches!(timeout(WAIT, quick.wait()).await.unwrap().unwrap(),
+            InteractiveResult::CursorPosition(p) if p.x == 53 && p.y == 97)
+        );
+
+        // Exercise repeated grabs and lens teardown in the same live worker.
+        for action in ["cancel", "escape"]
+            .into_iter()
+            .chain(repeat_n("release", 32))
+            .chain(["shutdown"])
+        {
+            input(&["mousedown", "1"]).await;
+            let pick = manager.submit(InteractiveRequest::PickPosition).unwrap();
+            timeout(WAIT, async {
+                while !overlay_visible().await {
+                    sleep(Duration::from_millis(30)).await;
+                }
+            })
+            .await
+            .unwrap();
+            input(&["mousemove", "343", "151", "click", "3"]).await;
+            assert!(overlay_visible().await);
+            match action {
+                "cancel" => pick.cancel(),
+                "escape" => input(&["key", "Escape"]).await,
+                "release" => input(&["mouseup", "1", "mousemove", "500", "500"]).await,
+                _ => {
+                    timeout(WAIT, manager.shutdown()).await.unwrap();
+                    input(&["mouseup", "1"]).await;
+                    assert!(!overlay_visible().await);
+                    break;
+                }
+            }
+            let result = timeout(WAIT, pick.wait()).await.unwrap().unwrap();
+            input(&["mouseup", "1"]).await;
+            if action == "release" {
+                assert!(
+                    matches!(result, InteractiveResult::CursorPosition(p) if p.x == 343 && p.y == 151)
+                );
+            } else {
+                assert_eq!(result, InteractiveResult::Cancelled);
+            }
+            assert!(!overlay_visible().await);
+            assert_eq!(ready_pid(&mut state).await, pid);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn interactive_worker_recovers_after_startup_failure_and_crash_without_replay() {
+        use std::os::unix::fs::symlink;
+
+        let mut manager = ExecutionManager::default();
+        let directory = tempfile::tempdir().unwrap();
+        let runner = directory.path().join("actiona-run");
+        let mut state = manager.start_interactive(runner.clone()).unwrap();
+        timeout(
+            WAIT,
+            state.wait_for(|s| matches!(s, InteractiveState::Restarting(_))),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        symlink(env!("CARGO_BIN_EXE_actiona-run"), &runner).unwrap();
+        let first = ready_pid(&mut state).await;
+        let pending = manager.submit(InteractiveRequest::CursorPosition).unwrap();
+        // SAFETY: this PID belongs to the ready worker. The current-thread test
+        // has not yielded to dispatch the request or reap the process yet.
+        let killed = unsafe { libc::kill(i32::try_from(first).unwrap(), libc::SIGKILL) };
+        assert_eq!(killed, 0);
+        assert!(timeout(WAIT, pending.wait()).await.unwrap().is_err());
+        timeout(
+            WAIT,
+            state.wait_for(|s| matches!(s, InteractiveState::Restarting(_))),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let second = ready_pid(&mut state).await;
+        assert_ne!(first, second);
+        query_position(&manager).await;
+        timeout(WAIT, manager.shutdown()).await.unwrap();
+        // SAFETY: signal zero only checks whether the former worker still exists.
+        let status = unsafe { libc::kill(i32::try_from(second).unwrap(), 0) };
+        assert_eq!(status, -1);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "injects an emergency shortcut, run under a dedicated Xvfb display with xdotool"]
+    async fn interactive_hotkey_stops_only_the_request_and_broadcasts_to_scripts() {
+        use actiona_core::runtime::{
+            ExtensionDiscovery, Runtime, RuntimeOptions, RuntimePlatformSetup,
+            hotkey::DEFAULT_STOP_HOTKEY,
+        };
+        use tokio_util::sync::CancellationToken;
+
+        let options = RuntimeOptions {
+            show_tray_icon: false,
+            discover_extensions: ExtensionDiscovery::None,
+            defer_stop_hotkey: true,
+            stop_hotkey: Some(DEFAULT_STOP_HOTKEY.parse().unwrap()),
+            ..Default::default()
+        };
+        let platform = RuntimePlatformSetup::new(false).unwrap();
+        Runtime::run(
+            platform,
+            async |runtime, _| {
+                for _ in 0..2 {
+                    let directory = tempfile::tempdir()?;
+                    let target = CancellationToken::new();
+                    runtime.set_request_hotkey(Some(target.clone())).await?;
+                    let (script, started) =
+                        worker_script(directory.path(), "while (true) {}").await;
+                    timeout(WAIT, started).await??;
+                    assert!(!target.is_cancelled());
+                    assert!(
+                        Command::new("xdotool")
+                            .args(["key", "ctrl+alt+shift+q"])
+                            .status()
+                            .await?
+                            .success()
+                    );
+                    timeout(WAIT, target.cancelled()).await?;
+                    runtime.set_request_hotkey(None).await?;
+                    assert!(matches!(
+                        timeout(WAIT, script.wait()).await??,
+                        Outcome::Cancelled
+                    ));
+                    assert!(!runtime.cancellation_token().is_cancelled());
+                }
+                Ok(())
+            },
+            options,
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn manager_runs_unsaved_edits_and_keeps_the_slot_through_shutdown() {
+        let mut manager = ExecutionManager::default();
+        let runner = Path::new(env!("CARGO_BIN_EXE_actiona-run"));
+        let document = DocumentId::default();
+        let mut script = Script::new();
+        let tree = script.actions_mut();
+        tree.append_action_instance(code("while (true) {}"), tree.root())
+            .unwrap();
+        let snapshot = || script.execution_snapshot(script.actions().clone()).unwrap();
+        let mut first = manager
+            .start(runner.into(), document, 7, snapshot())
+            .unwrap();
+        let id = first.borrow().id;
+        assert!(
+            manager
+                .start(runner.into(), document, 7, snapshot())
+                .is_err()
+        );
+        let running = timeout(
+            WAIT,
+            first.wait_for(|state| !matches!(state.phase, Phase::Starting)),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .clone();
+        assert!(matches!(running.phase, Phase::Running), "{running:?}");
+        assert_eq!((running.document, running.revision), (document, 7));
+        *script.actions_mut() = ActionTree::default();
+        manager.stop();
+        assert!(manager.is_active());
+        timeout(WAIT, manager.shutdown()).await.unwrap();
+        assert!(!manager.is_active());
+        assert!(matches!(
+            first.borrow().phase,
+            Phase::Finished(Outcome::Cancelled)
+        ));
+        let next = script.execution_snapshot(script.actions().clone()).unwrap();
+        let mut second = manager.start(runner.into(), document, 8, next).unwrap();
+        assert_ne!(second.borrow().id, id);
+        let done = timeout(WAIT, second.wait_for(|state| state.phase.is_terminal()))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(done.phase, Phase::Finished(Outcome::Succeeded)),
+            "{done:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn manager_executes_the_captured_revision_of_a_modified_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("saved.actiona");
+        save(&path, Script::new()).await;
+        let script = Script::load(&path, None).await.unwrap();
+        let mut tree = script.actions().clone();
+        tree.append_action_instance(code("throw new Error('captured revision');"), tree.root())
+            .unwrap();
+        let mut manager = ExecutionManager::default();
+        let mut state = manager
+            .start(
+                env!("CARGO_BIN_EXE_actiona-run").into(),
+                DocumentId::default(),
+                1,
+                script.execution_snapshot(tree).unwrap(),
+            )
+            .unwrap();
+        fs::remove_file(path).unwrap();
+        let done = timeout(WAIT, state.wait_for(|state| state.phase.is_terminal()))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(&done.phase, Phase::Finished(Outcome::ScriptFailed(error)) if error.contains("captured revision")),
+            "{done:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn worker_reports_completion_and_failure_separately_from_start() {
+        for success in [true, false] {
+            let directory = tempfile::tempdir().unwrap();
+            let source = if success {
+                "ActionResult.nextSibling();"
+            } else {
+                "throw new Error('worker script error');"
+            };
+            let (worker, started) = worker_script(directory.path(), source).await;
+            timeout(WAIT, started).await.unwrap().unwrap();
+            let outcome = timeout(WAIT, worker.wait()).await.unwrap().unwrap();
+            if success {
+                assert!(matches!(outcome, Outcome::Succeeded), "{outcome:?}");
+            } else {
+                assert!(
+                    matches!(&outcome,Outcome::ScriptFailed(message) if message.contains("worker script error")),
+                    "{outcome:?}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_operations_reject_their_tasks_without_logging_errors() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cancel.actiona");
+        let mut script = Script::new();
+        let tree = script.actions_mut();
+        let source = r#"
+            for (const task of [sleep("30s"), mouse.waitForMovement(), mouse.waitForScroll(),
+                    mouse.waitForButton(), mouse.measureSpeed({ duration: "30s" })]) {
+                task.cancel();
+                try {
+                    await task;
+                    throw new Error("expected cancellation");
+                } catch (error) {
+                    if (error.message !== "Cancelled") throw error;
+                }
+            }
+        "#;
+        tree.append_action_instance(code(source), tree.root())
+            .unwrap();
+        save(&path, script).await;
+        let output = timeout(
+            WAIT,
+            command()
+                .env("RUST_LOG", "error")
+                .args(["--no-tray", "--no-stop-hotkey"])
+                .arg(path)
+                .output(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        assert!(!stderr.contains("Cancelled"), "{stderr}");
+    }
+
+    #[tokio::test]
+    async fn worker_distinguishes_task_cancellation_from_a_script_error_named_cancelled() {
+        for (source, cancelled) in [
+            ("const t = sleep(30000); t.cancel(); await t;", true),
+            (
+                "const t = mouse.waitForMovement(); t.cancel(); await t;",
+                true,
+            ),
+            ("throw new Error('Cancelled');", false),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let (worker, started) = worker_script(directory.path(), source).await;
+            timeout(WAIT, started).await.unwrap().unwrap();
+            let outcome = timeout(WAIT, worker.wait()).await.unwrap().unwrap();
+            if cancelled {
+                assert!(matches!(outcome, Outcome::Cancelled), "{outcome:?}");
+            } else {
+                assert!(
+                    matches!(&outcome, Outcome::ScriptFailed(message) if message.contains("Cancelled")),
+                    "{outcome:?}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_background_task_does_not_fail_the_script() {
+        let directory = tempfile::tempdir().unwrap();
+        let (worker, started) =
+            worker_script(directory.path(), "sleep(30000).cancel(); await sleep(10);").await;
+        timeout(WAIT, started).await.unwrap().unwrap();
+        let outcome = timeout(WAIT, worker.wait()).await.unwrap().unwrap();
+        assert!(matches!(outcome, Outcome::Succeeded), "{outcome:?}");
+    }
+
+    #[tokio::test]
+    async fn worker_cancels_before_ready_without_dispatch() {
+        let directory = tempfile::tempdir().unwrap();
+        let (worker, started) =
+            worker_script(directory.path(), "throw new Error('must not run');").await;
+        worker.stop();
+        let outcome = timeout(WAIT, worker.wait()).await.unwrap().unwrap();
+        assert!(matches!(outcome, Outcome::Cancelled), "{outcome:?}");
+        assert!(started.await.is_err());
+    }
+
+    #[tokio::test]
+    async fn worker_interrupts_busy_javascript_without_forced_termination() {
+        let directory = tempfile::tempdir().unwrap();
+        let (worker, started) = worker_script(directory.path(), "while (true) {}").await;
+        timeout(WAIT, started).await.unwrap().unwrap();
+        sleep(Duration::from_millis(150)).await;
+        worker.stop();
+        let outcome = timeout(WAIT, worker.wait()).await.unwrap().unwrap();
+        assert!(matches!(outcome, Outcome::Cancelled), "{outcome:?}");
+    }
+
+    #[tokio::test]
+    async fn worker_rejects_duplicate_execution_and_stops_on_host_disconnect() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("busy.actiona");
+        let mut script = Script::new();
+        let tree = script.actions_mut();
+        tree.append_action_instance(code("while (true) {}"), tree.root())
+            .unwrap();
+        save(&path, script).await;
+
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let host = IpcHost::<Worker>::with_handler(RPC_TIMEOUT, move |event| {
+            tx.send(event).unwrap();
+            async { Some(Ok(EventReply::Ack)) }
+        })
+        .await
+        .unwrap();
+        let mut child = command()
+            .arg("editor-worker")
+            .arg(host.key().to_string())
+            .spawn()
+            .unwrap();
+        assert!(matches!(
+            timeout(WAIT, rx.recv()).await.unwrap(),
+            Some(Event::Ready(PROTOCOL_VERSION, WorkerRole::Execution))
+        ));
+        let id = ExecutionId::default();
+        let request = Request::Execute(id, Input::File(path));
+        assert!(
+            matches!(host.send(request.clone()).await.unwrap(),Ok(Reply::Accepted(other)) if other == id)
+        );
+        assert!(
+            matches!(timeout(WAIT, rx.recv()).await.unwrap(),Some(Event::Started(other)) if other == id)
+        );
+        assert!(host.send(request).await.unwrap().is_err());
+        assert!(
+            host.send(Request::Stop(ExecutionId::default()))
+                .await
+                .unwrap()
+                .is_err()
+        );
+        drop(host);
+        let status = timeout(WAIT, child.wait()).await.unwrap().unwrap();
+        assert!(status.success(), "{status}");
+    }
+
+    #[tokio::test]
+    async fn worker_reports_load_failure_without_starting() {
+        let directory = tempfile::tempdir().unwrap();
+        let missing = directory.path().join("missing.actiona");
+        let (worker, started) = WorkerProcess::spawn(
+            Path::new(env!("CARGO_BIN_EXE_actiona-run")),
+            &missing,
+            &TaskTracker::new(),
+        )
+        .await
+        .unwrap();
+        let outcome = timeout(WAIT, worker.wait()).await.unwrap().unwrap();
+        assert!(matches!(outcome, Outcome::ScriptFailed(_)), "{outcome:?}");
+        assert!(started.await.is_err());
+    }
+
+    #[tokio::test]
+    async fn implicit_run_uses_the_callers_directory_and_skips_disabled_subtrees() {
+        let directory = tempfile::tempdir().unwrap();
+        let relative = Path::new("scripts/script.ACTIONA");
+        let path = directory.path().join(relative);
+        fs::create_dir(directory.path().join("scripts")).unwrap();
+        let mut script = Script::new();
+        let tree = script.actions_mut();
+        let parent = tree
+            .append_action_instance(ActionInstance::Loop(Loop::default().into()), tree.root())
+            .unwrap();
+        let body = tree.get_node(parent).unwrap().children()[0];
+        tree.append_action_instance(code("throw new Error('disabled');"), body)
+            .unwrap();
+        tree.set_node_enabled(parent, false).unwrap();
+        for action in [
+            code("await File.writeText('result.txt','saved');"),
+            ActionInstance::Stop(Stop::default().into()),
+            code("throw new Error('after stop');"),
+        ] {
+            tree.append_action_instance(action, tree.root()).unwrap();
+        }
+        save(&path, script).await;
+        let before = fs::read(&path).unwrap();
+        let output = run(directory.path(), relative, false).await;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(directory.path().join("result.txt")).unwrap(),
+            "saved"
+        );
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(!path.with_file_name("result.txt").exists());
+        assert!(!path.with_file_name("index.d.ts").exists());
+        assert!(!directory.path().join("index.d.ts").exists());
+    }
+
+    #[tokio::test]
+    async fn explicit_run_exits_without_waiting_for_background_work() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("script.actiona");
+        let mut script = Script::new();
+        let tree = script.actions_mut();
+        for action in [
+            code("app.waitAtEnd = true; ActionResult.nextSibling();"),
+            ActionInstance::Exit(Exit::default().into()),
+            code("throw new Error('after exit');"),
+        ] {
+            tree.append_action_instance(action, tree.root()).unwrap();
+        }
+        save(&path, script).await;
+        let output = run(directory.path(), &path, true).await;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[tokio::test]
+    async fn reports_action_and_document_errors() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("script.actiona");
+        let mut script = Script::new();
+        let tree = script.actions_mut();
+        let id = tree
+            .append_action_instance(code("throw new Error('test failure');"), tree.root())
+            .unwrap();
+        save(&path, script).await;
+        let output = run(directory.path(), &path, true).await;
+        assert_eq!(output.status.code(), Some(1));
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("test failure") && error.contains(&format!("{id:?}")),
+            "{error}"
+        );
+        fs::write(&path, "not a script").unwrap();
+        let output = run(directory.path(), &path, false).await;
+        assert_eq!(output.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("loading Actiona script"));
+    }
+
+    async fn wait_for(lines: &mut Lines<BufReader<ChildStdout>>, marker: &str) {
+        timeout(WAIT, async {
+            while let Some(line) = lines.next_line().await.unwrap() {
+                if line.contains(marker) {
+                    return;
+                }
+            }
+            panic!("runner exited before printing {marker}");
+        })
+        .await
+        .expect("timed out waiting for runner");
+    }
+
+    #[tokio::test]
+    async fn watch_reloads_a_replaced_actiona_script() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("script.actiona");
+        let mut script = Script::new();
+        let tree = script.actions_mut();
+        tree.append_action_instance(code("println('first run'); while(true) {}"), tree.root())
+            .unwrap();
+        save(&path, script).await;
+        let mut child = command()
+            .args(["run", "--watch", "--no-tray", "--no-stop-hotkey"])
+            .arg(&path)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        wait_for(&mut lines, "first run").await;
+        let mut next = Script::new();
+        let tree = next.actions_mut();
+        tree.append_action_instance(code("println('second run');"), tree.root())
+            .unwrap();
+        let replacement = directory.path().join("replacement.actiona");
+        save(&replacement, next).await;
+        fs::rename(replacement, path).unwrap();
+        wait_for(&mut lines, "second run").await;
+        child.kill().await.unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn ctrl_c_interrupts_an_actiona_script() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("script.actiona");
+        let mut script = Script::new();
+        let tree = script.actions_mut();
+        tree.append_action_instance(code("println('ready'); while(true) {}"), tree.root())
+            .unwrap();
+        save(&path, script).await;
+        let mut child = command()
+            .args(["--no-tray", "--no-stop-hotkey"])
+            .arg(path)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        wait_for(&mut lines, "ready").await;
+        let pid = i32::try_from(child.id().unwrap()).unwrap();
+        // SAFETY: this PID belongs to the unreaped child started above.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
+        let status = timeout(WAIT, child.wait()).await.unwrap().unwrap();
+        assert_eq!(status.code(), Some(i32::from(run::CANCELLED_EXIT_CODE)));
+    }
+}

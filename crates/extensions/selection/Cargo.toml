@@ -18,6 +18,9 @@ x11rb.workspace = true
 name = "extension-selection"
 path = "src/main.rs"
 
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
 [dependencies]
 common = { path = "../../common" }
 extension = { path = "../../extension" }
@@ -26,10 +29,12 @@ types = { path = "../../types" }
 
 bytemuck = { workspace = true, features = ["derive"] }
 color-eyre.workspace = true
+parking_lot.workspace = true
 pixels.workspace = true
 satint.workspace = true
-tokio = { workspace = true, features = ["rt", "macros"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 tokio-util.workspace = true
+uuid.workspace = true
 winit = { workspace = true, features = ["x11", "rwh_06"] }
 
 [build-dependencies]

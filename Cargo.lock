@@ -2691,6 +2691,7 @@ dependencies = [
  "convert_case 0.12.0",
  "display-info",
  "embed-resource",
+ "execution",
  "file-format 0.4.0",
  "fluent",
  "fluent-langneg",
@@ -2711,6 +2712,7 @@ dependencies = [
  "unic-langid",
  "updater",
  "versions",
+ "windows 0.62.2",
  "x11rb 0.14.0",
 ]
 
@@ -2979,6 +2981,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "execution"
+version = "0.4.0"
+dependencies = [
+ "color-eyre",
+ "extension",
+ "file-format 0.4.0",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "types",
+ "uuid",
+]
+
+[[package]]
 name = "exr"
 version = "1.74.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3058,12 +3077,15 @@ dependencies = [
  "common",
  "embed-resource",
  "extension",
+ "parking_lot 0.13.0",
  "pixels",
  "satint",
  "screenshot",
  "tokio",
  "tokio-util",
  "types",
+ "uuid",
+ "windows 0.62.2",
  "winit",
  "x11rb 0.14.0",
 ]
@@ -9341,6 +9363,8 @@ dependencies = [
 name = "run"
 version = "0.4.0"
 dependencies = [
+ "action-definition",
+ "action-execution",
  "build-support",
  "built 0.9.0",
  "cfg_aliases",
@@ -9354,6 +9378,9 @@ dependencies = [
  "directories",
  "embed-resource",
  "enigo",
+ "execution",
+ "extension",
+ "file-format 0.4.0",
  "flate2",
  "indicatif",
  "installer-tools",

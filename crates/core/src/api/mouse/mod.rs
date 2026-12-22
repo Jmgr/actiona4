@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use strum::EnumIter;
 use tokio::{select, time::sleep};
 use tokio_util::sync::CancellationToken;
-use tracing::{info, instrument};
+use tracing::{error, info, instrument};
 use tween::FixedTweener;
 use types::point;
 
@@ -356,13 +356,13 @@ impl Mouse {
         self.runtime.require_not_wayland()
     }
 
-    #[instrument(skip(self), err, ret)]
+    #[instrument(skip(self))]
     pub fn is_pressed(&self, button: Button) -> Result<bool> {
         self.runtime.require_not_wayland()?;
         self.implementation.is_button_pressed(button)
     }
 
-    #[instrument(skip(self), err, ret)]
+    #[instrument(skip(self, cancellation_token))]
     pub async fn wait_for_button(
         &self,
         conditions: ButtonConditions,
@@ -374,7 +374,7 @@ impl Mouse {
             .await
     }
 
-    #[instrument(skip(self), err, ret)]
+    #[instrument(skip(self, cancellation_token))]
     pub async fn wait_for_scroll(
         &self,
         conditions: ScrollConditions,
@@ -408,7 +408,7 @@ impl Mouse {
         Err(CommonError::Cancelled.into())
     }
 
-    #[instrument(skip(self), err, ret)]
+    #[instrument(skip(self, cancellation_token))]
     pub async fn wait_for_movement(&self, cancellation_token: CancellationToken) -> Result<Point> {
         self.runtime.require_not_wayland()?;
         let guard = self.runtime.mouse_move();
@@ -439,7 +439,7 @@ impl Mouse {
         Err(CommonError::Cancelled.into())
     }
 
-    #[instrument(skip(self), err, ret)]
+    #[instrument(skip(self))]
     pub fn scroll(&self, length: i32, axis: Axis) -> Result<()> {
         use enigo::Mouse;
 
@@ -447,19 +447,19 @@ impl Mouse {
         Ok(self.enigo.lock().scroll(length, axis.into())?)
     }
 
-    #[instrument(skip(self), err, ret)]
+    #[instrument(skip(self))]
     pub fn set_position(&self, position: Point, coordinate: Coordinate) -> Result<()> {
         self.runtime.require_not_wayland()?;
         self.implementation.set_position(position, coordinate)
     }
 
-    #[instrument(skip(self), err, ret)]
+    #[instrument(skip(self))]
     pub fn position(&self) -> Result<Point> {
         self.runtime.require_not_wayland()?;
         self.implementation.position()
     }
 
-    #[instrument(skip(self, cancellation_token), err, ret)]
+    #[instrument(skip(self, cancellation_token))]
     pub async fn measure_speed(
         &self,
         duration: Duration,
@@ -545,7 +545,7 @@ fn sigmoid(x: f64) -> f64 {
 }
 
 impl Mouse {
-    #[instrument(skip(self), err, ret)]
+    #[instrument(skip(self, cancellation_token))]
     pub async fn move_(
         &self,
         mut target_position: Point,
@@ -665,7 +665,7 @@ pub struct ClickOptions {
 }
 
 impl Mouse {
-    #[instrument(skip(self), err, ret)]
+    #[instrument(skip(self, cancellation_token))]
     pub async fn click(
         &self,
         options: ClickOptions,
@@ -708,10 +708,10 @@ impl Mouse {
                 select! {
                     () = cancellation_token.cancelled() => {
                         // Release the button before cancelling
-                        let _ = self
-                            .enigo
-                            .lock()
-                            .button(options.press.button.into(), enigo::Direction::Release);
+                        let release = self.enigo.lock().button(options.press.button.into(), enigo::Direction::Release);
+                        if let Err(error) = release {
+                            error!(%error, "failed to release mouse button on cancellation");
+                        }
                         return Err(CommonError::Cancelled.into());
                     },
                     () = sleep(options.duration.0) => {},
@@ -759,7 +759,7 @@ pub struct DoubleClickOptions {
 }
 
 impl Mouse {
-    #[instrument(skip(self, cancellation_token), err, ret)]
+    #[instrument(skip(self, cancellation_token))]
     pub async fn double_click(
         &self,
         options: DoubleClickOptions,
@@ -802,7 +802,7 @@ pub struct PressOptions {
 }
 
 impl Mouse {
-    #[instrument(skip(self), err, ret)]
+    #[instrument(skip(self))]
     pub fn press(&self, options: PressOptions) -> Result<()> {
         use enigo::Mouse;
 
@@ -842,7 +842,7 @@ impl Mouse {
         Ok(())
     }
 
-    #[instrument(skip(self), err, ret)]
+    #[instrument(skip(self))]
     pub fn release(&self, button: Option<Button>) -> Result<()> {
         use enigo::Mouse;
 

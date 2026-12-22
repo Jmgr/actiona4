@@ -17,6 +17,7 @@ use derive_more::Constructor;
 use derive_where::derive_where;
 use dialogs::Dialogs;
 use enigo::{Enigo, Settings};
+pub use extension::host::ProcessGroup as ExtensionProcessGroup;
 #[cfg(unix)]
 #[cfg_attr(test, allow(unused_imports))]
 use ksni::{TrayMethods as _, menu::StandardItem};
@@ -101,7 +102,7 @@ use crate::{
         windows::{Windows, js::JsWindows},
     },
     cancel_on,
-    error::CommonError,
+    error::{self, CommonError},
     platform_info::{Platform, is_linux},
     runtime::{events::Guard, extensions::Extensions, hotkey::Hotkey, shared_rng::SharedRng},
     scripting::{Engine as ScriptEngine, UnhandledException, callbacks::Callbacks},
@@ -110,6 +111,7 @@ use crate::{
 pub mod async_resource;
 pub mod events;
 pub mod extensions;
+pub use extensions::ExtensionDiscovery;
 pub mod hotkey;
 pub mod platform;
 pub mod shared_rng;
@@ -285,8 +287,11 @@ pub struct RuntimeOptions {
     /// Whether to create the system tray icon and menu.
     pub show_tray_icon: bool,
 
-    /// Whether to discover and launch optional extension processes.
-    pub discover_extensions: bool,
+    /// Which optional extensions to discover and launch.
+    pub discover_extensions: ExtensionDiscovery,
+
+    /// Whether extensions share the runner’s process group.
+    pub extension_process_group: ExtensionProcessGroup,
 
     /// Seed for the shared random number generator.
     /// When set, random-dependent APIs become deterministic.
@@ -295,6 +300,9 @@ pub struct RuntimeOptions {
     /// Global hotkey that stops execution, in this instance and in every other running instance
     /// that uses the same hotkey.
     pub stop_hotkey: Option<Hotkey>,
+
+    /// Register the emergency shortcut only while an interactive request is active.
+    pub defer_stop_hotkey: bool,
 }
 
 impl Default for RuntimeOptions {
@@ -304,9 +312,11 @@ impl Default for RuntimeOptions {
             display_name: None,
             install_ctrl_c_handler: true,
             show_tray_icon: true,
-            discover_extensions: true,
+            discover_extensions: ExtensionDiscovery::All,
+            extension_process_group: ExtensionProcessGroup::default(),
             seed: None,
             stop_hotkey: None,
+            defer_stop_hotkey: false,
         }
     }
 }
@@ -320,6 +330,7 @@ pub struct Runtime {
     backend: Arc<win::Runtime>,
 
     enigo: Arc<Mutex<Enigo>>,
+    defer_stop_hotkey: bool,
     cancellation_token: CancellationToken,
     task_tracker: TaskTracker,
     wait_at_end: AtomicU8,
@@ -583,6 +594,7 @@ impl Runtime {
                 None,
                 displays,
                 None,
+                false,
             ))
             .map(Arc::new)
             .expect("failed to create shared test X11 runtime");
@@ -649,6 +661,7 @@ impl Runtime {
                         options.display_name.as_deref(),
                         displays.clone(),
                         options.stop_hotkey.clone(),
+                        options.defer_stop_hotkey,
                     )
                     .await?,
                 )
@@ -661,6 +674,7 @@ impl Runtime {
             task_tracker.clone(),
             displays.clone(),
             options.stop_hotkey.clone(),
+            options.defer_stop_hotkey,
         )
         .await?;
 
@@ -685,6 +699,7 @@ impl Runtime {
         let runtime = Arc::new(Self {
             backend: runtime,
             enigo: new_enigo()?,
+            defer_stop_hotkey: options.defer_stop_hotkey,
             cancellation_token: cancellation_token.clone(),
             task_tracker: task_tracker.clone(),
             #[allow(clippy::as_conversions)]
@@ -701,6 +716,7 @@ impl Runtime {
                 task_tracker.clone(),
                 cancellation_token.clone(),
                 options.discover_extensions,
+                options.extension_process_group,
             )
             .await?,
             rng: rng.clone(),
@@ -1157,6 +1173,9 @@ impl Runtime {
         runtime.clear_runtime_back_references();
         drop(runtime);
 
+        if result.as_ref().is_err_and(error::is_cancelled) {
+            return Err(ScriptCancelled.into());
+        }
         result?;
 
         if stopped_while_waiting {
@@ -1176,6 +1195,15 @@ impl Runtime {
     #[must_use]
     pub fn platform(&self) -> &win::Runtime {
         &self.backend
+    }
+
+    /// Set the active tool's emergency stop target, or release the shortcut after cleanup.
+    /// Await each transition before starting a tool or accepting the next request.
+    pub async fn set_request_hotkey(&self, target: Option<CancellationToken>) -> Result<()> {
+        if !self.defer_stop_hotkey {
+            return Err(eyre!("this runtime uses a fixed stop hotkey"));
+        }
+        self.backend.set_request_hotkey(target).await
     }
 
     #[must_use]
@@ -1312,7 +1340,7 @@ impl Runtime {
                     },
                     RuntimeOptions {
                         show_tray_icon: false,
-                        discover_extensions: false,
+                        discover_extensions: ExtensionDiscovery::None,
                         ..Default::default()
                     },
                 )
@@ -1342,7 +1370,7 @@ impl Runtime {
                     },
                     RuntimeOptions {
                         show_tray_icon: false,
-                        discover_extensions: false,
+                        discover_extensions: ExtensionDiscovery::None,
                         ..Default::default()
                     },
                 )
@@ -1427,7 +1455,7 @@ mod tests {
 
     use tokio::time::sleep;
 
-    use super::{Runtime, RuntimeOptions, RuntimePlatformSetup};
+    use super::{ExtensionDiscovery, Runtime, RuntimeOptions, RuntimePlatformSetup};
 
     #[test]
     fn busy_loop_is_interrupted_after_cancellation() {
@@ -1458,7 +1486,7 @@ mod tests {
                 },
                 RuntimeOptions {
                     show_tray_icon: false,
-                    discover_extensions: false,
+                    discover_extensions: ExtensionDiscovery::None,
                     ..Default::default()
                 },
             ))

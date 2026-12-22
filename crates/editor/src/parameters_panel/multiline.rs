@@ -1,9 +1,9 @@
 use gpui_kit::{
     App, AppContext as _, ClipboardItem, Entity, Focusable as _, InteractiveElement as _,
-    ParentElement as _, SharedString, Styled as _, TestSupportExt as _, Window,
+    IntoElement, ParentElement as _, SharedString, Styled as _, TestSupportExt as _, Window,
     base::input,
     component::{
-        ActiveTheme as _, WindowExt as _,
+        ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
         dialog::DialogFooter,
         input::Editor,
@@ -12,9 +12,10 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
+use icons::common::IconType;
 
 use super::{Field, codec};
-use crate::translations::Translations;
+use crate::{action_icons::to_gpui_icon, editor::picker, translations::Translations};
 
 /// The dialog owns a separate draft. A row writes back to its list editor,
 /// which owns the eventual script edit and undo step.
@@ -82,6 +83,66 @@ impl MultilineEditor {
                 field.expanded = !accepted;
                 accepted
             }),
+        }
+    }
+
+    fn toolbar(
+        editor: &Entity<input::EditorState>,
+        window: &Window,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
+        let wayland = picker::on_wayland(window);
+        let enabled = !wayland && picker::is_available(cx);
+        let title = cx.global::<Translations>().text(if wayland {
+            "editor-param-pick-position-wayland"
+        } else {
+            "editor-param-insert-position"
+        });
+        let editor = editor.clone();
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .flex_none()
+            .pb_1()
+            .child(
+                div()
+                    .id("insert-position")
+                    .test_support()
+                    .when(enabled, |button| {
+                        button.capture_any_mouse_down(move |event, window, cx| {
+                            let insert = Self::insert_position(&editor, cx);
+                            picker::pick(event, window, cx, insert);
+                        })
+                    })
+                    .child(
+                        Button::new("pick-position")
+                            .ghost()
+                            .small()
+                            .icon(to_gpui_icon(IconType::Crosshair))
+                            .tooltip(title.clone())
+                            .accessibility_label(title)
+                            .disabled(!enabled),
+                    ),
+            )
+    }
+
+    fn insert_position(
+        editor: &Entity<input::EditorState>,
+        cx: &App,
+    ) -> impl FnOnce(types::Point, &mut Window, &mut App) + use<> {
+        let draft = editor.read(cx);
+        let original = draft.text().clone();
+        let selection = draft.selected_range();
+        let editor = editor.downgrade();
+        move |point, window, cx| {
+            let _ = editor.update(cx, |draft, cx| {
+                if draft.text() == &original {
+                    draft.set_selected_range(selection, cx);
+                    draft.replace(format!("new Point({}, {})", point.x, point.y), window, cx);
+                    draft.focus(window, cx);
+                }
+            });
         }
     }
 
@@ -162,6 +223,9 @@ impl MultilineEditor {
                 .content(move |content, window, cx| {
                     content
                         .h((window.viewport_size().height - px(200.)).clamp(px(100.), px(440.)))
+                        .when(scripting, |content| {
+                            content.child(Self::toolbar(&editor, window, cx))
+                        })
                         .children(
                             error
                                 .clone()
@@ -171,7 +235,9 @@ impl MultilineEditor {
                             div()
                                 .id("parameter-multiline")
                                 .test_support()
-                                .size_full()
+                                .w_full()
+                                .flex_1()
+                                .min_h_0()
                                 .child(
                                     Editor::new(&editor)
                                         .aria_label(title.clone())
@@ -186,5 +252,49 @@ impl MultilineEditor {
                 })
         });
         focus.focus(window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+
+    use super::{MultilineEditor, input};
+
+    #[gpui_kit::test]
+    fn insert_position_uses_the_original_selection_and_undoes_in_one_step(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (editor, cx) = cx.add_window_view(input::EditorState::new);
+        let prefix = "/* 🦀 */ move(";
+        for selected in ["", "old"] {
+            let original = format!("{prefix}{selected})");
+            cx.update(|window, cx| {
+                editor.update(cx, |draft, cx| {
+                    draft.set_value(original.clone(), window, cx);
+                    draft.set_selected_range(prefix.len()..prefix.len() + selected.len(), cx);
+                });
+                let insert = MultilineEditor::insert_position(&editor, cx);
+                editor.update(cx, |draft, cx| draft.set_selected_range(0..0, cx));
+                insert(types::point(-42, 75), window, cx);
+                let draft = editor.read(cx);
+                assert_eq!(draft.value(), "/* 🦀 */ move(new Point(-42, 75))");
+                let end = draft.text().len() - 1;
+                assert_eq!(draft.selected_range(), end..end);
+            });
+            cx.simulate_keystrokes("ctrl-z");
+            cx.update(|_, cx| assert_eq!(editor.read(cx).value(), original));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn late_position_does_not_replace_a_changed_draft(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (editor, cx) = cx.add_window_view(input::EditorState::new);
+        cx.update(|window, cx| {
+            let insert = MultilineEditor::insert_position(&editor, cx);
+            editor.update(cx, |draft, cx| draft.replace("changed", window, cx));
+            insert(types::point(42, 75), window, cx);
+            assert_eq!(editor.read(cx).value(), "changed");
+        });
     }
 }

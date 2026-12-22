@@ -48,7 +48,13 @@ where
 
 impl<T> IntoJsResult<T> for StdResult<T, color_eyre::Report> {
     fn into_js_result(self, ctx: &Ctx<'_>) -> rquickjs::Result<T> {
-        self.map_err(|err| Exception::throw_message(ctx, &err.to_string()))
+        self.map_err(|err| {
+            if error::is_cancelled(&err) {
+                CommonError::Cancelled.into_js(ctx)
+            } else {
+                Exception::throw_message(ctx, &err.to_string())
+            }
+        })
     }
 }
 

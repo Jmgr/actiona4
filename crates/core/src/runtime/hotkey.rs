@@ -8,8 +8,17 @@ use color_eyre::{
     eyre::{bail, eyre},
 };
 use strum::IntoEnumIterator;
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 use crate::api::keyboard::js::JsStandardKey;
+
+/// Applied on the platform event loop before a tool starts or reports completion.
+#[derive(Debug)]
+pub(crate) struct HotkeyUpdate {
+    pub target: Option<CancellationToken>,
+    pub applied: oneshot::Sender<Result<()>>,
+}
 
 /// Default global hotkey that stops script execution.
 pub const DEFAULT_STOP_HOTKEY: &str = "Ctrl+Alt+Shift+Q";

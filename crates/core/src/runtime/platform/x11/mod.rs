@@ -11,7 +11,7 @@ use derive_more::{Deref, DerefMut};
 use tokio::{
     runtime::Builder,
     select,
-    sync::broadcast,
+    sync::{broadcast, mpsc, oneshot},
     task::LocalSet,
     time::{MissedTickBehavior, interval, sleep},
 };
@@ -62,7 +62,7 @@ use crate::{
             Guard, KeyboardKeyEvent, KeyboardTextEvent, MouseButtonEvent, MouseMoveEvent,
             TopicWrapper,
         },
-        hotkey::Hotkey,
+        hotkey::{Hotkey, HotkeyUpdate},
         platform::x11::{
             events::input::{
                 ActivationCounter, InputMask, KeyboardKeysTopic, KeyboardTextTopic,
@@ -119,6 +119,7 @@ pub struct Runtime {
     keyboard_text_topic: TopicWrapper<KeyboardTextTopic>,
     window_event_sender: broadcast::Sender<WindowEvent>,
     main_loop_thread: Option<JoinHandle<Result<()>>>,
+    hotkey_updates: mpsc::Sender<HotkeyUpdate>,
 }
 
 impl Drop for Runtime {
@@ -145,6 +146,7 @@ impl Runtime {
         display_name: Option<&str>,
         displays: Displays,
         stop_hotkey: Option<Hotkey>,
+        defer_stop_hotkey: bool,
     ) -> Result<Self> {
         let x11_connection = Arc::new(
             X11Connection::new(
@@ -301,6 +303,11 @@ impl Runtime {
         );
         let (window_event_sender, _) = broadcast::channel(1024);
 
+        let (hotkey_updates, mut updates) = mpsc::channel::<HotkeyUpdate>(1);
+        if !defer_stop_hotkey {
+            updates.close();
+        }
+        let mut target = (!defer_stop_hotkey).then(|| cancellation_token.clone());
         let mut stop_hotkey = match stop_hotkey {
             Some(hotkey) => Some(StopHotkey::new(x11_connection.clone(), hotkey).await?),
             None => None,
@@ -329,12 +336,23 @@ impl Runtime {
             stop_hotkey_retry.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
             loop {
-                let needs_stop_hotkey_grab = stop_hotkey
-                    .as_ref()
-                    .is_some_and(|stop_hotkey| !stop_hotkey.is_grabbed());
+                let needs_stop_hotkey_grab = target.is_some()
+                    && stop_hotkey
+                        .as_ref()
+                        .is_some_and(|stop_hotkey| !stop_hotkey.is_grabbed());
 
                 let event = select! {
                     () = local_cancellation_token.cancelled() => { break; }
+                    Some(update) = updates.recv(), if defer_stop_hotkey => {
+                        target = update.target;
+                        let result = match &mut stop_hotkey {
+                            Some(key) if target.is_some() => key.try_grab(&keyboard_state.get_keymap()).await,
+                            Some(key) => key.ungrab().await,
+                            None => Ok(()),
+                        };
+                        let _ = update.applied.send(result);
+                        continue;
+                    }
                     _ = stop_hotkey_retry.tick(), if needs_stop_hotkey_grab => {
                         if let Some(stop_hotkey) = &mut stop_hotkey
                             && let Err(err) = stop_hotkey.try_grab(&keyboard_state.get_keymap()).await
@@ -512,22 +530,22 @@ impl Runtime {
                         regrab_stop_hotkey(stop_hotkey.as_mut()).await;
                     }
                     Event::KeyPress(event) => {
-                        if let Some(stop_hotkey) = &stop_hotkey
+                        if let (Some(stop_hotkey), Some(target)) = (&stop_hotkey, &target)
                             && stop_hotkey.is_hotkey_press(&event)
                         {
                             info!("stop hotkey pressed");
                             if let Err(err) = stop_hotkey.broadcast_stop().await {
                                 warn!("failed to stop the other instances: {err}");
                             }
-                            local_cancellation_token.cancel();
+                            target.cancel();
                         }
                     }
                     Event::PropertyNotify(event) => {
-                        if let Some(stop_hotkey) = &stop_hotkey
+                        if let (Some(stop_hotkey), Some(target)) = (&stop_hotkey, &target)
                             && stop_hotkey.is_stop_broadcast(&event)
                         {
                             info!("stop requested by the stop hotkey");
-                            local_cancellation_token.cancel();
+                            target.cancel();
                         }
                     }
                     Event::RandrScreenChangeNotify(_event) => {
@@ -556,7 +574,21 @@ impl Runtime {
             keyboard_text_topic,
             window_event_sender,
             main_loop_thread: Some(main_loop_thread),
+            hotkey_updates,
         })
+    }
+
+    /// The interactive worker serializes activation and release on its request loop.
+    pub(in crate::runtime) async fn set_request_hotkey(
+        &self,
+        target: Option<CancellationToken>,
+    ) -> Result<()> {
+        let (applied, rx) = oneshot::channel();
+        self.hotkey_updates
+            .send(HotkeyUpdate { target, applied })
+            .await
+            .map_err(|_| eyre!("X11 event loop stopped"))?;
+        rx.await?
     }
 
     #[must_use]

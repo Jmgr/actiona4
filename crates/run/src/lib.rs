@@ -15,7 +15,8 @@ use actiona_core::runtime::ensure_x11_session_available as core_ensure_x11_sessi
 use actiona_core::{
     format_js_value_for_console,
     runtime::{
-        Runtime, RuntimeOptions, RuntimePlatformSetup, WaitAtEnd,
+        ExtensionDiscovery, ExtensionProcessGroup, Runtime, RuntimeOptions, RuntimePlatformSetup,
+        WaitAtEnd,
         hotkey::{DEFAULT_STOP_HOTKEY, Hotkey},
     },
     scripting::{self},
@@ -57,6 +58,7 @@ mod built_info {
     include!(concat!(env!("OUT_DIR"), "/built.rs"));
 }
 
+mod actiona_script;
 mod args;
 mod config;
 mod init;
@@ -64,6 +66,7 @@ mod macros;
 mod repl;
 mod updates;
 mod watch;
+mod worker;
 
 #[cfg(windows)]
 fn is_windows10_1607_or_newer() -> Option<bool> {
@@ -94,10 +97,18 @@ pub use actiona_core::runtime::ScriptCancelled;
 /// Exit code of a script stopped by the user, following the 128 + SIGINT shell convention.
 pub const CANCELLED_EXIT_CODE: u8 = 130;
 
-pub const NO_ARGS_MESSAGE: &str = "Actiona Run is a command-line tool.\n\nUse it from a terminal, for example:\n  actiona-run script.ts\n  actiona-run repl\n\nFor full help, run:\n  actiona-run --help";
+pub const NO_ARGS_MESSAGE: &str = "Actiona Run is a command-line tool.\n\nUse it from a terminal, for example:\n  actiona-run script.ts\n  actiona-run script.actiona\n  actiona-run repl\n\nFor full help, run:\n  actiona-run --help";
+
+const fn run_mode(command: &Commands) -> &'static str {
+    if command.is_editor_worker() {
+        "editor-worker"
+    } else {
+        "standalone"
+    }
+}
 
 pub fn run_cli() -> Result<()> {
-    let _guard = setup_crash_reporting(built_info::PKG_NAME)?;
+    let crash_reporting = setup_crash_reporting(built_info::PKG_NAME)?;
 
     init_tracing();
 
@@ -124,6 +135,7 @@ pub fn run_cli() -> Result<()> {
     }
 
     let args = parse_args_with_default_run();
+    crash_reporting.set_tag("run_mode", run_mode(&args.command));
 
     // Handle crash-test before run_cli_with_args to avoid the X11 check and
     // runtime setup — we only need the crash handler to be in place.
@@ -262,7 +274,8 @@ fn run_cli_with_args(args: Args) -> Result<()> {
         let config = CommonConfig::new().await?;
 
         // Perform first-time setup if needed
-        if stdin().is_terminal()
+        if !args.command.is_editor_worker()
+            && stdin().is_terminal()
             && watch_control.is_none()
             && !args.command.is_completions()
             && !args.command.is_setup()
@@ -345,11 +358,29 @@ fn run_cli_with_args(args: Args) -> Result<()> {
             display_name: args.display.clone(),
             install_ctrl_c_handler: !args.command.is_repl(),
             show_tray_icon,
-            discover_extensions: true,
+            discover_extensions: ExtensionDiscovery::All,
+            defer_stop_hotkey: false,
+            // Unix workers and their extensions are supervised as one process group.
+            // Windows workers use a job object instead.
+            extension_process_group: if cfg!(unix) && args.command.is_editor_worker() {
+                ExtensionProcessGroup::Inherit
+            } else {
+                ExtensionProcessGroup::Independent
+            },
             seed: seed_from_command(&args.command),
             stop_hotkey,
         };
 
+        if let Commands::EditorWorker { key, interactive } = &args.command {
+            let role = if *interactive {
+                execution::WorkerRole::Interactive
+            } else {
+                execution::WorkerRole::Execution
+            };
+            return worker::run(key, role, platform, runtime_options).await;
+        }
+        let is_actiona_script = matches!(&args.command, Commands::Run { filepath, .. }
+            if filepath.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("actiona")));
         let supervisor_stop = CancellationToken::new();
         let local_supervisor_stop = supervisor_stop.clone();
         let result = Runtime::run(
@@ -375,24 +406,29 @@ fn run_cli_with_args(args: Args) -> Result<()> {
 
                 match &args.command {
                     Commands::Run { filepath, .. } => {
-                        init::ensure_index_dts(filepath)?;
+                        if is_actiona_script {
+                            let script = actiona_script::load(filepath).await?;
+                            actiona_script::execute(&script, runtime, script_engine).await?;
+                        } else {
+                            init::ensure_index_dts(filepath)?;
 
-                        let script: String = fs::read_to_string(&filepath)
-                            .await
-                            .context("reading input file")?;
+                            let script: String = fs::read_to_string(&filepath)
+                                .await
+                                .context("reading input file")?;
 
-                        let filename = filepath.to_string_lossy();
-                        if let Err(err) = script_engine
-                            .eval_async_with_filename::<()>(&script, Some(&filename))
-                            .await
-                        {
-                            if err.is_cancelled() {
-                                return Err(ScriptCancelled.into());
+                            let filename = filepath.to_string_lossy();
+                            if let Err(err) = script_engine
+                                .eval_async_with_filename::<()>(&script, Some(&filename))
+                                .await
+                            {
+                                if err.is_cancelled() {
+                                    return Err(ScriptCancelled.into());
+                                }
+                                if !scripting::try_emit_script_diagnostic(&err, &script) {
+                                    eprintln!("Error: {err}");
+                                }
+                                return Err(ScriptFailed.into());
                             }
-                            if !scripting::try_emit_script_diagnostic(&err, &script) {
-                                eprintln!("Error: {err}");
-                            }
-                            return Err(ScriptFailed.into());
                         }
                     }
                     Commands::Eval { code, .. } => {
@@ -471,7 +507,8 @@ fn run_cli_with_args(args: Args) -> Result<()> {
                             .await?;
                         }
                     },
-                    Commands::Init { .. }
+                    Commands::EditorWorker { .. }
+                    | Commands::Init { .. }
                     | Commands::Update
                     | Commands::Completions { .. }
                     | Commands::Config { .. }
@@ -491,6 +528,13 @@ fn run_cli_with_args(args: Args) -> Result<()> {
         )
         .await;
 
+        if is_actiona_script
+            && let Ok(errors) = &result
+            && let Some((message, _)) = errors.first()
+        {
+            eprintln!("Error: {message}");
+            return Err(ScriptFailed.into());
+        }
         if let Err(error) = result {
             // A supervisor-requested restart is distinct from the user's stop hotkey or tray Quit.
             if !supervisor_stop.is_cancelled() || !error.is::<ScriptCancelled>() {
@@ -557,6 +601,7 @@ const fn seed_from_command(command: &Commands) -> Option<u64> {
         | Config { .. }
         | Macros { .. }
         | Setup
+        | EditorWorker { .. }
         | CrashTest { .. } => None,
     }
 }
@@ -572,6 +617,7 @@ const fn show_tray_icon(command: &Commands) -> bool {
         | Config { .. }
         | Macros { .. }
         | Setup
+        | EditorWorker { .. }
         | CrashTest { .. } => false,
         Run { script_args, .. } | Eval { script_args, .. } => !script_args.no_tray,
     }
@@ -583,6 +629,7 @@ fn stop_hotkey(command: &Commands, config: &CommonConfig) -> Result<Option<Hotke
     use Commands::*;
     let script_args = match command {
         Run { script_args, .. } | Eval { script_args, .. } => script_args,
+        EditorWorker { .. } => return configured_hotkey(config),
         Repl { .. }
         | Init { .. }
         | Update
@@ -601,6 +648,10 @@ fn stop_hotkey(command: &Commands, config: &CommonConfig) -> Result<Option<Hotke
         return Hotkey::parse_optional(hotkey).context("invalid --stop-hotkey");
     }
 
+    configured_hotkey(config)
+}
+
+fn configured_hotkey(config: &CommonConfig) -> Result<Option<Hotkey>> {
     let setting = config.settings(|settings| settings.stop_hotkey.clone());
     Hotkey::parse_optional(setting.as_deref().unwrap_or(DEFAULT_STOP_HOTKEY))
         .context("invalid stop_hotkey setting (change it with `actiona-run config stop_hotkey`)")
@@ -729,7 +780,7 @@ mod tests {
 
     #[cfg(unix)]
     use super::{effective_x11_display, ensure_x11_session_available};
-    use super::{maybe_insert_default_run, show_tray_icon};
+    use super::{maybe_insert_default_run, run_mode, show_tray_icon};
     use crate::args::{Args, Commands};
 
     #[cfg(unix)]
@@ -841,6 +892,15 @@ mod tests {
 
         let args = maybe_insert_default_run(args);
         assert_eq!(args, vec!["actiona-run", "--version"]);
+    }
+
+    #[test]
+    fn crash_reports_distinguish_editor_workers_from_standalone_runs() {
+        let worker = Args::try_parse_from(["actiona-run", "editor-worker", "key"]).unwrap();
+        let standalone = Args::try_parse_from(["actiona-run", "run", "script.actiona"]).unwrap();
+
+        assert_eq!(run_mode(&worker.command), "editor-worker");
+        assert_eq!(run_mode(&standalone.command), "standalone");
     }
 
     #[test]

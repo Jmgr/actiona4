@@ -5,7 +5,9 @@ use pixels::{PixelsContext, wgpu};
 
 use crate::screenshot::Screenshot;
 
-pub const MAGNIFIER_BOX_SIZE: f32 = 200.0;
+pub const MAGNIFIER_WIDTH: u16 = 200;
+pub const MAGNIFIER_BOX_SIZE: f32 = MAGNIFIER_WIDTH as f32;
+pub const DEFAULT_ZOOM: u16 = 10;
 pub const MAGNIFIER_OFFSET: f32 = 24.0;
 
 /// Matches the WGSL `Params` struct layout (3 x vec4 = 48 bytes).

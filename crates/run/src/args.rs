@@ -116,15 +116,22 @@ pub struct ScriptArgs {
 ///
 /// Examples:
 /// - `actiona-run ./scripts/hello.ts`
+/// - `actiona-run ./scripts/hello.actiona`
 /// - `actiona-run eval "console.log('hello')"`
 /// - `actiona-run repl`
 /// - `actiona-run init ./my-script`
 #[derive(Debug, EnumIs, Subcommand)]
 #[command(verbatim_doc_comment)]
 pub enum Commands {
+    #[command(hide = true)]
+    EditorWorker {
+        key: String,
+        #[arg(long)]
+        interactive: bool,
+    },
     /// 🤖 runs a script (default)
     Run {
-        /// file path to the script
+        /// path to a JavaScript, TypeScript or Actiona script (.actiona)
         #[arg(value_hint = ValueHint::FilePath)]
         filepath: PathBuf,
 

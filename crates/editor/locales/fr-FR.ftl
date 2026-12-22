@@ -174,6 +174,24 @@ editor-menu-script =
     .label = Script
     .accesskey = S
 
+editor-menu-script-run =
+    .label = Exécuter
+    .accesskey = E
+
+editor-menu-script-stop =
+    .label = Arrêter
+    .accesskey = A
+
+editor-interactive-unavailable = Outils interactifs indisponibles
+editor-execution-starting = Démarrage…
+editor-execution-running = Exécution en cours
+editor-execution-stopping = Arrêt…
+editor-execution-completed = Exécution terminée
+editor-execution-stopped = Exécution arrêtée
+editor-execution-forced = Processus arrêté après expiration du délai
+editor-execution-failed = Échec du script
+editor-execution-worker-failed = Échec du processus d’exécution
+
 editor-menu-window =
     .label = Fenêtre
     .accesskey = T
@@ -362,6 +380,9 @@ editor-param-min = La valeur doit être supérieure ou égale à { $limit }.
 editor-param-max = La valeur doit être inférieure ou égale à { $limit }.
 editor-param-length = Saisissez au maximum { $limit } caractères.
 editor-param-position = Saisissez un nombre entier pour X et pour Y.
+editor-param-pick-position = Maintenez le bouton enfoncé et déplacez le pointeur. Relâchez pour choisir la position ou appuyez sur Échap pour annuler.
+editor-param-insert-position = Maintenez le bouton enfoncé et déplacez le pointeur. Relâchez pour insérer new Point(x, y) ou appuyez sur Échap pour annuler.
+editor-param-pick-position-wayland = La sélection d’une position à l’écran est indisponible sous Wayland. Saisissez X et Y manuellement.
 editor-param-duration = Saisissez une durée, par exemple 500ms ou 2s.
 editor-param-no-undo = L’annulation est désactivée. Supprimer une branche efface définitivement ses actions.
 editor-history-edit-parameter = la modification d’un paramètre

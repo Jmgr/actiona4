@@ -4,7 +4,7 @@ use color_eyre::Report;
 use regex::Regex;
 use thiserror::Error;
 
-use crate::scripting::typescript::TranspileError;
+use crate::{error, scripting::typescript::TranspileError};
 
 pub type Result<T> = StdResult<T, ScriptError>;
 
@@ -59,8 +59,11 @@ impl ScriptError {
     /// typically suppress rather than display.
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
-        self.runtime_error()
-            .is_some_and(RuntimeScriptError::is_cancelled)
+        match self {
+            Self::Runtime(error) => error.is_cancelled(),
+            Self::Report(error) => error::is_cancelled(error),
+            _ => false,
+        }
     }
 
     #[must_use]

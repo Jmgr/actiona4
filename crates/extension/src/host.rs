@@ -10,7 +10,12 @@ use color_eyre::{Result, eyre::eyre};
 use derive_where::derive_where;
 use futures_util::StreamExt;
 use parking_lot::Mutex;
-use tokio::{io::AsyncRead, process::Command, sync::oneshot, time::sleep};
+use tokio::{
+    io::AsyncRead,
+    process::Command,
+    sync::{oneshot, watch},
+    time::sleep,
+};
 use tokio_util::{
     codec::{FramedRead, LinesCodec},
     sync::CancellationToken,
@@ -29,6 +34,14 @@ type HostHandlerFut<P> = Pin<
 type HostHandler<P> =
     Arc<dyn Fn(<P as Protocol>::ExtensionRequest) -> HostHandlerFut<P> + Send + Sync + 'static>;
 
+/// Process group used for each launch of an extension, including restarts.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ProcessGroup {
+    #[default]
+    Independent,
+    Inherit,
+}
+
 const MAX_PLUGIN_OUTPUT_LINE: usize = 64 * 1024;
 
 #[cfg(windows)]
@@ -37,10 +50,12 @@ const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 #[derive_where(Debug)]
 pub struct Host<P: Protocol> {
     executable_path: PathBuf,
+    process_group: ProcessGroup,
     token: CancellationToken,
     #[derive_where(skip)]
     handler: HostHandler<P>,
     inner: Mutex<Arc<IpcHost<P>>>,
+    connected: watch::Sender<bool>,
     task_tracker: TaskTracker,
     timeout: Duration,
 }
@@ -76,16 +91,30 @@ impl<P: Protocol> Host<P> {
         let inner = build_inner(&handler, timeout).await?;
         Ok(Self {
             executable_path: executable_path.to_path_buf(),
+            process_group: ProcessGroup::default(),
             token,
             handler,
             inner: Mutex::new(Arc::new(inner)),
+            connected: watch::Sender::new(false),
             task_tracker,
             timeout,
         })
     }
 
+    #[must_use]
+    pub const fn with_process_group(mut self, group: ProcessGroup) -> Self {
+        self.process_group = group;
+        self
+    }
+
+    pub fn connected(&self) -> watch::Receiver<bool> {
+        self.connected.subscribe()
+    }
+
     pub async fn run(&self, ready: oneshot::Sender<()>) -> Result<()> {
-        self.run_inner(ready).await
+        let result = self.run_inner(ready).await;
+        self.connected.send_replace(false);
+        result
     }
 
     async fn run_inner(&self, ready: oneshot::Sender<()>) -> Result<()> {
@@ -109,11 +138,12 @@ impl<P: Protocol> Host<P> {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
 
-            // Make sure we spawn an independent process
-            #[cfg(unix)]
-            command.process_group(0);
-            #[cfg(windows)]
-            command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+            if self.process_group == ProcessGroup::Independent {
+                #[cfg(unix)]
+                command.process_group(0);
+                #[cfg(windows)]
+                command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+            }
 
             let mut child = match command.spawn() {
                 Ok(child) => child,
@@ -194,6 +224,7 @@ impl<P: Protocol> Host<P> {
                 }
                 Some(Ok(())) => {
                     info!("client connected");
+                    self.connected.send_replace(true);
                     if let Some(ready) = ready.take() {
                         let _ = ready.send(());
                     }
@@ -223,6 +254,7 @@ impl<P: Protocol> Host<P> {
                 }
             }
 
+            self.connected.send_replace(false);
             self.replace_inner().await?;
             if restart_delay_cancelled(&self.token).await {
                 return Ok(());
@@ -283,7 +315,7 @@ impl<P: Protocol> Host<P> {
 /// the assignment below can escape it, and the extension has not run a single
 /// instruction of its own that early.
 #[cfg(windows)]
-mod job {
+pub mod job {
     use std::{
         ffi::c_void,
         mem::size_of,

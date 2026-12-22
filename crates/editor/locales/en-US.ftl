@@ -174,6 +174,24 @@ editor-menu-script =
     .label = Script
     .accesskey = S
 
+editor-menu-script-run =
+    .label = Run
+    .accesskey = R
+
+editor-menu-script-stop =
+    .label = Stop
+    .accesskey = S
+
+editor-interactive-unavailable = Interactive tools unavailable
+editor-execution-starting = Starting…
+editor-execution-running = Running
+editor-execution-stopping = Stopping…
+editor-execution-completed = Completed
+editor-execution-stopped = Stopped
+editor-execution-forced = Worker terminated after timeout
+editor-execution-failed = Script failed
+editor-execution-worker-failed = Worker failed
+
 editor-menu-window =
     .label = Window
     .accesskey = W
@@ -353,6 +371,9 @@ editor-param-min = Enter a value of at least { $limit }.
 editor-param-max = Enter a value of at most { $limit }.
 editor-param-length = Enter at most { $limit } characters.
 editor-param-position = Enter a whole number for both X and Y.
+editor-param-pick-position = Hold and drag to pick a screen position. Release to select or press Esc to cancel.
+editor-param-insert-position = Hold and drag to pick a screen position. Release to insert new Point(x, y) or press Esc to cancel.
+editor-param-pick-position-wayland = Position picking is unavailable on Wayland. Enter X and Y manually.
 editor-param-duration = Enter a duration such as 500ms or 2s.
 editor-param-no-undo = Undo is disabled. Removing a branch permanently deletes its actions.
 editor-history-edit-parameter = editing a parameter

@@ -154,7 +154,9 @@ impl ExecutionContext {
 mod tests {
     use std::sync::Arc;
 
-    use actiona_core::runtime::{Runtime, RuntimeOptions, RuntimePlatformSetup};
+    use actiona_core::runtime::{
+        ExtensionDiscovery, Runtime, RuntimeOptions, RuntimePlatformSetup,
+    };
     use parking_lot::Mutex;
     use tokio_util::sync::CancellationToken;
 
@@ -187,7 +189,7 @@ mod tests {
             RuntimeOptions {
                 install_ctrl_c_handler: false,
                 show_tray_icon: false,
-                discover_extensions: false,
+                discover_extensions: ExtensionDiscovery::None,
                 ..Default::default()
             },
         )

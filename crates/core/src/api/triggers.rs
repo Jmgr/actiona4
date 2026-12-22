@@ -69,11 +69,13 @@ pub fn fire_callback<'js>(
                     }
                 }
                 Err(error) => {
-                    let error = promise_ctx
+                    if let Some(error) = promise_ctx
                         .user_data()
                         .script_engine()
-                        .process_js_error(&promise_ctx, error);
-                    warn!(?function_key, error = %error, "{label} async callback failed");
+                        .callback_failure(&promise_ctx, error)
+                    {
+                        warn!(?function_key, error = %error, "{label} async callback failed");
+                    }
                 }
             }
         });

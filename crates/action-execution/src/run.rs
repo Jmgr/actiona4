@@ -5,7 +5,10 @@ use action_definition::{
     post_run::PostRun,
     tree::{ActionTree, BranchKind, Node, NodeId, NodePayload, Static},
 };
-use actiona_core::{runtime::Runtime, scripting::Engine as ScriptEngine};
+use actiona_core::{
+    runtime::{Runtime, WaitAtEnd},
+    scripting::Engine as ScriptEngine,
+};
 use tokio::{select, time::sleep};
 use tokio_util::sync::CancellationToken;
 
@@ -85,7 +88,7 @@ impl Runner<'_> {
     async fn run(&mut self) -> Result<(), RunError> {
         let mut next = RunStep::normal(self.tree.root());
 
-        loop {
+        while !self.context.cancellation_token.is_cancelled() {
             let (node_id, node, post_run) = match next {
                 RunStep::Normal(node_id) => {
                     let node = self
@@ -178,7 +181,8 @@ impl Runner<'_> {
                 }
                 PostRun::Stop => break,
                 PostRun::Exit => {
-                    self.context.cancellation_token.cancel(); // TODO: check
+                    self.context.runtime.set_wait_at_end(WaitAtEnd::No);
+                    self.context.cancellation_token.cancel();
                     break;
                 }
                 PostRun::Break => {
@@ -199,10 +203,6 @@ impl Runner<'_> {
                     RunStep::body_completed(loop_id)
                 }
             };
-
-            if self.context.cancellation_token.is_cancelled() {
-                break;
-            }
         }
 
         Ok(())
@@ -301,7 +301,6 @@ impl Runner<'_> {
             .first()
             .copied()
             .map(RunStep::normal)
-            .or_else(|| self.branch_completion(node_id))
             .or_else(|| self.next_sibling_or_branch_completion(node_id))
     }
 
@@ -309,35 +308,27 @@ impl Runner<'_> {
         let mut current_id = node_id;
 
         while let Some(parent_id) = self.tree.ancestors(current_id).next() {
-            let parent = self.tree.get_node(parent_id).ok()?;
-            let sibling_ids = parent.children();
-            let pos = sibling_ids.iter().position(|&id| id == current_id)?;
-            if let Some(&next_id) = sibling_ids.get(pos + 1) {
-                return Some(RunStep::normal(next_id));
+            if let NodePayload::Static(Static::Branch(kind)) =
+                self.tree.get_node(current_id).ok()?.payload()
+            {
+                if kind == &BranchKind::Body {
+                    return Some(RunStep::body_completed(parent_id));
+                }
+                // A completed branch continues after its owner, even at the end of the script.
+                current_id = parent_id;
+                continue;
             }
 
-            if let Some(next) = self.branch_completion(parent_id) {
-                return Some(next);
+            let siblings = self.tree.get_node(parent_id).ok()?.children();
+            let pos = siblings.iter().position(|&id| id == current_id)?;
+            if let Some(&next_id) = siblings.get(pos + 1) {
+                return Some(RunStep::normal(next_id));
             }
 
             current_id = parent_id;
         }
 
         None
-    }
-
-    fn branch_completion(&self, branch_id: NodeId) -> Option<RunStep> {
-        let branch = self.tree.get_node(branch_id).ok()?;
-        let NodePayload::Static(Static::Branch(branch_kind)) = branch.payload() else {
-            return None;
-        };
-        let owner = self.tree.ancestors(branch_id).next()?;
-
-        if branch_kind == &BranchKind::Body {
-            return Some(RunStep::body_completed(owner));
-        }
-
-        self.next_sibling_or_branch_completion(owner)
     }
 
     fn nearest_enclosing_loop(&self, node_id: NodeId) -> Option<NodeId> {
@@ -438,7 +429,9 @@ mod tests {
         scriptable::Scriptable,
         tree::{ActionTree, BranchKind, NodeId, NodePayload, Static},
     };
-    use actiona_core::runtime::{Runtime, RuntimeOptions, RuntimePlatformSetup};
+    use actiona_core::runtime::{
+        ExtensionDiscovery, Runtime, RuntimeOptions, RuntimePlatformSetup,
+    };
     use parking_lot::Mutex;
     use tokio::{
         sync::broadcast::{Receiver, error::TryRecvError},
@@ -609,7 +602,7 @@ mod tests {
             RuntimeOptions {
                 install_ctrl_c_handler: false,
                 show_tray_icon: false,
-                discover_extensions: false,
+                discover_extensions: ExtensionDiscovery::None,
                 ..Default::default()
             },
         )
@@ -811,6 +804,29 @@ mod tests {
         let visits = run_tree_and_collect_visits(tree).await.unwrap();
 
         assert_eq!(visits, ["first", "after"]);
+    }
+
+    #[tokio::test]
+    async fn final_branch_never_falls_through_to_an_alternative() {
+        for empty in [true, false] {
+            let mut tree = ActionTree::default();
+            let owner = tree
+                .append_action_instance(
+                    test_action("owner", PostRun::Branch(BranchKind::True)),
+                    tree.root(),
+                )
+                .unwrap();
+            let branches = tree.get_node(owner).unwrap().children().to_vec();
+            let mut expected = vec!["owner"];
+            if !empty {
+                tree.append_action_instance(test_action("true", PostRun::NextSibling), branches[0])
+                    .unwrap();
+                expected.push("true");
+            }
+            tree.append_action_instance(test_action("false", PostRun::Stop), branches[1])
+                .unwrap();
+            assert_eq!(run_tree_and_collect_visits(tree).await.unwrap(), expected);
+        }
     }
 
     #[tokio::test]

@@ -87,7 +87,7 @@ fn wait_for_save(editor: &Entity<Editor>, cx: &VisualTestContext) {
 }
 
 fn load(path: &Path) -> Script {
-    block_on(Compat::new(Script::load(path, mpsc::unbounded_channel().0))).unwrap()
+    block_on(Compat::new(Script::load(path, None))).unwrap()
 }
 
 fn edit_label(cx: &mut VisualTestContext, text: &str) {
@@ -915,6 +915,8 @@ fn submenu_commands_remain_available_in_the_palette(cx: &TestAppContext) {
     cx.cx.read(|cx| {
         let commands = editor.read(cx).menu_bar.read(cx).palette_commands(cx);
         for label in [
+            "Run",
+            "Stop",
             "Select All",
             "Enable or Disable",
             "Enable Selection",
@@ -929,7 +931,7 @@ fn submenu_commands_remain_available_in_the_palette(cx: &TestAppContext) {
                 .unwrap_or_else(|| panic!("missing {label}"));
             assert_eq!(
                 command.is_enabled(cx),
-                matches!(label, "Select All" | "Disable All")
+                matches!(label, "Run" | "Select All" | "Disable All")
             );
         }
     });
@@ -1242,11 +1244,17 @@ fn parameter_position_placeholder_focuses_x_before_y(cx: &TestAppContext) {
         .unwrap();
     let (editor, mut cx) = fixture(cx, dir.path(), script);
     cx.update(|window, cx| window.click(("script-row", 0_usize), cx));
-    // The center of the whole field falls on Y because the mode picker is on the right.
+    // Click the Y half, independent of how many buttons follow the coordinates.
     for text in ["32", "84"] {
         cx.update(|window, cx| {
             window.render_frame(cx);
-            window.click("position", cx);
+            let mut field = window.within("position");
+            let size = field.find("value-addon").bounds().size;
+            field.click_at(
+                "value-addon",
+                point(size.width * 0.75, size.height / 2.),
+                cx,
+            );
         });
         cx.update(|window, cx| window.input(text, cx));
     }
@@ -1415,6 +1423,7 @@ fn parameter_multiline_dialog_and_blur(cx: &TestAppContext) {
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);
+        assert!(window.try_find("insert-position").is_none());
         window.click("parameter-multiline", cx);
     });
     cx.simulate_keystrokes("ctrl-a");
@@ -2059,6 +2068,7 @@ fn parameter_array_multiline_paste_and_cancel_only_affect_the_current_dialog(cx:
     cx.update(|window, cx| {
         window.render_frame(cx);
         window.find("parameter-multiline");
+        window.find("insert-position");
         window.click("cancel-expression", cx);
     });
     cx.run_until_parked();

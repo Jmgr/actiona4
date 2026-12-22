@@ -1,5 +1,5 @@
 use action_definition::tree::{self, BranchKind, NodeId};
-use actiona_core::{api::js::DeepEqualError, scripting::ScriptError};
+use actiona_core::{api::js::DeepEqualError, error, scripting::ScriptError};
 
 use crate::resolve_param::ResolveParamError;
 
@@ -35,6 +35,20 @@ impl RunError {
         Self {
             node_id: None,
             kind: kind.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        match &self.kind {
+            RunErrorKind::Canceled => true,
+            RunErrorKind::Run(error) => error::is_cancelled(error),
+            RunErrorKind::ResolveParam(error) => error.is_cancelled(),
+            RunErrorKind::Script(error)
+            | RunErrorKind::SwitchBranchValueResolveFailed { source: error, .. } => {
+                error.is_cancelled()
+            }
+            _ => false,
         }
     }
 

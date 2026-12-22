@@ -11,9 +11,9 @@ use gpui_kit::{
 use crate::{
     editor::{
         About, Copy, Cut, DeleteAction, DisableAll, DisableSelection, Duplicate, EnableAll,
-        EnableSelection, FocusScriptFilter, Help, InvertEnabled, InvertSelection, MoveDown, MoveUp,
-        NewScript, OpenCommandPalette, OpenScript, Paste, Quit, Redo, SaveScript, SaveScriptAs,
-        SelectAll, SelectNone, Settings, ToggleEnabled, Undo,
+        EnableSelection, Execute, FocusScriptFilter, Help, InvertEnabled, InvertSelection,
+        MoveDown, MoveUp, NewScript, OpenCommandPalette, OpenScript, Paste, Quit, Redo, SaveScript,
+        SaveScriptAs, SelectAll, SelectNone, Settings, StopExecution, ToggleEnabled, Undo,
     },
     script_panel::ScriptPanel,
     translations::Translations,
@@ -85,6 +85,8 @@ impl ShortcutCommand {
 use ShortcutScope::{Editor, ScriptPanel as ScriptScope};
 
 pub static COMMANDS: &[ShortcutCommand] = &[
+    ShortcutCommand::new::<Execute>("editor-menu-script-run", "f5", Editor),
+    ShortcutCommand::new::<StopExecution>("editor-menu-script-stop", "shift-f5", Editor),
     ShortcutCommand::new::<NewScript>("editor-menu-file-new", "ctrl-n", Editor),
     ShortcutCommand::new::<OpenScript>("editor-menu-file-open", "ctrl-o", Editor),
     ShortcutCommand::new::<SaveScript>("editor-menu-file-save", "ctrl-s", Editor),

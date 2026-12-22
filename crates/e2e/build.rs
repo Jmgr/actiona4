@@ -12,7 +12,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         .filter(|e| {
             let name = e.file_name();
             let name = name.to_string_lossy();
-            name.ends_with(".ts") && !name.ends_with(".d.ts") && name != "helpers.ts"
+            name.ends_with(".actiona")
+                || (name.ends_with(".ts") && !name.ends_with(".d.ts") && name != "helpers.ts")
         })
         .collect();
     entries.sort_by_key(|e| e.file_name());
@@ -22,8 +23,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     for entry in entries {
         let file_name = entry.file_name();
         let name = file_name.to_string_lossy();
-        let Some(stem) = name.strip_suffix(".ts") else {
-            continue;
+        let stem = if let Some(stem) = name.strip_suffix(".actiona") {
+            format!("actiona_{stem}")
+        } else {
+            name.trim_end_matches(".ts").to_owned()
         };
 
         _ = write!(

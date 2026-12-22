@@ -1,7 +1,5 @@
 use tokio::sync::oneshot;
 use types::{Point, Rect};
-#[cfg(not(windows))]
-use winit::dpi::PhysicalPosition;
 
 use crate::screenshot::Screenshot;
 
@@ -11,14 +9,12 @@ pub enum AppEvent {
         response: oneshot::Sender<Option<Rect>>,
     },
     SelectPosition {
+        held: Option<Point>,
         screenshot: Screenshot,
         response: oneshot::Sender<Option<Point>>,
     },
+    /// Physical desktop coordinates, including negative monitor origins.
+    CursorMoved(Point),
+    PositionFinished(Option<Point>),
     Shutdown,
-    /// Pointer moved in the selection window or from the X11 grab thread.
-    #[cfg(not(windows))]
-    CursorMoved(PhysicalPosition<f64>),
-    /// Left button released at window-local position (from the X11 grab thread).
-    #[cfg(not(windows))]
-    Click(PhysicalPosition<f64>),
 }

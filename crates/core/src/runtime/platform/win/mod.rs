@@ -5,7 +5,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use color_eyre::Result;
+use color_eyre::{Result, eyre::ensure};
 use installer_tools::notification::ensure_notification_registration;
 use parking_lot::Mutex;
 use tokio::sync::{broadcast, oneshot};
@@ -35,7 +35,7 @@ use crate::{
     platform::win::safe_handle::{SafeWinEventHook, SafeWindowHandle},
     runtime::{
         events::Guard,
-        hotkey::Hotkey,
+        hotkey::{Hotkey, HotkeyUpdate},
         platform::win::{
             events::{
                 WindowEvent, WindowHandle,
@@ -56,6 +56,7 @@ mod stop_hotkey;
 
 /// Thread message asking the window thread to register the stop hotkey, once `RUNTIME` is set.
 const MSG_START_STOP_HOTKEY: u32 = WM_APP + 1;
+const MSG_UPDATE_STOP_HOTKEY: u32 = WM_APP + 2;
 
 static RUNTIME: LazyLock<Mutex<Weak<Runtime>>> = LazyLock::new(|| Mutex::new(Weak::new()));
 
@@ -202,6 +203,18 @@ impl MessagePumpRunner for DisplayRunner {
     }
 
     fn on_message(&mut self, msg: &MSG) {
+        if msg.hwnd.is_invalid() && msg.message == MSG_UPDATE_STOP_HOTKEY {
+            let runtime = RUNTIME.lock().upgrade();
+            if let Some(runtime) = runtime
+                && let Some(key) = &runtime.stop_hotkey
+                && let Some(update) = runtime.hotkey_update.lock().take()
+            {
+                let _ = update
+                    .applied
+                    .send(key.set_target(self.window.as_raw(), update.target));
+            }
+            return;
+        }
         if msg.hwnd.is_invalid() && msg.message == MSG_START_STOP_HOTKEY {
             // Release the lock before calling into Win32: wnd_proc takes it too.
             let runtime = RUNTIME.lock().upgrade();
@@ -233,6 +246,7 @@ pub struct Runtime {
     displays: Displays,
     window_event_sender: broadcast::Sender<WindowEvent>,
     stop_hotkey: Option<StopHotkey>,
+    hotkey_update: Mutex<Option<HotkeyUpdate>>,
 }
 
 #[allow(unsafe_code)]
@@ -243,9 +257,15 @@ impl Runtime {
         task_tracker: TaskTracker,
         displays: Displays,
         stop_hotkey: Option<Hotkey>,
+        defer_stop_hotkey: bool,
     ) -> Result<Arc<Self>> {
         let stop_hotkey = stop_hotkey
-            .map(|hotkey| StopHotkey::new(hotkey, cancellation_token.clone()))
+            .map(|hotkey| {
+                StopHotkey::new(
+                    hotkey,
+                    (!defer_stop_hotkey).then(|| cancellation_token.clone()),
+                )
+            })
             .transpose()?;
 
         let message_pump = SafeMessagePump::new::<DisplayRunner>(
@@ -276,14 +296,35 @@ impl Runtime {
                 displays,
                 window_event_sender,
                 stop_hotkey,
+                hotkey_update: Mutex::new(None),
             }
         });
 
-        if runtime.stop_hotkey.is_some() {
+        if runtime.stop_hotkey.is_some() && !defer_stop_hotkey {
             runtime.message_pump.send_message(MSG_START_STOP_HOTKEY);
         }
 
         Ok(runtime)
+    }
+
+    pub(in crate::runtime) async fn set_request_hotkey(
+        &self,
+        target: Option<CancellationToken>,
+    ) -> Result<()> {
+        if self.stop_hotkey.is_none() {
+            return Ok(());
+        }
+        let (applied, rx) = oneshot::channel();
+        {
+            let mut pending = self.hotkey_update.lock();
+            ensure!(pending.is_none(), "stop hotkey update already pending");
+            *pending = Some(HotkeyUpdate { target, applied });
+            if let Err(error) = self.message_pump.post_message(MSG_UPDATE_STOP_HOTKEY) {
+                pending.take();
+                return Err(error);
+            }
+        }
+        rx.await?
     }
 
     #[must_use]
@@ -413,9 +454,14 @@ impl SafeMessagePump {
     }
 
     pub fn send_message(&self, message: u32) {
+        let _ = self.post_message(message);
+    }
+
+    fn post_message(&self, message: u32) -> Result<()> {
         // SAFETY: `self.thread_id` belongs to the message-pump thread created by this wrapper.
         unsafe {
-            _ = PostThreadMessageW(self.thread_id, message, WPARAM(0), LPARAM(0));
+            PostThreadMessageW(self.thread_id, message, WPARAM(0), LPARAM(0))?;
         }
+        Ok(())
     }
 }

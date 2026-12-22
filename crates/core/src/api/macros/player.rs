@@ -12,7 +12,7 @@ use tracing::warn;
 use super::{MacroData, PlayConfig, PlayProgress, play_impl};
 use crate::{
     api::{displays::Displays, keyboard::Keyboard, mouse::Mouse},
-    error::CommonError,
+    error::{self, CommonError},
     runtime::Runtime,
 };
 
@@ -111,10 +111,7 @@ impl MacroPlayer {
 
         task_tracker.spawn(async move {
             if let Err(error) = player.play(data, config, progress_tx, token).await {
-                if matches!(
-                    error.downcast_ref::<CommonError>(),
-                    Some(CommonError::Cancelled)
-                ) {
+                if error::is_cancelled(&error) {
                     return;
                 }
 

@@ -37,6 +37,8 @@ pub enum Error {
     Persist(#[from] tempfile::PersistError),
     #[error("choose a destination before saving an untitled script")]
     Untitled,
+    #[error("missing or undeclared attachment {0}")]
+    UnknownAttachment(Uuid),
     #[error("attachment is staging")]
     StagingAttachment,
     #[error("can't save a copy over current file")]
@@ -101,9 +103,68 @@ pub type Attachments = HashMap<Uuid, Attachment>;
 trait ScriptDocumentContent {}
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-struct ScriptContent {
-    actions: ActionTree,
-    attachments: Attachments,
+pub struct ScriptContent {
+    pub actions: ActionTree,
+    pub attachments: Attachments,
+}
+
+impl ScriptContent {
+    pub fn decode_snapshot(bytes: &[u8]) -> Result<Self, Error> {
+        Ok(serde_json::from_slice(bytes)?)
+    }
+}
+
+/// Captures the editor's current tree separately from the last saved document.
+pub struct ExecutionSnapshot {
+    content: ScriptContent,
+    database: Option<database::ReadOnlyDatabase>,
+}
+
+impl ExecutionSnapshot {
+    pub fn encode(self) -> Result<(Vec<u8>, SnapshotResources), Error> {
+        let bytes = serde_json::to_vec(&self.content).map_err(Error::SerializeDocument)?;
+        let mut chunks = HashMap::new();
+        if let Some(source) = &self.database {
+            for &id in self.content.attachments.keys() {
+                let details = source.get_attachment_details(id)?;
+                if !matches!(details.state, AttachmentState::Ready { .. }) {
+                    return Err(Error::StagingAttachment);
+                }
+                chunks.insert(id, details.chunks);
+            }
+        }
+        Ok((
+            bytes,
+            SnapshotResources {
+                database: self.database,
+                chunks,
+            },
+        ))
+    }
+}
+
+/// Keep the original file open across Save As and path replacement. Only
+/// attachment IDs declared in the captured document are visible to the worker.
+pub struct SnapshotResources {
+    database: Option<database::ReadOnlyDatabase>,
+    chunks: HashMap<Uuid, i64>,
+}
+
+impl SnapshotResources {
+    pub fn chunk(&self, id: Uuid, index: u64) -> Result<Option<Vec<u8>>, Error> {
+        let count = self.chunks.get(&id).ok_or(Error::UnknownAttachment(id))?;
+        let Ok(index) = i64::try_from(index) else {
+            return Ok(None);
+        };
+        if index >= *count {
+            return Ok(None);
+        }
+        let source = self.database.as_ref().ok_or(Error::Untitled)?;
+        source
+            .attachment_chunk(id, index)?
+            .map(Some)
+            .ok_or(Error::UnknownAttachment(id))
+    }
 }
 
 impl ScriptDocumentContent for ScriptContent {}
@@ -198,6 +259,31 @@ impl Script {
     }
 
     #[must_use]
+    pub fn into_content(self) -> ScriptContent {
+        Arc::unwrap_or_clone(self.content)
+    }
+
+    pub fn execution_snapshot(&self, actions: ActionTree) -> Result<ExecutionSnapshot, Error> {
+        let attachments = self.content.attachments.clone();
+        // Pin the file at capture time. Leave the metadata queries and
+        // serialization to the background snapshot encoder.
+        let database = if attachments.is_empty() {
+            None
+        } else {
+            Some(Database::open_read_only(
+                self.path().ok_or(Error::Untitled)?,
+            )?)
+        };
+        Ok(ExecutionSnapshot {
+            content: ScriptContent {
+                actions,
+                attachments,
+            },
+            database,
+        })
+    }
+
+    #[must_use]
     pub fn actions(&self) -> &ActionTree {
         &self.content.actions
     }
@@ -220,16 +306,20 @@ impl Script {
 
     pub async fn load(
         path: &Path,
-        progress: mpsc::UnboundedSender<LoadProgress>,
+        progress: Option<mpsc::UnboundedSender<LoadProgress>>,
     ) -> Result<Self, Error> {
         let path = path.to_path_buf();
 
         spawn_blocking(move || {
-            let _ = progress.send(LoadProgress::Reading);
+            if let Some(progress) = &progress {
+                let _ = progress.send(LoadProgress::Reading);
+            }
             let database = Database::open_read_only(&path)?;
             let document_json = database.get_document()?;
 
-            let _ = progress.send(LoadProgress::Deserializing);
+            if let Some(progress) = &progress {
+                let _ = progress.send(LoadProgress::Deserializing);
+            }
             let document = ScriptDocument::decode(&document_json)?;
 
             Ok(Self {

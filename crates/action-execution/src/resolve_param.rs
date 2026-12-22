@@ -31,6 +31,7 @@ enum ResolveParamErrorMessage {
 pub struct ResolveParamError {
     parameter: &'static str,
     message: ResolveParamErrorMessage,
+    cancelled: bool,
     line: Option<u32>,
     column: Option<u32>,
 }
@@ -41,6 +42,7 @@ impl ResolveParamError {
         Self {
             parameter,
             message: ResolveParamErrorMessage::Script(script_error.to_string()),
+            cancelled: script_error.is_cancelled(),
             line: script_error.line(),
             column: script_error.column(),
         }
@@ -51,9 +53,15 @@ impl ResolveParamError {
         Self {
             parameter,
             message: ResolveParamErrorMessage::Validation(error),
+            cancelled: false,
             line: None,
             column: None,
         }
+    }
+
+    #[must_use]
+    pub(crate) const fn is_cancelled(&self) -> bool {
+        self.cancelled
     }
 
     #[must_use]
@@ -381,7 +389,9 @@ mod tests {
         parameters::{Param, ParamName, ParamSpec, ParameterKind, text::TextParameter},
         scriptable::Scriptable,
     };
-    use actiona_core::runtime::{Runtime, RuntimeOptions, RuntimePlatformSetup};
+    use actiona_core::runtime::{
+        ExtensionDiscovery, Runtime, RuntimeOptions, RuntimePlatformSetup,
+    };
     use parking_lot::Mutex;
     use tokio_util::sync::CancellationToken;
 
@@ -424,7 +434,7 @@ mod tests {
             RuntimeOptions {
                 install_ctrl_c_handler: false,
                 show_tray_icon: false,
-                discover_extensions: false,
+                discover_extensions: ExtensionDiscovery::None,
                 ..Default::default()
             },
         )
@@ -456,7 +466,7 @@ mod tests {
             RuntimeOptions {
                 install_ctrl_c_handler: false,
                 show_tray_icon: false,
-                discover_extensions: false,
+                discover_extensions: ExtensionDiscovery::None,
                 ..Default::default()
             },
         )
@@ -498,7 +508,7 @@ mod tests {
             RuntimeOptions {
                 install_ctrl_c_handler: false,
                 show_tray_icon: false,
-                discover_extensions: false,
+                discover_extensions: ExtensionDiscovery::None,
                 ..Default::default()
             },
         )

@@ -1,21 +1,24 @@
 #![allow(clippy::derive_partial_eq_without_eq)] // due to gpui_kit::actions!
 
 mod about;
+mod execute;
 mod open;
 mod panels;
+pub mod picker;
 mod recent;
 mod save;
 
 use std::path::PathBuf;
 
+use execution::{DocumentId, Execution, ExecutionManager};
 use file_format::Script;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle, InteractiveElement as _,
     IntoElement, ModifiersChangedEvent, MouseDownEvent, ParentElement as _, PlatformInput, Render,
-    Styled as _, WeakEntity, Window,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window,
     assets::IconName,
     base::StyledExt,
-    component::{dock::DockArea, status_bar::StatusBar},
+    component::{ActiveTheme as _, dock::DockArea, status_bar::StatusBar, tooltip::Tooltip},
     div,
     prelude::FluentBuilder as _,
 };
@@ -58,6 +61,7 @@ gpui_kit::actions!(
         SelectNone,
         InvertSelection,
         Execute,
+        StopExecution,
         ExecuteSelection,
         ToggleEnabled,
         EnableSelection,
@@ -108,6 +112,10 @@ pub struct Editor {
     dock_area: Entity<DockArea>,
     script: Script,
     recent: Entity<RecentScripts>,
+    document: DocumentId,
+    manager: ExecutionManager,
+    interactive_error: Option<String>,
+    execution: Option<Execution>,
     saved_revision: u64,
     pending_save: Option<save::PendingSave>,
     opening: bool,
@@ -134,6 +142,12 @@ impl Render for Editor {
                 }
             })
             .on_drop(cx.listener(Self::on_file_drop))
+            .on_action(cx.listener(|editor, _: &Execute, window, cx| {
+                editor.execute(window, cx);
+            }))
+            .on_action(cx.listener(|editor, _: &StopExecution, _, cx| {
+                editor.stop_execution(cx);
+            }))
             .on_action(cx.listener(|editor, _: &NewScript, window, cx| {
                 if editor.can_replace(window, cx) {
                     editor.request_replace(open::Replacement::default(), window, cx);
@@ -304,7 +318,26 @@ impl Render for Editor {
                         },
                     ))
                     .child(div().flex_1().min_h_0().child(self.dock_area.clone()))
-                    .child(StatusBar::new().left(self.file_status(cx)).flex_shrink_0()),
+                    .child(
+                        StatusBar::new()
+                            .left(self.file_status(cx))
+                            .when_some(self.interactive_error.clone(), |bar, detail| {
+                                bar.child(
+                                    div()
+                                        .id("interactive-worker-warning")
+                                        .text_color(cx.theme().warning)
+                                        .child(
+                                            cx.global::<Translations>()
+                                                .text("editor-interactive-unavailable"),
+                                        )
+                                        .tooltip(move |window, cx| {
+                                            Tooltip::new(detail.clone()).build(window, cx)
+                                        }),
+                                )
+                            })
+                            .right(self.execution_status(cx))
+                            .flex_shrink_0(),
+                    ),
             )
     }
 }
@@ -439,6 +472,10 @@ impl Editor {
             dock_area,
             script,
             recent,
+            document: DocumentId::default(),
+            manager: ExecutionManager::default(),
+            interactive_error: None,
+            execution: None,
             saved_revision: 0,
             pending_save: None,
             opening: false,
@@ -477,6 +514,13 @@ impl Editor {
                 .upgrade()
                 .is_some_and(|editor| editor.read(cx).file_commands_available())
         };
+        let idle_editor = editor.clone();
+        let idle = move |cx: &App| {
+            idle_editor
+                .upgrade()
+                .is_some_and(|editor| editor.read(cx).document_idle())
+        };
+        let stop_editor = editor.clone();
         let clipboard_item = |item: MenuBarItem, command| {
             let panel = script_panel.clone();
             item.with_shortcut_context(ScriptPanel::KEY_CONTEXT)
@@ -498,12 +542,12 @@ impl Editor {
                 [
                     MenuBarItem::new("editor-menu-file-new", translations, NewScript)
                         .with_icon(IconName::FilePlus)
-                        .enabled_when(file_enabled.clone())
+                        .enabled_when(idle.clone())
                         .in_toolbar()
                         .in_palette(),
                     MenuBarItem::new("editor-menu-file-open", translations, OpenScript)
                         .with_icon(IconName::FolderOpen)
-                        .enabled_when(file_enabled.clone())
+                        .enabled_when(idle.clone())
                         .in_toolbar()
                         .in_palette(),
                     MenuBarItem::submenu("editor-menu-file-recent", translations, move |cx| {
@@ -726,7 +770,26 @@ impl Editor {
                         .in_palette(),
                 ],
             ),
-            MenuBarEntry::new("editor-menu-script", translations, []),
+            MenuBarEntry::new(
+                "editor-menu-script",
+                translations,
+                [
+                    MenuBarItem::new("editor-menu-script-run", translations, Execute)
+                        .with_icon(IconName::Play)
+                        .enabled_when(idle)
+                        .in_toolbar()
+                        .in_palette(),
+                    MenuBarItem::new("editor-menu-script-stop", translations, StopExecution)
+                        .with_icon(IconName::Square)
+                        .enabled_when(move |cx| {
+                            stop_editor
+                                .upgrade()
+                                .is_some_and(|editor| editor.read(cx).can_stop())
+                        })
+                        .in_toolbar()
+                        .in_palette(),
+                ],
+            ),
             MenuBarEntry::new(
                 "editor-menu-window",
                 translations,

@@ -10,7 +10,6 @@ use gpui_kit::{
     App, AsyncWindowContext, Context, ExternalPaths, PathPromptOptions, PromptButton, PromptLevel,
     Result, TaskExt, Window, component::WindowExt as _,
 };
-use tokio::sync::mpsc;
 
 use super::{Editor, recent::find_aliases, save::NextAction};
 use crate::translations::Translations;
@@ -41,9 +40,7 @@ impl Editor {
     }
 
     pub(super) fn can_replace(&self, window: &mut Window, cx: &mut App) -> bool {
-        self.file_commands_available()
-            && !window.has_active_prompt()
-            && !window.has_active_dialog(cx)
+        self.document_idle() && !window.has_active_prompt() && !window.has_active_dialog(cx)
     }
 
     pub(super) fn open_script(
@@ -111,6 +108,8 @@ impl Editor {
         });
         self.saved_revision = self.script_panel.read(cx).revision(cx);
         self.script = script;
+        self.document = super::DocumentId::default();
+        self.execution = None;
         self.record_current_script(&aliases, cx);
         self.update_title(window, cx);
         cx.notify();
@@ -145,7 +144,7 @@ async fn load_script(
         let message = cx.update(|_, cx| cx.global::<Translations>().text("editor-open-invalid"))?;
         return Err(io::Error::other(message.to_string()).into());
     }
-    let script = Compat::new(Script::load(&path, mpsc::unbounded_channel().0)).await?;
+    let script = Compat::new(Script::load(&path, None)).await?;
     let aliases = find_aliases(script.path(), recent, cx).await;
     Ok(Some(Replacement { script, aliases }))
 }

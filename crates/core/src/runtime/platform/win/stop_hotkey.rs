@@ -6,6 +6,7 @@ use std::{
 };
 
 use color_eyre::{Result, eyre::eyre};
+use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 use windows::{
@@ -14,7 +15,7 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{
                 HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
-                RegisterHotKey, VIRTUAL_KEY,
+                RegisterHotKey, UnregisterHotKey, VIRTUAL_KEY,
             },
             WindowsAndMessaging::{
                 ChangeWindowMessageFilterEx, HWND_BROADCAST, KillTimer, MSGFLT_ALLOW, PostMessageW,
@@ -48,12 +49,13 @@ pub struct StopHotkey {
     modifiers: HOT_KEY_MODIFIERS,
     virtual_key: u32,
     broadcast_message: u32,
-    cancellation_token: CancellationToken,
+    target: Mutex<Option<CancellationToken>>,
+    registered: AtomicBool,
     reported_busy: AtomicBool,
 }
 
 impl StopHotkey {
-    pub fn new(hotkey: Hotkey, cancellation_token: CancellationToken) -> Result<Self> {
+    pub fn new(hotkey: Hotkey, target: Option<CancellationToken>) -> Result<Self> {
         let virtual_key = VIRTUAL_KEY::try_from(hotkey.key)
             .map_err(|err| eyre!("stop hotkey {hotkey}: {err}"))?;
 
@@ -81,7 +83,8 @@ impl StopHotkey {
             modifiers,
             virtual_key: u32::from(virtual_key.0),
             broadcast_message,
-            cancellation_token,
+            target: Mutex::new(target),
+            registered: AtomicBool::new(false),
             reported_busy: AtomicBool::new(false),
         })
     }
@@ -105,8 +108,25 @@ impl StopHotkey {
         }
     }
 
+    pub fn set_target(&self, window: HWND, target: Option<CancellationToken>) -> Result<()> {
+        let activate = target.is_some();
+        *self.target.lock() = target;
+        if activate {
+            self.start(window);
+        } else {
+            // SAFETY: the display message pump owns the window and its registration.
+            unsafe {
+                _ = KillTimer(Some(window), RETRY_TIMER_ID);
+                if self.registered.swap(false, Ordering::Relaxed) {
+                    UnregisterHotKey(Some(window), HOTKEY_ID)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn on_retry_timer(&self, window: HWND, timer_id: usize) {
-        if timer_id == RETRY_TIMER_ID && self.try_register(window) {
+        if timer_id == RETRY_TIMER_ID && self.target.lock().is_some() && self.try_register(window) {
             // SAFETY: the timer was created on `window` by this thread.
             unsafe {
                 _ = KillTimer(Some(window), RETRY_TIMER_ID);
@@ -119,6 +139,9 @@ impl StopHotkey {
             return;
         }
 
+        let Some(target) = self.target.lock().clone() else {
+            return;
+        };
         info!("stop hotkey pressed");
 
         // SAFETY: posting a registered message to all top-level windows passes no pointers.
@@ -133,7 +156,7 @@ impl StopHotkey {
             warn!("failed to stop the other instances: {err}");
         }
 
-        self.cancellation_token.cancel();
+        target.cancel();
     }
 
     pub fn on_message(&self, message: u32) -> bool {
@@ -141,17 +164,24 @@ impl StopHotkey {
             return false;
         }
 
-        info!("stop requested by the stop hotkey");
-        self.cancellation_token.cancel();
+        let target = self.target.lock().clone();
+        if let Some(target) = target {
+            info!("stop requested by the stop hotkey");
+            target.cancel();
+        }
         true
     }
 
     /// Returns whether the hotkey is registered. Failing because another process holds it is not
     /// an error: the caller retries later.
     fn try_register(&self, window: HWND) -> bool {
+        if self.registered.load(Ordering::Relaxed) {
+            return true;
+        }
         // SAFETY: `window` is a live window owned by the calling thread.
         match unsafe { RegisterHotKey(Some(window), HOTKEY_ID, self.modifiers, self.virtual_key) } {
             Ok(()) => {
+                self.registered.store(true, Ordering::Relaxed);
                 info!("stop hotkey {} registered", self.hotkey);
                 true
             }

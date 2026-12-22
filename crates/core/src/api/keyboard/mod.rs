@@ -58,7 +58,7 @@ impl Keyboard {
         self.runtime.require_not_wayland()
     }
 
-    #[instrument(skip(self), err, ret)]
+    #[instrument(skip(self))]
     pub fn text(&self, text: &str) -> Result<()> {
         use enigo::Keyboard;
 
@@ -68,7 +68,7 @@ impl Keyboard {
         Ok(())
     }
 
-    #[instrument(skip(self), err, ret)]
+    #[instrument(skip(self))]
     pub fn press(&self, key: Key) -> Result<()> {
         use enigo::Keyboard;
 
@@ -78,7 +78,7 @@ impl Keyboard {
         Ok(())
     }
 
-    #[instrument(skip(self), err, ret)]
+    #[instrument(skip(self))]
     pub fn release(&self, key: Key) -> Result<()> {
         use enigo::Keyboard;
 
@@ -88,7 +88,7 @@ impl Keyboard {
         Ok(())
     }
 
-    #[instrument(skip(self), err, ret)]
+    #[instrument(skip(self))]
     pub fn tap(&self, key: Key) -> Result<()> {
         use enigo::Keyboard;
 
@@ -98,7 +98,7 @@ impl Keyboard {
         Ok(())
     }
 
-    #[instrument(skip(self), err, ret)]
+    #[instrument(skip(self))]
     pub fn press_raw(&self, keycode: u16) -> Result<()> {
         use enigo::Keyboard;
 
@@ -108,7 +108,7 @@ impl Keyboard {
         Ok(())
     }
 
-    #[instrument(skip(self), err, ret)]
+    #[instrument(skip(self))]
     pub fn release_raw(&self, keycode: u16) -> Result<()> {
         use enigo::Keyboard;
 
@@ -118,7 +118,7 @@ impl Keyboard {
         Ok(())
     }
 
-    #[instrument(skip(self), err, ret)]
+    #[instrument(skip(self))]
     pub fn tap_raw(&self, keycode: u16) -> Result<()> {
         use enigo::Keyboard;
 

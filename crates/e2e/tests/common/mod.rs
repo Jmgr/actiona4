@@ -19,7 +19,7 @@ static WINDOW_SCRIPTS_LOCK: Mutex<()> = Mutex::new(());
 
 /// Combines helpers.ts with the named test script into a single temp file
 /// that actiona-run can execute directly.
-fn script_file(name: &str) -> tempfile::NamedTempFile {
+fn typescript_file(name: &str) -> tempfile::NamedTempFile {
     let script_path = format!("{}/scripts/{name}", env!("CARGO_MANIFEST_DIR"));
     let script = fs::read_to_string(&script_path)
         .unwrap_or_else(|e| panic!("failed to read {script_path}: {e}"));
@@ -44,14 +44,30 @@ fn script_file(name: &str) -> tempfile::NamedTempFile {
 /// The temp file lives until the process exits (actiona-run reads the file
 /// synchronously before `assert()` returns).
 pub fn run(name: &str) -> Assert {
-    let script = script_file(name);
     // Image matching runs out of process; actiona-run discovers the extension
     // as a sibling. Cargo-built tests must ensure that binary exists first.
     if !e2e::actiona_run_is_overridden() {
         let _ = e2e::extension_bin("opencv");
     }
     let mut command = Command::new(e2e::actiona_run_bin());
-    command.arg(script.path());
+    let typescript;
+    let directory;
+    if name.ends_with(".actiona") {
+        // Keep the caller’s working directory separate from the script directory.
+        directory = tempfile::tempdir().expect("create Actiona script directory");
+        let scripts = directory.path().join("scripts");
+        fs::create_dir(&scripts).expect("create scripts directory");
+        let copy = scripts.join(name);
+        fs::copy(
+            format!("{}/scripts/{name}", env!("CARGO_MANIFEST_DIR")),
+            &copy,
+        )
+        .expect("copy Actiona script");
+        command.current_dir(directory.path()).arg(copy);
+    } else {
+        typescript = typescript_file(name);
+        command.arg(typescript.path());
+    }
     command.env(DISABLE_CRASH_REPORTING_ENV, "1");
 
     if name == "windows.ts" {

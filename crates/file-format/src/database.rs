@@ -466,6 +466,21 @@ pub struct ReadOnlyDatabase {
 }
 
 impl ReadOnlyDatabase {
+    /// Ready attachments are append-only. A short query per chunk lets document
+    /// saves commit between reads without holding a transaction for the run.
+    pub(crate) fn attachment_chunk(&self, id: Uuid, index: i64) -> Result<Option<Vec<u8>>, Error> {
+        Ok(self
+            .inner
+            .connection
+            .lock()
+            .query_row(
+                "SELECT data FROM attachment_chunk WHERE attachment_id = ? AND chunk_index = ?",
+                params![id, index],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     pub fn get_document(&self) -> Result<serde_json::Value, Error> {
         self.inner.get_document()
     }

@@ -7,8 +7,9 @@ use std::{
     time::Duration,
 };
 
+use tokio_util::task::TaskTracker;
+use types::point;
 use winit::{
-    dpi::PhysicalPosition,
     event_loop::EventLoopProxy,
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
     window::Window,
@@ -34,12 +35,12 @@ pub fn get_window_xid(window: &Window) -> Option<u32> {
 /// Grab the pointer globally so we receive motion and button release even when
 /// the cursor is over windows above ours.
 pub fn spawn_cursor_tracker(
+    tasks: &TaskTracker,
     proxy: EventLoopProxy<AppEvent>,
     window_xid: u32,
-    desktop_origin: PhysicalPosition<i32>,
     stop: Arc<AtomicBool>,
 ) {
-    thread::spawn(move || {
+    tasks.spawn_blocking(move || {
         let Ok((connection, screen_number)) = x11rb::connect(None) else {
             return;
         };
@@ -75,17 +76,11 @@ pub fn spawn_cursor_tracker(
                 if let Ok(Ok(reply)) = connection
                     .query_pointer(root_window)
                     .map(|cookie| cookie.reply())
-                {
-                    let x_position = f64::from(reply.root_x) - f64::from(desktop_origin.x);
-                    let y_position = f64::from(reply.root_y) - f64::from(desktop_origin.y);
-                    if proxy
-                        .send_event(AppEvent::CursorMoved(PhysicalPosition::new(
-                            x_position, y_position,
-                        )))
+                    && proxy
+                        .send_event(AppEvent::CursorMoved(point(reply.root_x, reply.root_y)))
                         .is_err()
-                    {
-                        break;
-                    }
+                {
+                    break;
                 }
                 thread::sleep(Duration::from_millis(8));
             }
@@ -107,11 +102,10 @@ pub fn spawn_cursor_tracker(
             }
             match event {
                 Event::MotionNotify(motion_event) => {
-                    let x_position = f64::from(motion_event.root_x) - f64::from(desktop_origin.x);
-                    let y_position = f64::from(motion_event.root_y) - f64::from(desktop_origin.y);
                     if proxy
-                        .send_event(AppEvent::CursorMoved(PhysicalPosition::new(
-                            x_position, y_position,
+                        .send_event(AppEvent::CursorMoved(point(
+                            motion_event.root_x,
+                            motion_event.root_y,
                         )))
                         .is_err()
                     {
@@ -119,11 +113,10 @@ pub fn spawn_cursor_tracker(
                     }
                 }
                 Event::ButtonRelease(button_event) if button_event.detail == 1 => {
-                    let x_position = f64::from(button_event.root_x) - f64::from(desktop_origin.x);
-                    let y_position = f64::from(button_event.root_y) - f64::from(desktop_origin.y);
-                    let _ = proxy.send_event(AppEvent::Click(PhysicalPosition::new(
-                        x_position, y_position,
-                    )));
+                    let _ = proxy.send_event(AppEvent::PositionFinished(Some(point(
+                        button_event.root_x,
+                        button_event.root_y,
+                    ))));
                     break;
                 }
                 _ => {}

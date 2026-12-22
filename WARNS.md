@@ -1,0 +1,4 @@
+- break/continue outside loops
+- goto from within a function/loop
+- for inside eachother with the same iterator name
+-

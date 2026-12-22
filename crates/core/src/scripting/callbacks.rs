@@ -137,15 +137,17 @@ impl Callbacks {
                                             match function.call_arg::<Value<'_>>(args) {
                                                 Ok(call_result) => result = call_result,
                                                 Err(error) => {
-                                                    let error = user_data
+                                                    if let Some(error) = user_data
                                                         .script_engine()
-                                                        .process_js_error(&ctx, error);
-                                                    warn!(
-                                                        ?call_key,
-                                                        ?function_key,
-                                                        error = %error,
-                                                        "callback function call failed"
-                                                    );
+                                                        .callback_failure(&ctx, error)
+                                                    {
+                                                        warn!(
+                                                            ?call_key,
+                                                            ?function_key,
+                                                            error = %error,
+                                                            "callback function call failed"
+                                                        );
+                                                    }
                                                 }
                                             }
                                         }
@@ -178,16 +180,18 @@ impl Callbacks {
                                     .into_future::<Value<'_>>()
                                     .await
                                     .unwrap_or_else(|error| {
-                                        let error = promise_ctx
+                                        if let Some(error) = promise_ctx
                                             .user_data()
                                             .script_engine()
-                                            .process_js_error(&promise_ctx, error);
-                                        warn!(
-                                            ?promise_call_key,
-                                            error = %error,
-                                            fallback = "undefined",
-                                            "callback promise failed; defaulting to undefined"
-                                        );
+                                            .callback_failure(&promise_ctx, error)
+                                        {
+                                            warn!(
+                                                ?promise_call_key,
+                                                error = %error,
+                                                fallback = "undefined",
+                                                "callback promise failed; defaulting to undefined"
+                                            );
+                                        }
                                         Value::new_undefined(promise_ctx)
                                     });
                                 if sender.send(result).is_err() {
@@ -277,12 +281,13 @@ impl Callbacks {
         match function.call_arg::<Value<'_>>(args_obj) {
             Ok(result) => result,
             Err(error) => {
-                let error = ctx.user_data().script_engine().process_js_error(ctx, error);
-                warn!(
-                    ?function_key,
-                    error = %error,
-                    "call_sync_returning: callback failed"
-                );
+                if let Some(error) = ctx.user_data().script_engine().callback_failure(ctx, error) {
+                    warn!(
+                        ?function_key,
+                        error = %error,
+                        "call_sync_returning: callback failed"
+                    );
+                }
                 Value::new_undefined(ctx.clone())
             }
         }
@@ -351,19 +356,25 @@ impl Callbacks {
                     let promise = promise.clone();
                     let promise_ctx = ctx.clone();
                     ctx.spawn(async move {
-                        if let Err(error) = promise.into_future::<Value<'_>>().await {
-                            let error = promise_ctx
+                        if let Err(error) = promise.into_future::<Value<'_>>().await
+                            && let Some(error) = promise_ctx
                                 .user_data()
                                 .script_engine()
-                                .process_js_error(&promise_ctx, error);
-                            warn!(?function_key, error = %error, "{caller}: async callback failed");
+                                .callback_failure(&promise_ctx, error)
+                        {
+                            warn!(
+                                ?function_key,
+                                error = %error,
+                                "{caller}: async callback failed"
+                            );
                         }
                     });
                 }
             }
             Err(error) => {
-                let error = ctx.user_data().script_engine().process_js_error(ctx, error);
-                warn!(?function_key, error = %error, "{caller}: callback failed");
+                if let Some(error) = ctx.user_data().script_engine().callback_failure(ctx, error) {
+                    warn!(?function_key, error = %error, "{caller}: callback failed");
+                }
             }
         }
     }

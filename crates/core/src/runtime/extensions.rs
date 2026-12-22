@@ -9,6 +9,7 @@ use std::{
 use color_eyre::{Result, eyre::OptionExt};
 use extension::{
     Host,
+    host::ProcessGroup,
     protocol::Protocol,
     protocols::{opencv::OpenCVProtocol, selection::SelectionProtocol},
 };
@@ -31,6 +32,13 @@ const SELECTION_TIMEOUT: Duration = Duration::from_mins(1);
 /// downscaling, so it gets a much longer leash.
 const OPENCV_TIMEOUT: Duration = Duration::from_mins(10);
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExtensionDiscovery {
+    None,
+    Selection,
+    All,
+}
+
 pub type ExtensionHandle<T> = AsyncResource<Option<Arc<T>>>;
 
 #[derive(Clone, Debug)]
@@ -43,9 +51,10 @@ impl Extensions {
     pub async fn new(
         task_tracker: TaskTracker,
         cancellation_token: CancellationToken,
-        discover_extensions: bool,
+        discovery: ExtensionDiscovery,
+        process_group: ProcessGroup,
     ) -> Result<Self> {
-        if !discover_extensions {
+        if discovery == ExtensionDiscovery::None {
             return Ok(Self {
                 selection: AsyncResource::with_value(None, cancellation_token.clone()),
                 opencv: AsyncResource::with_value(None, cancellation_token),
@@ -64,14 +73,23 @@ impl Extensions {
                 directory,
                 &task_tracker,
                 &cancellation_token,
+                process_group,
                 selection.clone(),
             ),
-            Self::setup_opencv(
-                directory,
-                &task_tracker,
-                &cancellation_token,
-                opencv.clone(),
-            ),
+            async {
+                if discovery == ExtensionDiscovery::Selection {
+                    opencv.set(None);
+                    return Ok(());
+                }
+                Self::setup_opencv(
+                    directory,
+                    &task_tracker,
+                    &cancellation_token,
+                    process_group,
+                    opencv.clone(),
+                )
+                .await
+            },
         );
         selection_result?;
         opencv_result?;
@@ -132,6 +150,7 @@ impl Extensions {
         directory: &Path,
         task_tracker: &TaskTracker,
         cancellation_token: &CancellationToken,
+        process_group: ProcessGroup,
         handle: ExtensionHandle<Host<SelectionProtocol>>,
     ) -> Result<()> {
         Self::setup("selection", directory, task_tracker, handle, async |path| {
@@ -142,7 +161,8 @@ impl Extensions {
                     cancellation_token.clone(),
                     SELECTION_TIMEOUT,
                 )
-                .await?,
+                .await?
+                .with_process_group(process_group),
             );
 
             Ok((Arc::clone(&host), host))
@@ -154,6 +174,7 @@ impl Extensions {
         directory: &Path,
         task_tracker: &TaskTracker,
         cancellation_token: &CancellationToken,
+        process_group: ProcessGroup,
         handle: ExtensionHandle<OpenCVClient>,
     ) -> Result<()> {
         Self::setup("opencv", directory, task_tracker, handle, async |path| {
@@ -168,7 +189,8 @@ impl Extensions {
                     OPENCV_TIMEOUT,
                     ProgressHandler::new(Arc::clone(&progress)),
                 )
-                .await?,
+                .await?
+                .with_process_group(process_group),
             );
             let client = OpenCVClient::new(
                 Arc::clone(&host),

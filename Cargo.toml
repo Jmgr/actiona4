@@ -12,6 +12,7 @@ members = [
     "crates/doc-generator",
     "crates/e2e",
     "crates/editor",
+    "crates/execution",
     "crates/extension",
     "crates/extensions/opencv",
     "crates/extensions/selection",
