@@ -18,7 +18,9 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window,
     assets::IconName,
     base::StyledExt,
-    component::{ActiveTheme as _, dock::DockArea, status_bar::StatusBar, tooltip::Tooltip},
+    component::{
+        ActiveTheme as _, TitleBar, dock::DockArea, status_bar::StatusBar, tooltip::Tooltip,
+    },
     div,
     prelude::FluentBuilder as _,
 };
@@ -122,8 +124,21 @@ pub struct Editor {
     unsaved_prompt_open: bool,
 }
 
+fn needs_title_bar(window: &Window) -> bool {
+    cfg!(target_os = "linux")
+        && matches!(
+            window.window_decorations(),
+            gpui_kit::Decorations::Client { .. }
+        )
+        && !window.is_fullscreen()
+}
+
+fn title_bar(title: impl IntoElement) -> TitleBar {
+    TitleBar::new().child(div().flex_1().min_w_0().truncate().child(title))
+}
+
 impl Render for Editor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .v_flex()
             .size_full()
@@ -289,6 +304,13 @@ impl Render for Editor {
             .on_modifiers_changed(cx.listener(|editor, _: &ModifiersChangedEvent, _, cx| {
                 editor.menu_bar.update(cx, |_, cx| cx.notify());
             }))
+            .when(needs_title_bar(window), |root| {
+                root.child(title_bar(self.title(cx)).on_close_window(cx.listener(
+                    |editor, _, window, cx| {
+                        editor.on_quit(&Quit, window, cx);
+                    },
+                )))
+            })
             .child(
                 div()
                     .h_8()

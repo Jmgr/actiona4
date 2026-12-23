@@ -107,6 +107,44 @@ fn edit_label(cx: &mut VisualTestContext, text: &str) {
     cx.run_until_parked();
 }
 
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn client_title_bar_respects_unsaved_changes(cx: &TestAppContext) {
+    use gpui_kit::Decorations;
+
+    let dir = tempdir().unwrap();
+    let (_, mut cx) = sample_fixture(cx, dir.path());
+    let handle = cx.update(|window, _| {
+        assert!(window.try_find("title-bar").is_none());
+        window.window_handle()
+    });
+    cx.simulate_window_decorations_change(
+        handle,
+        Decorations::Client {
+            tiling: gpui_kit::Tiling::default(),
+        },
+    );
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.find("title-bar");
+    });
+    edit_label(&mut cx, "modified");
+    cx.update(|window, cx| window.click("close", cx));
+    cx.run_until_parked();
+    assert!(cx.cx.has_pending_prompt());
+    cx.cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(cx.window_title().unwrap(), "*Untitled — Actiona 4");
+
+    cx.simulate_window_decorations_change(handle, Decorations::Server);
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("title-bar").is_none());
+    });
+}
+
 #[gpui_kit::test]
 fn untitled_script_starts_empty_and_accepts_the_first_action(cx: &TestAppContext) {
     let dir = tempdir().unwrap();

@@ -381,12 +381,20 @@ fn header(cx: &App) -> Div {
 }
 
 impl Render for DetachedPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let main = self.host.main;
         let root = div()
             .v_flex()
             .size_full()
             .key_context(EDITOR_CONTEXT)
+            .when(super::needs_title_bar(window), |root| {
+                let host = self.host.clone();
+                let kind = self.kind;
+                root.child(
+                    super::title_bar(kind.title(cx))
+                        .on_close_window(move |_, _, cx| host.return_panel(kind, false, cx)),
+                )
+            })
             .child(
                 header(cx)
                     .child(div().flex_1().child(self.kind.title(cx)))

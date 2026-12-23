@@ -56,6 +56,10 @@ impl Editor {
     }
 
     pub(super) fn update_title(&self, window: &mut Window, cx: &App) {
+        window.set_window_title(&self.title(cx));
+    }
+
+    pub(super) fn title(&self, cx: &App) -> String {
         let path = self
             .pending_save
             .as_ref()
@@ -69,7 +73,7 @@ impl Editor {
             |name| name.to_string_lossy().into_owned(),
         );
         let mark = if self.modified(cx) { "*" } else { "" };
-        window.set_window_title(&format!("{mark}{name} — Actiona 4"));
+        format!("{mark}{name} — Actiona 4")
     }
 
     pub(super) fn file_status(&self, cx: &App) -> SharedString {
