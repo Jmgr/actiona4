@@ -343,6 +343,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ai"
+version = "0.4.0"
+dependencies = [
+ "config",
+ "parking_lot 0.13.0",
+ "secrets",
+ "serde",
+ "serde_json",
+ "strum",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "aligned"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9882,6 +9899,7 @@ dependencies = [
  "oo7",
  "serde",
  "serde_json",
+ "strum",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

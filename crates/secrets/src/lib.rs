@@ -30,6 +30,7 @@
 use std::{fmt, result::Result as StdResult, str::FromStr};
 
 use serde::{Deserialize, Serialize};
+use strum::EnumIs;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -94,7 +95,7 @@ impl fmt::Debug for Secret {
 }
 
 /// Whether the system may ask the user to authorize an operation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, EnumIs, Eq, PartialEq)]
 pub enum UnlockPolicy {
     Interactive,
     /// Return [`Error::Locked`] when a prompt would be required.
@@ -138,6 +139,7 @@ impl SecretStore {
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(EnumIs)]
 enum Operation<'a> {
     Get,
     Set { label: &'a str, secret: &'a Secret },

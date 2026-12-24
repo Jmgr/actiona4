@@ -52,10 +52,10 @@ impl SecretStore {
             .await
             .map_err(|_| Error::Unavailable)?;
         let alias = dbus::Service::DEFAULT_COLLECTION;
-        let interactive = self.policy == UnlockPolicy::Interactive;
+        let interactive = self.policy.is_interactive();
         let collection = match service.read_alias(alias).await.map_err(backend)? {
             Some(collection) => collection,
-            None if !matches!(operation, Operation::Set { .. }) => return Ok(None),
+            None if !operation.is_set() => return Ok(None),
             None if !interactive => return Err(Error::Unavailable),
             None => service
                 .create_collection("Default", Some(alias), None)
