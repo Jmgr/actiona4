@@ -22,6 +22,7 @@ members = [
     "crates/macros",
     "crates/run",
     "crates/screenshot",
+    "crates/secrets",
     "crates/types",
     "crates/updater",
     "crates/xtask",
@@ -234,6 +235,7 @@ uuid = "1.29.3"
 versions = "8.0.1"
 wildmatch = "2.7.0"
 winit = { version = "0.30.13", default-features = false }
+zeroize = "1.9.2"
 
 # Windows
 tray-icon = { version = "0.26.1", default-features = false }
@@ -248,6 +250,7 @@ ksni = "0.3.7"
 memfd = "0.6.6"
 memmap2 = "0.9.12"
 notify-rust = { version = "4.19.0", default-features = false }
+oo7 = { version = "0.6.0", default-features = false, features = ["async-std", "native_crypto", "unstable"] }
 pixels = "0.17.2"
 procfs = { version = "0.18.0", default-features = false }
 raw-window-handle = "0.6.2"
