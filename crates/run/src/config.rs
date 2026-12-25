@@ -12,6 +12,13 @@ fn parse_bool(value: &str) -> Result<bool> {
 
 pub async fn run(config: &CommonConfig, key: ConfigKey, value: Option<&str>) -> Result<()> {
     match (key, value) {
+        (ConfigKey::AiEnabled, Some(v)) => {
+            let enabled = parse_bool(v)?;
+            config.settings_mut(|s| s.ai_enabled = enabled).await?;
+        }
+        (ConfigKey::AiEnabled, None) => {
+            println!("{}", config.settings(|s| s.ai_enabled));
+        }
         (ConfigKey::UpdateCheck, Some(v)) => {
             let v = parse_bool(v)?;
             config.settings_mut(|s| s.update_check = v).await?;

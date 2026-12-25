@@ -53,6 +53,35 @@ fn script_json(actions: &ActionTree, program: &str) -> Value {
     })
 }
 
+#[test]
+fn ignores_unknown_fields_in_script_documents() {
+    let mut document = script_json(&ActionTree::default(), "test");
+    let id = Uuid::new_v4();
+    document["content"]["attachments"][id.to_string()] = json!(Attachment {
+        name: "note".to_owned(),
+        filename: None,
+        kind: AttachmentKind::Text { grapheme_count: 1 },
+    });
+    let original = document.clone();
+    for path in [
+        "",
+        "/metadata",
+        "/metadata/environment",
+        "/metadata/monitors/0",
+        "/metadata/monitors/0/rect",
+        "/metadata/monitors/0/rect/top_left",
+        "/metadata/monitors/0/rect/size",
+        "/content",
+        "/content/actions",
+        &format!("/content/attachments/{id}"),
+        &format!("/content/attachments/{id}/kind/Text"),
+    ] {
+        document.pointer_mut(path).expect("fixture path")["extra"] = json!(true);
+    }
+    let decoded = ScriptDocument::decode(&document).expect("extended script");
+    assert_eq!(json!(decoded), original);
+}
+
 fn append_labeled_action(actions: &mut ActionTree, label: &str) {
     let action = actions
         .append_new_action(&Click::DEFINITION, actions.root())

@@ -45,6 +45,7 @@ winrt-toast-reborn.workspace = true
 [dependencies]
 action-execution = { path = "../action-execution" }
 actiona_core = { package = "core", path = "../core" }
+ai = { path = "../ai" }
 common = { path = "../common" }
 config = { path = "../config" }
 execution = { path = "../execution" }
@@ -55,7 +56,7 @@ updater = { path = "../updater" }
 clap = { workspace = true, features = ["derive", "env"] }
 clap_complete.workspace = true
 color-eyre.workspace = true
-dialoguer.workspace = true
+dialoguer = { workspace = true, features = ["password"] }
 directories.workspace = true
 enigo.workspace = true
 flate2.workspace = true
@@ -69,6 +70,8 @@ rquickjs.workspace = true
 rustyline = { workspace = true, features = ["derive"] }
 sadness-generator.workspace = true
 same-file.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
 shell-words.workspace = true
 strum = { workspace = true, features = ["derive"] }
 time.workspace = true
@@ -79,6 +82,7 @@ tracing-subscriber = { workspace = true, features = ["std", "env-filter", "fmt",
 two-face.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 versions.workspace = true
+zeroize.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
 build-support = { path = "../build-support" }

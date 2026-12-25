@@ -1705,6 +1705,7 @@ dependencies = [
  "directories",
  "parking_lot 0.13.0",
  "serde",
+ "serde_ignored",
  "strum",
  "time",
  "tokio",
@@ -2468,6 +2469,7 @@ checksum = "25f104b501bf2364e78d0d3974cbc774f738f5865306ed128e1e0d7499c0ad96"
 dependencies = [
  "console",
  "shell-words",
+ "zeroize",
 ]
 
 [[package]]
@@ -9382,6 +9384,7 @@ version = "0.4.0"
 dependencies = [
  "action-definition",
  "action-execution",
+ "ai",
  "build-support",
  "built 0.9.0",
  "cfg_aliases",
@@ -9411,6 +9414,8 @@ dependencies = [
  "rustyline",
  "sadness-generator",
  "same-file",
+ "serde",
+ "serde_json",
  "shell-words",
  "strum",
  "tempfile",
@@ -9425,6 +9430,7 @@ dependencies = [
  "versions",
  "windows 0.62.2",
  "winrt-toast-reborn",
+ "zeroize",
 ]
 
 [[package]]
@@ -10164,6 +10170,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "serde_ignored"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "115dffd5f3853e06e746965a20dcbae6ee747ae30b543d91b0e089668bb07798"
+dependencies = [
+ "serde",
+ "serde_core",
 ]
 
 [[package]]

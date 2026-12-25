@@ -7,6 +7,10 @@ pub type Result<T> = StdResult<T, Error>;
 /// Avoid echoing raw TOML, user-provided URLs or credentials in diagnostics.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("AI features are disabled. Run `actiona-run ai enable` to enable them.")]
+    Disabled,
+    #[error("cannot read the AI preference from settings.toml")]
+    LoadPreference,
     #[error("cannot locate the Actiona settings directory")]
     Directory,
     #[error("cannot read ai-connections.toml, check its permissions and TOML structure")]

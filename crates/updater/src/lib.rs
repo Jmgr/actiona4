@@ -320,6 +320,20 @@ mod tests {
     }
 
     #[test]
+    fn update_response_accepts_additional_server_fields() {
+        let mut response = serde_json::json!({
+            "update_available": true,
+            "info": version_info("1.2.3"),
+            "extra": true,
+        });
+        response["info"]["extra"] = serde_json::json!(true);
+        let parsed: super::UpdateResponse =
+            serde_json::from_value(response).expect("extended response");
+        assert!(parsed.update_available);
+        assert!(parsed.info.is_some());
+    }
+
+    #[test]
     fn successful_check_stores_available_version_and_resets_failure_tracking() {
         let mut state = CommonState {
             consecutive_update_check_failures: 12,

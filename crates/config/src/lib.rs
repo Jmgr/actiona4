@@ -13,7 +13,7 @@ mod state;
 mod store;
 
 pub use crate::{
-    settings::{CommonSettings, DEFAULT_TELEMETRY, DEFAULT_UPDATE_CHECK},
+    settings::{CommonSettings, DEFAULT_AI_ENABLED, DEFAULT_TELEMETRY, DEFAULT_UPDATE_CHECK},
     state::{Channel, CommonState, VersionInfo},
     store::Store,
 };
@@ -129,5 +129,29 @@ impl CommonConfig {
         R: Send,
     {
         self.state.with_mut(operation).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CommonSettings, CommonState};
+
+    #[test]
+    fn loads_partial_settings_and_state_with_obsolete_fields() {
+        let settings: CommonSettings =
+            toml::from_str("ai_enabled = false\nobsolete = 3").expect("settings");
+        assert!(!settings.ai_enabled);
+        assert!(settings.update_check);
+        let state: CommonState =
+            toml::from_str("first_time_init = true\nold_flag = false").expect("state");
+        assert!(state.first_time_init);
+        assert_eq!(state.consecutive_update_check_failures, 0);
+        assert!(state.next_update_check.is_none());
+    }
+
+    #[test]
+    fn rejects_invalid_values_for_known_fields() {
+        assert!(toml::from_str::<CommonSettings>("ai_enabled = 'no'").is_err());
+        assert!(toml::from_str::<CommonState>("first_time_init = 1").is_err());
     }
 }

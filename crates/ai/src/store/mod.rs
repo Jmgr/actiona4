@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use config::{Store, settings_store};
+use config::{CommonSettings, Store, settings_store};
 use secrets::{Secret, SecretId, SecretStore, UnlockPolicy};
 use serde::{Deserialize, Serialize};
 use strum::IntoEnumIterator as _;
@@ -23,11 +23,13 @@ mod tests;
 const FILENAME: &str = "ai-connections.toml";
 
 #[derive(Clone, Default, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 struct Settings {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     defaults: BTreeMap<Provider, ConnectionId>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     capability_defaults: BTreeMap<ConnectionScope, BTreeMap<Capability, ConnectionId>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     connections: Vec<Connection>,
 }
 
@@ -115,7 +117,22 @@ impl ConnectionStore {
         })
     }
 
+    // Check the shared preference in the same directory as the connection file.
+    // A long-lived caller may have opened this snapshot before another process
+    // disabled AI. Recheck on reload, mutation and credential access.
+    async fn ensure_enabled(file: &Store<Settings>) -> Result<()> {
+        let path = file.path();
+        let directory = path.parent().ok_or(Error::Directory)?;
+        let common = Store::<CommonSettings>::new(directory.to_owned(), CommonSettings::FILENAME);
+        common.load().await.map_err(|_| Error::LoadPreference)?;
+        if !common.with(|settings| settings.ai_enabled) {
+            return Err(Error::Disabled);
+        }
+        Ok(())
+    }
+
     async fn read(file: &Store<Settings>) -> Result<Settings> {
+        Self::ensure_enabled(file).await?;
         file.load().await.map_err(|_| Error::Load)?;
         let mut settings = file.with(Clone::clone);
         settings.validate()?;
@@ -244,8 +261,10 @@ impl ConnectionStore {
         self.commit(next, None, None).await
     }
 
+    /// Check the current AI preference even for connections without authentication.
     /// Only a connection configured without authentication returns `Ok(None)`.
     pub async fn credentials(&self, id: ConnectionId) -> Result<Option<Secret>> {
+        Self::ensure_enabled(&self.file).await?;
         let Some(key) = self.get(id)?.secret_id else {
             return Ok(None);
         };

@@ -27,18 +27,15 @@ pub struct VersionInfo {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct CommonState {
-    #[serde(default, with = "time::serde::iso8601::option")]
+    #[serde(with = "time::serde::iso8601::option")]
     pub next_update_check: Option<OffsetDateTime>,
-    #[serde(default)]
     pub new_version_available: Option<VersionInfo>,
-    #[serde(default)]
     pub last_notified_version: Option<SemVer>,
-    #[serde(default)]
     pub consecutive_update_check_failures: u32,
-    #[serde(default, with = "time::serde::iso8601::option")]
+    #[serde(with = "time::serde::iso8601::option")]
     pub last_update_check_failure_notice: Option<OffsetDateTime>,
-    #[serde(default)]
     pub first_time_init: bool,
 }
 

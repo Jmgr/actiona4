@@ -507,6 +507,23 @@ async fn failed_save_rolls_back_but_failed_cleanup_preserves_commit() {
 }
 
 #[tokio::test]
+async fn deleting_the_last_connection_omits_empty_collections() {
+    let fixture = Fixture::new();
+    let mut store = fixture.open().await;
+    let id = store
+        .create(create(Provider::Ollama, "Local"))
+        .await
+        .expect("create connection");
+    store.delete(id, None).await.expect("delete connection");
+
+    let contents = fs::read_to_string(store.file.path())
+        .await
+        .expect("read settings");
+    assert!(contents.trim().is_empty(), "{contents}");
+    assert!(fixture.open().await.list().is_empty());
+}
+
+#[tokio::test]
 async fn implicit_default_is_saved_and_shared_key_ids_are_rejected() {
     let fixture = Fixture::new();
     let mut store = fixture.open().await;
@@ -603,8 +620,33 @@ fn automatic_targets_keep_provider_references_unambiguous() {
         serde_json::from_value::<ConnectionTarget>(wire).expect("provider"),
         ConnectionTarget::Provider(reference)
     );
+    for (wire, expected) in [
+        (
+            json!({"provider":"gemini", "future":true}),
+            ConnectionTarget::Provider(any(Provider::Gemini)),
+        ),
+        (
+            json!({"connection":"local", "future":true}),
+            automatic(ConnectionScope::Local),
+        ),
+        (
+            json!({"provider":"gemini","connection":{"named":"Work"},"future":1}),
+            ConnectionTarget::Provider(ConnectionRef {
+                provider: Provider::Gemini,
+                selection: ConnectionSelection::Named("Work".to_owned()),
+            }),
+        ),
+    ] {
+        assert_eq!(
+            serde_json::from_value::<ConnectionTarget>(wire).expect("extended target"),
+            expected
+        );
+    }
     for invalid in [
         json!({"provider":"openai","connection":"local"}),
+        json!({"provider":null,"connection":"any"}),
+        json!({"provider":"openai","connection":null}),
+        json!({"provider":"openai","connection":"any","endpoint":"https://example.com"}),
         json!({"connection":"local","endpoint":"https://example.com"}),
         json!({"provider":"invalid","connection":"any"}),
         json!({"connection":{"named":"Work"}}),
@@ -838,5 +880,73 @@ async fn unknown_support_requires_opt_in_and_does_not_follow_endpoint_changes() 
     assert!(matches!(
         reader.resolve_for(&automatic(Local), TextGeneration),
         Err(Error::MissingConnection)
+    ));
+}
+
+#[tokio::test]
+async fn disabling_ai_blocks_open_stores_and_preserves_connections() {
+    let fixture = Fixture::new();
+    let common = Store::<CommonSettings>::new(
+        fixture.directory.path().to_owned(),
+        CommonSettings::FILENAME,
+    );
+    fs::write(common.path(), "update_check = false")
+        .await
+        .expect("older settings");
+    let mut store = fixture.open().await;
+    let local = store
+        .create(create(Provider::Ollama, "Local"))
+        .await
+        .expect("local");
+    let cloud = store
+        .create(create(Provider::Gemini, "Cloud"))
+        .await
+        .expect("cloud");
+    common
+        .with_mut(|s| s.ai_enabled = false)
+        .await
+        .expect("disable");
+
+    let open = ConnectionStore::load(
+        Store::new(fixture.directory.path().to_owned(), FILENAME),
+        Vault::Memory(fixture.memory.clone()),
+    )
+    .await;
+    assert!(matches!(open, Err(Error::Disabled)));
+    assert!(matches!(store.reload().await, Err(Error::Disabled)));
+    assert!(matches!(
+        store.credentials(local).await,
+        Err(Error::Disabled)
+    ));
+    assert!(matches!(
+        store.credentials(cloud).await,
+        Err(Error::Disabled)
+    ));
+    assert!(matches!(
+        store.delete(cloud, None).await,
+        Err(Error::Disabled)
+    ));
+
+    common
+        .with_mut(|s| s.ai_enabled = true)
+        .await
+        .expect("enable");
+    store.reload().await.expect("reload restored connections");
+    assert!(store.credentials(local).await.expect("local").is_none());
+    assert_eq!(
+        store
+            .credentials(cloud)
+            .await
+            .expect("cloud")
+            .expect("key")
+            .expose(),
+        "original-api-key"
+    );
+    fs::write(common.path(), "ai_enabled = invalid")
+        .await
+        .expect("bad preference");
+    assert!(matches!(
+        store.credentials(cloud).await,
+        Err(Error::LoadPreference)
     ));
 }

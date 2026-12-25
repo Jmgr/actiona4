@@ -142,26 +142,17 @@ impl<'de> Visitor<'de> for DurationValueVisitor {
         duration_from_milliseconds(v).map(DurationValue)
     }
 
-    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
     where
         A: MapAccess<'de>,
     {
-        let mut secs = None;
-        let mut nanos = None;
-
-        while let Some(key) = map.next_key::<String>()? {
-            match key.as_str() {
-                "secs" => secs = Some(map.next_value()?),
-                "nanos" => nanos = Some(map.next_value()?),
-                _ => {
-                    let _ = map.next_value::<de::IgnoredAny>()?;
-                }
-            }
+        #[derive(Deserialize)]
+        struct Parts {
+            secs: u64,
+            nanos: u32,
         }
 
-        let secs = secs.ok_or_else(|| de::Error::missing_field("secs"))?;
-        let nanos = nanos.ok_or_else(|| de::Error::missing_field("nanos"))?;
-
+        let Parts { secs, nanos } = Parts::deserialize(de::value::MapAccessDeserializer::new(map))?;
         Ok(DurationValue(Duration::new(secs, nanos)))
     }
 }

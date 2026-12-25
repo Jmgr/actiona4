@@ -1,10 +1,24 @@
 use serde::{Deserialize, Serialize};
-use strum::{EnumIs, EnumIter};
+use strum::{EnumIs, EnumIter, EnumString, IntoStaticStr};
 
 use crate::Provider;
 
-#[derive(Clone, Copy, Debug, Deserialize, EnumIter, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Deserialize,
+    EnumIter,
+    EnumString,
+    Eq,
+    IntoStaticStr,
+    Ord,
+    PartialEq,
+    PartialOrd,
+    Serialize,
+)]
 #[serde(rename_all = "kebab-case")]
+#[strum(serialize_all = "kebab-case", const_into_str)]
 pub enum Capability {
     TextGeneration,
     ImageGeneration,

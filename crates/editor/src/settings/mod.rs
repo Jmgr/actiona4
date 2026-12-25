@@ -174,10 +174,14 @@ pub enum PanelKind {
 #[serde(default)]
 pub struct EditorState {
     pub toolbar_hidden: bool,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub hidden_panels: BTreeSet<PanelKind>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub detached_panels: BTreeMap<PanelKind, WindowBounds>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub recent_files: Vec<PathBuf>,
     pub window_bounds: Option<WindowBounds>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub script_columns: Vec<ScriptColumnLayout>,
 }
 
@@ -221,9 +225,62 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{
-        DEFAULT_UNDO_HISTORY_LIMIT, EDITOR_SETTINGS_FILE, EditorSettings, EditorSettingsSaver,
+        DEFAULT_UNDO_HISTORY_LIMIT, EDITOR_SETTINGS_FILE, EDITOR_STATE_FILE, EditorSettings,
+        EditorSettingsSaver, EditorState,
     };
     use crate::{shortcuts::ShortcutOverrides, theme::ThemePreference};
+
+    #[test]
+    fn loads_editor_settings_and_state_with_obsolete_fields() {
+        let directory = tempdir().expect("settings directory");
+        let settings =
+            Store::<EditorSettings>::new(directory.path().to_owned(), EDITOR_SETTINGS_FILE);
+        let state = Store::<EditorState>::new(directory.path().to_owned(), EDITOR_STATE_FILE);
+        fs::write(settings.path(), "max_recent_files = 5\nobsolete = 1").expect("write settings");
+        fs::write(
+            state.path(),
+            "old_panel = true\n[[script_columns]]\nkey = 'action'\nwidth = 80\nvisible = true",
+        )
+        .expect("write state");
+
+        block_on(Compat::new(async {
+            settings.load().await.expect("load settings");
+            state.load().await.expect("load state");
+        }));
+        settings.with(|settings| {
+            assert_eq!(settings.max_recent_files, 5);
+            assert_eq!(settings.undo_history_limit, DEFAULT_UNDO_HISTORY_LIMIT);
+        });
+        state.with(|state| {
+            assert_eq!(state.script_columns[0].key, "action");
+            assert!(state.hidden_panels.is_empty());
+        });
+    }
+
+    #[test]
+    fn editor_state_omits_empty_collections_and_restores_their_defaults() {
+        let directory = tempdir().expect("create state directory");
+        let store = Store::<EditorState>::new(directory.path().to_owned(), EDITOR_STATE_FILE);
+        block_on(Compat::new(async {
+            store
+                .with_mut(|state| state.toolbar_hidden = true)
+                .await
+                .expect("save state");
+            let contents = fs::read_to_string(store.path()).expect("read state");
+            assert_eq!(contents.trim(), "toolbar_hidden = true");
+
+            let restored =
+                Store::<EditorState>::new(directory.path().to_owned(), EDITOR_STATE_FILE);
+            restored.load().await.expect("reload state");
+            restored.with(|state| {
+                assert!(state.toolbar_hidden);
+                assert!(state.hidden_panels.is_empty());
+                assert!(state.detached_panels.is_empty());
+                assert!(state.recent_files.is_empty());
+                assert!(state.script_columns.is_empty());
+            });
+        }));
+    }
 
     #[test]
     fn shortcut_overrides_round_trip_with_other_editor_settings() {

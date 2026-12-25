@@ -29,6 +29,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ignores_unknown_fields_in_parameter_values() {
+        use action_definition::parameters::{array::ArrayItem, labelled_branches::LabelledBranch};
+
+        assert!(
+            serde_json::from_value::<Scriptable<String>>(json!({
+                "mode": "static", "value": "ok", "extra": true
+            }))
+            .is_ok()
+        );
+        assert!(
+            serde_json::from_value::<ArrayItem>(json!({
+                "type": "text", "value": "ok", "extra": true
+            }))
+            .is_ok()
+        );
+        assert!(
+            serde_json::from_value::<LabelledBranch>(json!({
+                "name": "A", "value": "1", "extra": true
+            }))
+            .is_ok()
+        );
+    }
+
+    #[test]
     fn click_roundtrips() {
         assert_roundtrips(&ActionInstance::Click(Click::default().into()));
     }

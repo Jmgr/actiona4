@@ -644,3 +644,33 @@ pub async fn play_impl(
 
     playback_result
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{MACRO_VERSION, MacroData};
+
+    #[test]
+    fn ignores_unknown_fields_in_recorded_macros() {
+        let data = json!({
+            "version": MACRO_VERSION,
+            "metadata": {
+                "durationMs": 5,
+                "recordedAt": "2026-01-01T00:00:00Z",
+                "platform": "linux",
+                "displays": [{
+                    "x": 0, "y": 0, "width": 640, "height": 480,
+                    "scaleFactor": 1.0, "isPrimary": true
+                }]
+            },
+            "events": [{ "type": "mouseMove", "timeMs": 1, "x": 5, "y": 6 }]
+        });
+        let mut extended = data.clone();
+        for path in ["", "/metadata", "/metadata/displays/0", "/events/0"] {
+            extended.pointer_mut(path).expect("fixture path")["extra"] = json!(true);
+        }
+        let decoded = serde_json::from_value::<MacroData>(extended).expect("extended macro");
+        assert_eq!(json!(decoded), data);
+    }
+}

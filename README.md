@@ -131,6 +131,26 @@ actiona-run macros record recording.amac
 actiona-run macros play recording.amac
 ```
 
+**Manage AI connections** — configure cloud accounts and local servers without opening the editor
+
+```sh
+actiona-run ai providers
+actiona-run ai add anthropic Work
+actiona-run ai add ollama Local
+actiona-run ai list --json
+actiona-run ai set-default text-generation ollama Local --scope local
+```
+
+Cloud accounts prompt for an API key with terminal echo disabled. On Linux, credentials
+are stored in the user's Secret Service keyring. For automation, pipe a single key
+into `actiona-run ai add gemini Personal --key-stdin`. Connections without credentials
+work without a keyring. See the [AI CLI guide](crates/ai/README.md#command-line-setup)
+for editing, defaults and removal. These commands do not contact AI providers.
+
+Use `actiona-run ai disable` to turn off all AI features, including local models.
+Check the setting with `actiona-run ai status`. Run `actiona-run ai enable` to
+restore access to your saved connections and keys.
+
 **REPL** — allows you to enter and evaluate code line by line
 
 ```sh

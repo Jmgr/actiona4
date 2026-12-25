@@ -4,11 +4,15 @@ use uuid::Uuid;
 
 use crate::store::Store;
 
+pub const DEFAULT_AI_ENABLED: bool = true;
 pub const DEFAULT_UPDATE_CHECK: bool = true;
 pub const DEFAULT_TELEMETRY: bool = false;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
 pub struct CommonSettings {
+    /// Controls all AI features, including local providers and editor settings visibility.
+    pub ai_enabled: bool,
     pub update_check: bool,
     pub telemetry: Option<Uuid>,
     /// Global hotkey that stops running scripts, e.g. `Ctrl+Alt+Shift+Q`, or `none` to disable
@@ -19,6 +23,7 @@ pub struct CommonSettings {
 impl Default for CommonSettings {
     fn default() -> Self {
         let mut settings = Self {
+            ai_enabled: DEFAULT_AI_ENABLED,
             update_check: DEFAULT_UPDATE_CHECK,
             telemetry: None,
             stop_hotkey: None,
@@ -31,8 +36,10 @@ impl Default for CommonSettings {
 }
 
 impl CommonSettings {
+    pub const FILENAME: &'static str = "settings.toml";
+
     pub fn new_store() -> Result<Store<Self>> {
-        crate::settings_store("settings.toml")
+        crate::settings_store(Self::FILENAME)
     }
 
     pub fn set_telemetry(&mut self, enabled: bool) {

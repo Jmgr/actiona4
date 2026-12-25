@@ -54,7 +54,14 @@ where
             Err(error) => return Err(error.into()),
         };
 
-        let parsed = toml::from_str(&contents)?;
+        // Report obsolete or misspelled fields without logging their values.
+        let parsed = serde_ignored::deserialize(toml::Deserializer::parse(&contents)?, |field| {
+            eprintln!(
+                "Warning: ignoring unknown field `{}` in {}",
+                field.to_string().escape_debug(),
+                self.inner.filename,
+            );
+        })?;
         *self.inner.value.write() = parsed;
 
         Ok(())

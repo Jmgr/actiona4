@@ -1,9 +1,11 @@
+use std::result::Result as StdResult;
+
 use secrets::{Secret, SecretId};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
 use url::Url;
 use uuid::Uuid;
 
-use crate::{Error, Locality, Provider, Result};
+use crate::{ConnectionScope, ConnectionTarget, Error, Locality, Provider, Result};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(transparent)]
@@ -11,10 +13,10 @@ pub struct ConnectionId(pub(crate) Uuid);
 
 /// Provider-specific portable selection. A script cannot override the destination.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "TargetFields")]
 pub struct ConnectionRef {
     pub provider: Provider,
-    #[serde(default, rename = "connection")]
+    #[serde(rename = "connection")]
     pub selection: ConnectionSelection,
 }
 
@@ -26,9 +28,74 @@ pub enum ConnectionSelection {
     Named(String),
 }
 
+// Read the provider before deciding how to interpret `connection`. Trying
+// two untagged variants could turn an invalid provider into an automatic target.
+#[derive(Deserialize)]
+pub struct TargetFields {
+    #[serde(default, deserialize_with = "present")]
+    provider: Option<Provider>,
+    #[serde(default, deserialize_with = "present")]
+    connection: Option<Selector>,
+    #[serde(default, deserialize_with = "present")]
+    endpoint: Option<IgnoredAny>,
+}
+
+// An explicit null is invalid even when the field can be omitted.
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    input: D,
+) -> StdResult<Option<T>, D::Error> {
+    T::deserialize(input).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Selector {
+    Account(ConnectionSelection),
+    Scope(ConnectionScope),
+}
+
+impl TryFrom<TargetFields> for ConnectionTarget {
+    type Error = &'static str;
+
+    fn try_from(fields: TargetFields) -> StdResult<Self, Self::Error> {
+        if fields.endpoint.is_some() {
+            return Err("a script cannot specify a connection endpoint");
+        }
+        let connection = fields.connection;
+        if let Some(provider) = fields.provider {
+            let selection = match connection {
+                Some(Selector::Account(selection)) => selection,
+                Some(Selector::Scope(_)) => return Err("a provider cannot specify a scope"),
+                None => ConnectionSelection::Any,
+            };
+            return Ok(Self::Provider(ConnectionRef {
+                provider,
+                selection,
+            }));
+        }
+        match connection {
+            Some(Selector::Account(ConnectionSelection::Any)) => Ok(Self::Automatic {
+                connection: ConnectionScope::Any,
+            }),
+            Some(Selector::Scope(connection)) => Ok(Self::Automatic { connection }),
+            _ => Err("expected a provider or a connection scope"),
+        }
+    }
+}
+
+impl TryFrom<TargetFields> for ConnectionRef {
+    type Error = &'static str;
+
+    fn try_from(fields: TargetFields) -> StdResult<Self, Self::Error> {
+        match ConnectionTarget::try_from(fields)? {
+            ConnectionTarget::Provider(reference) => Ok(reference),
+            ConnectionTarget::Automatic { .. } => Err("expected a provider"),
+        }
+    }
+}
+
 /// Local metadata. The key itself always lives in the system secret store.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Connection {
     pub id: ConnectionId,
     pub name: String,

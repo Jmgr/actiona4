@@ -59,6 +59,7 @@ mod built_info {
 }
 
 mod actiona_script;
+mod ai;
 mod args;
 mod config;
 mod init;
@@ -256,6 +257,15 @@ fn run_cli_with_args(args: Args) -> Result<()> {
                 "Warning: Unable to determine your version of Windows. Actiona Run is only supported on Windows 10 1607 or newer."
             );
         }
+    }
+
+    // AI configuration also works on a headless machine, without first-run
+    // prompts, a tray, a display or the scripting runtime.
+    if let Commands::Ai { command } = &args.command {
+        return Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(ai::run(command));
     }
 
     let show_tray_icon = show_tray_icon(&args.command);
@@ -511,6 +521,7 @@ fn run_cli_with_args(args: Args) -> Result<()> {
                     | Commands::Init { .. }
                     | Commands::Update
                     | Commands::Completions { .. }
+                    | Commands::Ai { .. }
                     | Commands::Config { .. }
                     | Commands::CrashTest { .. }
                     | Commands::Setup => {
@@ -598,6 +609,7 @@ const fn seed_from_command(command: &Commands) -> Option<u64> {
         Init { .. }
         | Update
         | Completions { .. }
+        | Ai { .. }
         | Config { .. }
         | Macros { .. }
         | Setup
@@ -614,6 +626,7 @@ const fn show_tray_icon(command: &Commands) -> bool {
         | Init { .. }
         | Update
         | Completions { .. }
+        | Ai { .. }
         | Config { .. }
         | Macros { .. }
         | Setup
@@ -634,6 +647,7 @@ fn stop_hotkey(command: &Commands, config: &CommonConfig) -> Result<Option<Hotke
         | Init { .. }
         | Update
         | Completions { .. }
+        | Ai { .. }
         | Config { .. }
         | Macros { .. }
         | Setup

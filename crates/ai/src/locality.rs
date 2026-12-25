@@ -1,7 +1,7 @@
 use std::net::Ipv4Addr;
 
 use serde::{Deserialize, Serialize};
-use strum::EnumIter;
+use strum::{EnumIter, EnumString, IntoStaticStr};
 use url::{Host, Url};
 
 use crate::{Connection, ConnectionRef, Result};
@@ -59,8 +59,22 @@ impl Connection {
 }
 
 /// A strict endpoint constraint for provider-independent selection.
-#[derive(Clone, Copy, Debug, Deserialize, EnumIter, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Deserialize,
+    EnumIter,
+    EnumString,
+    Eq,
+    IntoStaticStr,
+    Ord,
+    PartialEq,
+    PartialOrd,
+    Serialize,
+)]
 #[serde(rename_all = "lowercase")]
+#[strum(serialize_all = "lowercase", const_into_str)]
 pub enum ConnectionScope {
     Any,
     /// Loopback only. LAN and cloud services are excluded.
@@ -80,7 +94,7 @@ impl ConnectionScope {
 
 /// Portable action target. Provider selections retain their existing wire format.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(untagged, try_from = "crate::connection::TargetFields")]
 pub enum ConnectionTarget {
     Provider(ConnectionRef),
     Automatic { connection: ConnectionScope },
