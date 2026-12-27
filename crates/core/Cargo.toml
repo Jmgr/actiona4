@@ -59,6 +59,7 @@ winit.workspace = true
 winrt-toast-reborn.workspace = true
 
 [dependencies]
+ai = { path = "../ai" }
 common = { path = "../common" }
 defaults = { path = "../defaults" }
 dialogs = { path = "../dialogs" }
@@ -143,6 +144,7 @@ cfg_aliases.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
+ai = { path = "../ai", features = ["mock-generation"] }
 base64.workspace = true
 criterion.workspace = true
 httptest.workspace = true

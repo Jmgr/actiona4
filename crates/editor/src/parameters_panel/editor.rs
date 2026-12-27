@@ -16,6 +16,7 @@ use super::{
     source_code::SourceCodeEditor, text::TextEditor, unsigned_integer::UnsignedIntegerEditor,
     variable::VariableEditor,
 };
+use crate::{script_panel::FieldValue, settings::ai_enabled};
 
 /// The literal control for a field. The field owns script mode and the edit transaction.
 pub(super) trait ParameterEditor {
@@ -72,11 +73,12 @@ pub(super) trait ParameterEditor {
 
 impl dyn ParameterEditor {
     pub fn new(
-        kind: &'static ParameterKind,
+        data: &FieldValue,
         labels: Rc<[String]>,
         window: &mut Window,
         cx: &mut Context<Field>,
     ) -> Box<Self> {
+        let model_connection = data.model_connection.as_ref().filter(|_| ai_enabled(cx));
         let mut input = || {
             let input = cx.new(|cx| InputState::new(window, cx));
             cx.subscribe_in(
@@ -94,7 +96,18 @@ impl dyn ParameterEditor {
             .detach();
             input
         };
-        match kind {
+        if let Some(target) = model_connection {
+            return Box::new(super::ai_model::ModelEditor::new(
+                target.clone(),
+                input(),
+                window,
+                cx,
+            ));
+        }
+        match &data.parameter.kind {
+            ParameterKind::AiConnection(_) => {
+                Box::new(super::ai_connection::ConnectionEditor::new(window, cx))
+            }
             ParameterKind::Boolean(_) => Box::new(BooleanEditor::default()),
             ParameterKind::Enum(settings) => Box::new(EnumEditor::new(settings, window, cx)),
             ParameterKind::Integer(_) => Box::new(IntegerEditor { input: input() }),

@@ -183,9 +183,19 @@ mod tests {
     #[test]
     fn english_locale_has_exactly_the_action_metadata_keys() {
         let resource = english_resource();
-        let expected = action_metadata_keys()
+        let mut expected = action_metadata_keys()
             .map(display_key)
             .collect::<BTreeSet<_>>();
+        // The connection selector has dynamic account labels, including a provider argument.
+        expected.extend(
+            [
+                "ai-any-connection",
+                "ai-cloud-connection",
+                "ai-local-connection",
+                "ai-provider-connection",
+            ]
+            .map(str::to_owned),
+        );
         let mut actual = resource_keys(&resource);
         actual.retain(|key| !key.starts_with("summary-"));
         let missing = expected.difference(&actual).collect::<Vec<_>>();

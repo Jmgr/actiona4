@@ -2,8 +2,8 @@ use std::{collections::HashMap, mem, rc::Rc};
 
 use action_definition::{
     actions::{
-        ACTION_DEFINITIONS, ActionDefinition, ActionInstance, WithCommonParameters as _,
-        WithDefinition as _,
+        ACTION_DEFINITIONS, ActionCategory, ActionDefinition, ActionInstance,
+        WithCommonParameters as _, WithDefinition as _,
     },
     parameters::{ParameterKind, ParameterSection, action_list::ActionList},
 };
@@ -37,6 +37,7 @@ use crate::{
     action_icons::create_action_icon,
     description_tooltip::DescriptionTooltip,
     script_panel::{FieldValue, summary::input_summary},
+    settings::ai_enabled,
     translations::Translations,
 };
 
@@ -315,7 +316,11 @@ impl WaitDialog {
         let tr = cx.global::<Translations>();
         let mut choices = ACTION_DEFINITIONS
             .iter()
-            .filter(|def| def.is_waitable && !WaitCard::is_group(def))
+            .filter(|def| {
+                def.is_waitable
+                    && !WaitCard::is_group(def)
+                    && (def.category != ActionCategory::Ai || ai_enabled(cx))
+            })
             .map(|definition| Choice {
                 definition,
                 name: tr

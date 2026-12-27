@@ -23,24 +23,22 @@ pub struct ExecutionContext {
     state: ExecutionState,
 }
 
+pub fn variables<'js>(globals: &Object<'js>) -> rquickjs::Result<Object<'js>> {
+    if globals.contains_key("vars")? {
+        return globals.get("vars");
+    }
+    let vars = Object::new(globals.ctx().clone())?;
+    globals.set("vars", vars.clone())?;
+    Ok(vars)
+}
+
 impl ExecutionContext {
     pub async fn set_variable<V>(&self, name: &str, value: V) -> Result<(), ScriptError>
     where
         V: for<'js> IntoJs<'js> + Send,
     {
         self.script_engine
-            .with(|ctx| {
-                let globals = ctx.globals();
-                let vars = if globals.contains_key("vars")? {
-                    globals.get::<_, Object>("vars")?
-                } else {
-                    let vars = Object::new(ctx.clone())?;
-                    globals.set("vars", vars.clone())?;
-                    vars
-                };
-
-                vars.set(name, value)
-            })
+            .with(|ctx| variables(&ctx.globals())?.set(name, value))
             .await
     }
 
@@ -84,15 +82,7 @@ impl ExecutionContext {
                 let globals = ctx.globals();
                 let array = globals.get::<_, JsArray>(&slot)?;
                 let value = array.get::<Value>(index as usize)?;
-                let vars = if globals.contains_key("vars")? {
-                    globals.get::<_, Object>("vars")?
-                } else {
-                    let vars = Object::new(ctx.clone())?;
-                    globals.set("vars", vars.clone())?;
-                    vars
-                };
-
-                vars.set(name, value)
+                variables(&globals)?.set(name, value)
             })
             .await
     }

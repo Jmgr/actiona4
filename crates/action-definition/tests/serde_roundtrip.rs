@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use action_definition::{
     actions::{
-        ActionInstance,
+        ActionInstance, GenerateNumber, GenerateText,
         flow::{And, Break, Continue, For, ForEach, Loop, Or, Switch, WaitUntil, WaitWhile, While},
         misc::test::Test,
         mouse::click::Click,
@@ -87,6 +87,33 @@ mod tests {
     #[test]
     fn roundtrips() {
         assert_roundtrips(&ActionInstance::Test(Test::default().into()));
+    }
+
+    #[test]
+    fn generation_actions_are_portable_and_cannot_override_the_provider_endpoint() {
+        for (instance, result) in [
+            (
+                ActionInstance::GenerateText(GenerateText::default().into()),
+                "text",
+            ),
+            (
+                ActionInstance::GenerateNumber(GenerateNumber::default().into()),
+                "number",
+            ),
+        ] {
+            assert_roundtrips(&instance);
+            let mut value = serde_json::to_value(&instance).unwrap();
+            assert_eq!(value["connection"], serde_json::json!({"connection":"any"}));
+            assert_eq!(value["result"], result);
+            assert_eq!(value["metadata"], "");
+            value["metadata"] = "info".into();
+            assert_eq!(value["model"]["value"], serde_json::Value::Null);
+            value["connection"] =
+                serde_json::json!({"provider":"gemini","connection":{"named":"Work"}});
+            assert_roundtrips(&serde_json::from_value(value.clone()).unwrap());
+            value["connection"]["endpoint"] = "https://example.org".into();
+            assert!(serde_json::from_value::<ActionInstance>(value).is_err());
+        }
     }
 
     #[test]

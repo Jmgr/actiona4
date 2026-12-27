@@ -75,7 +75,7 @@ impl ActionList {
                 render_row(entry, &icons, &panel, cx)
                     .when(index % 2 == 1, |row| row.bg(cx.theme().tokens.list_even))
             }),
-            search: Input::new(filter),
+            search: Input::new(filter).id("action-filter"),
         }
     }
 }

@@ -30,6 +30,7 @@ mod command_palette;
 mod description_tooltip;
 mod editor;
 mod menubar;
+mod model_picker;
 mod parameters_panel;
 mod platform_badges;
 mod script;
@@ -175,6 +176,9 @@ fn main() -> Result<()> {
             shortcuts::KeyboardShortcuts::load(&settings.keyboard_shortcuts, cx).install(cx);
         });
 
+        cx.set_global(settings::AiEnabled(
+            window_settings_saver.common.with(|s| s.ai_enabled),
+        ));
         cx.set_global(translations);
 
         let result = run(

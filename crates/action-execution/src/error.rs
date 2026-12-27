@@ -67,6 +67,12 @@ pub enum RunErrorKind {
     Run(#[from] eyre::Report),
     #[error("canceled")]
     Canceled,
+    #[error(transparent)]
+    Ai(ai::Error),
+    #[error("AI generation requires a result variable")]
+    MissingGenerationResult,
+    #[error("multiple outputs write to variable `{0}`")]
+    DuplicateWaitResult(String),
     #[error("wait input timed out")]
     InputTimeout,
     #[error("{action} has no inputs")]

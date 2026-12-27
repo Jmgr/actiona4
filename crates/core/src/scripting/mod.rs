@@ -46,6 +46,11 @@ pub use diagnostics::{
 use error::parse_callstack;
 pub use error::{CallStackFrame, Result, RuntimeScriptError, ScriptError, UnhandledException};
 
+struct PendingRejection {
+    identity: u64,
+    exception: UnhandledException,
+}
+
 #[derive(Clone)]
 #[derive_where(Debug)]
 pub struct Engine {
@@ -59,7 +64,7 @@ pub struct Engine {
     sourcemaps: Arc<Mutex<HashMap<u64, TsToJs>>>,
 
     #[derive_where(skip)]
-    unhandled_exceptions: Arc<Mutex<Vec<UnhandledException>>>,
+    unhandled_exceptions: Arc<Mutex<Vec<PendingRejection>>>,
 }
 
 impl Engine {
@@ -71,14 +76,27 @@ impl Engine {
             .map_err(|error| ScriptError::quickjs(&error))?;
 
         let sourcemaps = Arc::new(Mutex::new(HashMap::default()));
-        let unhandled_exceptions = Arc::new(Mutex::new(Vec::default()));
+        let unhandled_exceptions = Arc::new(Mutex::new(Vec::<PendingRejection>::new()));
 
         let sourcemaps_clone = sourcemaps.clone();
         let unhandled_exceptions_clone = unhandled_exceptions.clone();
         runtime
             .set_host_promise_rejection_tracker(Some(Box::new(
-                move |_ctx: Ctx, _promise: Value, reason: Value, is_handled: bool| {
+                move |_ctx: Ctx, promise: Value, reason: Value, is_handled: bool| {
+                    // A script may await a rejected task after draining its progress.
+                    // Track object identity without keeping QuickJS values alive.
+                    let mut hasher = DefaultHasher::new();
+                    promise.hash(&mut hasher);
+                    reason.hash(&mut hasher);
+                    let identity = hasher.finish();
                     if is_handled {
+                        let mut pending = unhandled_exceptions_clone.lock();
+                        // A collected promise's address may have been reused.
+                        if let Some(index) =
+                            pending.iter().rposition(|item| item.identity == identity)
+                        {
+                            pending.remove(index);
+                        }
                         return;
                     }
 
@@ -87,8 +105,10 @@ impl Engine {
                         if processed.cancelled {
                             return;
                         }
-                        let mut unhandled_exceptions_clone = unhandled_exceptions_clone.lock();
-                        unhandled_exceptions_clone.push((processed.message, processed.stack));
+                        unhandled_exceptions_clone.lock().push(PendingRejection {
+                            identity,
+                            exception: (processed.message, processed.stack),
+                        });
                     }
                 },
             )))
@@ -429,6 +449,9 @@ impl Engine {
         let mut unhandled_exceptions = self.unhandled_exceptions.lock();
 
         take(&mut *unhandled_exceptions)
+            .into_iter()
+            .map(|item| item.exception)
+            .collect()
     }
 
     #[must_use]
@@ -786,6 +809,26 @@ outer();
     // ──────────────────────────────────────────────────────────────────────────
     // 6. Exception during `idle()` – tracked via host‑promise‑rejection handler
     // ──────────────────────────────────────────────────────────────────────────
+    #[tokio::test]
+    async fn late_handler_clears_only_the_handled_promise() {
+        let engine = Engine::new().await.unwrap();
+        engine
+            .eval_async::<()>(
+                r#"
+            const reason = new Error("shared");
+            const caught = Promise.reject(reason);
+            Promise.reject(reason);
+            await Promise.resolve();
+            try { await caught; } catch {}
+        "#,
+            )
+            .await
+            .unwrap();
+        let exceptions = engine.idle().await;
+        assert_eq!(exceptions.len(), 1);
+        assert!(exceptions[0].0.contains("shared"));
+    }
+
     #[tokio::test]
     async fn js_error_during_idle() {
         let engine = Engine::new().await.unwrap();

@@ -11,22 +11,33 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[features]
+mock-generation = []
+
 [dependencies]
 config = { path = "../config" }
 secrets = { path = "../secrets" }
 
+futures-util.workspace = true
+reqwest = { workspace = true, features = ["json", "native-tls"] }
+rig-core.workspace = true
+rig-reqwest.workspace = true
 serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["raw_value"] }
 strum = { workspace = true, features = ["derive"] }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs", "time"] }
+tokio = { workspace = true, features = ["fs", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
+tracing.workspace = true
 url = { workspace = true, features = ["serde"] }
 uuid = { workspace = true, features = ["serde", "v4"] }
 
 [dev-dependencies]
 parking_lot.workspace = true
-serde_json.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt"] }
+tracing-subscriber = { workspace = true, features = ["fmt"] }
+wiremock.workspace = true
 
 [lints]
 workspace = true

@@ -1,4 +1,5 @@
 action-category =
+    .ai = IA
     .mouse = Souris
     .keyboard = Clavier
     .window = Fenêtre
@@ -591,3 +592,56 @@ summary-array-items = { $value ->
     [one] { $value } élément
    *[other] { $value } éléments
     }
+
+ai-any-connection = Toute connexion
+ai-cloud-connection = Toute connexion cloud
+ai-local-connection = Toute connexion locale
+ai-provider-connection = Tout compte { $value }
+
+action-generate-text =
+    .name = Générer du texte
+    .description = Envoyer une demande à un fournisseur d’IA et stocker sa réponse. Des frais peuvent s’appliquer.
+
+action-generate-number =
+    .name = Générer un nombre
+    .description = Demander un seul nombre à un fournisseur d’IA. L’action échoue si la réponse contient une unité ou du texte. Des frais peuvent s’appliquer.
+
+action-generate-connection =
+    .name = Connexion
+    .description = Utiliser une connexion IA enregistrée. Seule la sélection figure dans le script.
+
+action-generate-model =
+    .name = Modèle
+    .description = Choisir un modèle ou saisir son identifiant. Le choix d’un modèle du catalogue public sélectionne aussi son fournisseur.
+    .placeholder = Modèle de la connexion
+
+action-generate-prompt =
+    .name = Demande
+    .description = La tâche et les données à envoyer au fournisseur. Ne pas inclure de secrets.
+
+action-generate-text-result =
+    .name = Résultat
+    .description = La variable qui reçoit le texte généré.
+
+action-generate-number-result =
+    .name = Résultat
+    .description = La variable qui reçoit le nombre. Vous pouvez l’utiliser directement dans des calculs.
+
+action-generate-system-instructions =
+    .name = Instructions système
+    .description = Les consignes de réponse, comme le rôle, le ton ou le format de sortie.
+    .placeholder = Aucune consigne supplémentaire
+
+action-generate-temperature =
+    .name = Température
+    .description = Une valeur basse favorise des formulations prévisibles. Certains modèles ne prennent pas en charge ce réglage.
+    .placeholder = Valeur par défaut du fournisseur
+
+action-generate-metadata =
+    .name = Métadonnées
+    .description = Variable facultative pour le fournisseur, le modèle, l’identifiant de réponse, la durée, le nombre de jetons et le coût estimé en dollars américains si disponible.
+
+action-generate-max-output-tokens =
+    .name = Nombre maximal de jetons
+    .description = Limiter la longueur de la réponse en jetons. Sans valeur, Claude utilise 4 096 jetons.
+    .placeholder = Valeur par défaut du fournisseur

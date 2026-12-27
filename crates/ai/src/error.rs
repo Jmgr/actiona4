@@ -7,7 +7,9 @@ pub type Result<T> = StdResult<T, Error>;
 /// Avoid echoing raw TOML, user-provided URLs or credentials in diagnostics.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("AI features are disabled. Run `actiona-run ai enable` to enable them.")]
+    #[error(
+        "AI features are disabled. Uncheck Disable AI in Settings → AI or run `actiona-run ai enable`."
+    )]
     Disabled,
     #[error("cannot read the AI preference from settings.toml")]
     LoadPreference,
@@ -51,6 +53,56 @@ pub enum Error {
     KeyRequired,
     #[error("the connection's API key is missing from the system secret store")]
     MissingCredential,
+    #[error("the API key is invalid for an HTTP header")]
+    InvalidCredential,
+    #[error("the provider rejected the credentials (HTTP 401)")]
+    Authentication,
+    #[error("access to this endpoint is forbidden (HTTP 403)")]
+    PermissionDenied,
+    #[error("the provider rate limit was reached (HTTP 429)")]
+    RateLimited,
+    #[error("provider endpoint unavailable (HTTP {0})")]
+    Unavailable(u16),
+    #[error("the provider redirected the request, check the configured endpoint")]
+    Redirect,
+    #[error("the provider returned HTTP {0}")]
+    Http(u16),
+    #[error("cannot communicate with the provider, check the endpoint and network")]
+    Transport,
+    #[error("the provider request timed out")]
+    Timeout,
+    #[error("AI request cancelled")]
+    Cancelled,
+    #[error("the provider returned an invalid response")]
+    InvalidResponse,
+    #[error("the provider exceeded the response limits")]
+    ResponseLimit,
+    #[error("the selected provider is unavailable for text generation")]
+    UnsupportedTextProvider,
+    #[error("choose a model or set the connection default with actiona-run ai edit --text-model")]
+    MissingTextModel,
+    #[error(
+        "expected the AI response to contain a single finite number without units or other text"
+    )]
+    InvalidGeneratedNumber,
+    #[error("specify a non-empty model ID valid for this provider")]
+    InvalidModel,
+    #[error("the prompt cannot be empty")]
+    EmptyPrompt,
+    #[error("temperature must be finite and nonnegative")]
+    InvalidTemperature,
+    #[error("the output token limit must be positive")]
+    InvalidTokenLimit,
+    #[error("cannot encode the requested text generation options")]
+    InvalidGenerationRequest,
+    #[error("the provider stopped at its token limit")]
+    Truncated,
+    #[error("the provider blocked or refused text generation")]
+    Refused,
+    #[error("the provider returned no usable text or requested a tool")]
+    UnexpectedOutput,
+    #[error("the provider reported an unsupported completion reason")]
+    UnsupportedFinishReason,
     #[error(transparent)]
     Secret(#[from] secrets::Error),
     #[error("settings saved but the previous credential {id} could not be removed")]

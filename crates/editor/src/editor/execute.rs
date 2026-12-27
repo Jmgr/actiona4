@@ -3,7 +3,10 @@ use std::{env, mem, path::PathBuf};
 use async_compat::Compat;
 use execution::{ExecutionManager, InteractiveState, Outcome, Phase};
 use futures::executor::block_on;
-use gpui_kit::{App, Context, PromptButton, PromptLevel, SharedString, Window};
+use gpui_kit::{
+    App, Context, InteractiveElement as _, ParentElement as _, SharedString, Styled as _,
+    TestSupportExt as _, Window, component::WindowExt as _, div, px,
+};
 
 use super::Editor;
 use crate::translations::Translations;
@@ -141,19 +144,27 @@ impl Editor {
         .detach();
     }
 
-    fn show_execution_error(
+    pub(super) fn show_execution_error(
         title: &'static str,
         detail: &str,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut App,
     ) {
-        drop(window.prompt(
-            PromptLevel::Critical,
-            &cx.global::<Translations>().text(title),
-            Some(detail),
-            &[PromptButton::ok("OK")],
-            cx,
-        ));
+        let detail = SharedString::from(detail.to_owned());
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            alert
+                .title(cx.global::<Translations>().text(title))
+                .centered()
+                .width(px(560.))
+                .child(
+                    div()
+                        .id("execution-error-detail")
+                        .test_support()
+                        .w_full()
+                        .whitespace_normal()
+                        .child(detail.clone()),
+                )
+        });
     }
 
     pub(super) fn stop_execution(&self, cx: &mut Context<Self>) {

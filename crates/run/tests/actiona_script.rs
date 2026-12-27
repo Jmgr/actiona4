@@ -78,6 +78,159 @@ mod tests {
         .unwrap()
     }
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn generation_obeys_the_ai_switch_and_requires_a_model_before_key_access() {
+        use action_definition::{
+            actions::{GenerateNumber, GenerateText},
+            scriptable::Scriptable,
+        };
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join("actiona");
+        fs::create_dir(&config).unwrap();
+        fs::write(
+            config.join("ai-connections.toml"),
+            r#"
+[[connections]]
+provider = "openai"
+name = "Work"
+id = "1093abe8-7478-46cd-8307-89b974c84866"
+secret_id = "1093abe8-7478-46cd-8307-89b974c84867"
+"#,
+        )
+        .unwrap();
+        for definition in [&GenerateText::DEFINITION, &GenerateNumber::DEFINITION] {
+            let path = home.path().join(format!("{}.actiona", definition.id));
+            let mut script = Script::new();
+            let tree = script.actions_mut();
+            let id = tree.append_new_action(definition, tree.root()).unwrap();
+            tree.set_action_parameter(
+                id,
+                "prompt",
+                serde_json::to_value(Scriptable::<String>::new_static(
+                    "sensitive prompt sentinel",
+                ))
+                .unwrap(),
+            )
+            .unwrap();
+            save(&path, script).await;
+            for (enabled, expected) in [
+                (false, "AI features are disabled"),
+                (true, "choose a model"),
+            ] {
+                fs::write(
+                    config.join("settings.toml"),
+                    format!("ai_enabled = {enabled}"),
+                )
+                .unwrap();
+                let output = timeout(
+                    WAIT,
+                    command()
+                        .env("XDG_CONFIG_HOME", home.path())
+                        .args(["--no-tray", "--no-stop-hotkey"])
+                        .arg(&path)
+                        .output(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                assert!(!output.status.success());
+                let diagnostic = String::from_utf8_lossy(&output.stderr);
+                assert!(diagnostic.contains(expected), "{diagnostic}");
+                assert!(!diagnostic.contains("sensitive prompt sentinel"));
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn disabled_ai_fails_only_when_execution_reaches_an_ai_action() {
+        use action_definition::actions::GenerateText;
+
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join("actiona");
+        fs::create_dir(&config).unwrap();
+        fs::write(config.join("settings.toml"), "ai_enabled = false").unwrap();
+        for execute_ai in [true, false] {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("script.actiona");
+            let mut script = Script::new();
+            let tree = script.actions_mut();
+            tree.append_action_instance(code("await File.writeText('before', 'ok');"), tree.root())
+                .unwrap();
+            let id = tree
+                .append_new_action(&GenerateText::DEFINITION, tree.root())
+                .unwrap();
+            tree.set_node_enabled(id, execute_ai).unwrap();
+            tree.append_action_instance(code("await File.writeText('after', 'ok');"), tree.root())
+                .unwrap();
+            save(&path, script).await;
+
+            let output = timeout(
+                WAIT,
+                command()
+                    .env("XDG_CONFIG_HOME", home.path())
+                    .current_dir(directory.path())
+                    .args(["--no-tray", "--no-stop-hotkey"])
+                    .arg(&path)
+                    .output(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            let diagnostic = String::from_utf8_lossy(&output.stderr);
+            assert!(directory.path().join("before").exists(), "{diagnostic}");
+            assert_eq!(output.status.success(), !execute_ai, "{diagnostic}");
+            assert_eq!(directory.path().join("after").exists(), !execute_ai);
+            if execute_ai {
+                assert!(
+                    diagnostic.contains("AI features are disabled"),
+                    "{diagnostic}"
+                );
+                assert!(diagnostic.contains("Settings → AI"), "{diagnostic}");
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn typescript_ai_checks_disabled_setting_before_loading_connections() {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join("actiona");
+        fs::create_dir(&config).unwrap();
+        fs::write(config.join("settings.toml"), "ai_enabled = false").unwrap();
+        fs::write(config.join("ai-connections.toml"), "invalid = [").unwrap();
+        let path = home.path().join("disabled.ts");
+        fs::write(&path, r#"
+            for (const invoke of [() => ai.text("private prompt"), () => ai.number("private prompt")]) {
+                const task = invoke();
+                try {
+                    await task;
+                    throw new Error("unexpected generation");
+                } catch (error) {
+                    if (!String(error).includes("AI features are disabled") ||
+                        String(error).includes("private prompt")) throw error;
+                }
+            }
+        "#).unwrap();
+        let output = timeout(
+            WAIT,
+            command()
+                .env("XDG_CONFIG_HOME", home.path())
+                .args(["--no-tray", "--no-stop-hotkey"])
+                .arg(path)
+                .output(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
     async fn worker_script(
         directory: &Path,
         source: &str,

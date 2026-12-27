@@ -11,7 +11,7 @@ pub const DEFAULT_TELEMETRY: bool = false;
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 pub struct CommonSettings {
-    /// Controls all AI features, including local providers and editor settings visibility.
+    /// Controls all AI features, including local providers and the editor’s connection manager.
     pub ai_enabled: bool,
     pub update_check: bool,
     pub telemetry: Option<Uuid>,

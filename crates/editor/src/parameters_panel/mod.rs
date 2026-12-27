@@ -1,4 +1,6 @@
 mod action_list;
+mod ai_connection;
+mod ai_model;
 mod array;
 mod boolean;
 mod branches;

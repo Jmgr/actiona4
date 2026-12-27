@@ -1,4 +1,5 @@
 action-category =
+    .ai = AI
     .mouse = Mouse
     .keyboard = Keyboard
     .window = Window
@@ -595,3 +596,56 @@ summary-array-items = { $value ->
     [one] { $value } item
    *[other] { $value } items
     }
+
+ai-any-connection = Any connection
+ai-cloud-connection = Any cloud connection
+ai-local-connection = Any local connection
+ai-provider-connection = Any { $value } account
+
+action-generate-text =
+    .name = Generate text
+    .description = Send a prompt to an AI provider and store the response. Requests may incur charges.
+
+action-generate-number =
+    .name = Generate number
+    .description = Ask an AI provider for one number. The action fails if the answer includes units or other text. Requests may incur charges.
+
+action-generate-connection =
+    .name = Connection
+    .description = Use a saved AI connection. Only the selection is stored in the script.
+
+action-generate-model =
+    .name = Model
+    .description = Choose a model or enter its ID. Choosing a public catalogue model also selects its provider.
+    .placeholder = Connection default
+
+action-generate-prompt =
+    .name = Prompt
+    .description = The task and input to send to the provider. Do not include secrets.
+
+action-generate-text-result =
+    .name = Result
+    .description = The variable that receives the generated text.
+
+action-generate-number-result =
+    .name = Result
+    .description = The variable that receives the number. You can use it directly in calculations.
+
+action-generate-system-instructions =
+    .name = System instructions
+    .description = Guidance on how to respond, such as a role, tone or output format.
+    .placeholder = No additional instructions
+
+action-generate-temperature =
+    .name = Temperature
+    .description = Lower values favor predictable wording. Some models do not support this setting.
+    .placeholder = Provider default
+
+action-generate-metadata =
+    .name = Metadata
+    .description = Optional variable for the provider, model, response ID, duration, token usage and estimated cost in USD when available.
+
+action-generate-max-output-tokens =
+    .name = Maximum output tokens
+    .description = Limit the response length in tokens. Claude uses 4,096 when unset.
+    .placeholder = Provider default

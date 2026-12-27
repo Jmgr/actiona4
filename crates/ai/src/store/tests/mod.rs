@@ -3,9 +3,41 @@ use std::{collections::HashMap, sync::Arc};
 use parking_lot::Mutex;
 use serde_json::json;
 use tempfile::TempDir;
+use wiremock::{MockServer, ResponseTemplate};
 
 use super::*;
-use crate::{Capability::*, CapabilitySupport::*, Url};
+use crate::{Capability::*, CapabilitySupport::*, Client, Url};
+
+mod discovery;
+mod generation;
+mod streaming;
+
+fn response(body: serde_json::Value) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(body)
+}
+
+// Only unit tests can substitute the fixed cloud origins. Configurable
+// providers go through the same URL validation and joining as real servers.
+async fn setup(
+    fixture: &Fixture,
+    server: &MockServer,
+    provider: Provider,
+) -> (ConnectionStore, ConnectionId, Client) {
+    let mut store = fixture.open().await;
+    let mut client = Client::new().expect("client");
+    let mut request = create(provider, "Example");
+    if provider.configurable_endpoint() {
+        let mut endpoint = url(&server.uri());
+        if let Some(default) = provider.default_endpoint() {
+            endpoint.set_path(url(default).path());
+        }
+        request.endpoint = Some(endpoint);
+    } else {
+        client.test_base = Some(url(&server.uri()));
+    }
+    let id = store.create(request).await.expect("create");
+    (store, id, client)
+}
 
 #[derive(Default)]
 struct State {
@@ -75,13 +107,11 @@ impl Fixture {
 
 fn create(provider: Provider, name: &str) -> CreateConnection {
     CreateConnection {
+        text_model: None,
         name: name.to_owned(),
         provider,
         endpoint: None,
-        credential: provider
-            .authentication()
-            .is_api_key_required()
-            .then(|| key("original-api-key")),
+        credential: provider.requires_api_key().then(|| key("original-api-key")),
     }
 }
 
@@ -91,6 +121,7 @@ fn key(value: &str) -> Secret {
 
 fn update(name: &str, credential: CredentialUpdate) -> UpdateConnection {
     UpdateConnection {
+        text_model: crate::TextModelUpdate::Keep,
         name: name.to_owned(),
         endpoint: None,
         credential,
@@ -126,6 +157,31 @@ fn providers_and_portable_references() {
         ),
         (Provider::Gemini, "gemini", [Supported; 6]),
         (
+            Provider::Groq,
+            "groq",
+            [Supported, Unknown, Unknown, Unknown, Unknown, Unknown],
+        ),
+        (
+            Provider::DeepSeek,
+            "deepseek",
+            [Supported, Unknown, Unknown, Unknown, Unknown, Unknown],
+        ),
+        (
+            Provider::XAi,
+            "xai",
+            [Supported, Unknown, Unknown, Unknown, Unknown, Unknown],
+        ),
+        (
+            Provider::Mistral,
+            "mistral",
+            [Supported, Unknown, Unknown, Unknown, Unknown, Unknown],
+        ),
+        (
+            Provider::OpenRouter,
+            "openrouter",
+            [Supported, Unknown, Unknown, Unknown, Unknown, Unknown],
+        ),
+        (
             Provider::OpenAiCompatible,
             "openai-compatible",
             [Unknown; 6],
@@ -141,6 +197,16 @@ fn providers_and_portable_references() {
                 Unsupported,
                 Supported,
             ],
+        ),
+        (
+            Provider::LmStudio,
+            "lmstudio",
+            [Supported, Unknown, Unknown, Unknown, Unknown, Unknown],
+        ),
+        (
+            Provider::LlamaCpp,
+            "llamacpp",
+            [Supported, Unknown, Unknown, Unknown, Unknown, Unknown],
         ),
         (
             Provider::ComfyUi,
@@ -674,6 +740,7 @@ fn locality_uses_the_configured_endpoint() {
         ("https://openrouter.ai/api/v1", Cloud),
     ] {
         let connection = Connection {
+            text_model: None,
             id: ConnectionId(Uuid::new_v4()),
             provider: Provider::OpenAiCompatible,
             name: "Compatible".to_owned(),
@@ -685,6 +752,24 @@ fn locality_uses_the_configured_endpoint() {
             locality,
             "{endpoint}"
         );
+    }
+}
+
+#[tokio::test]
+async fn local_text_presets_resolve_without_credentials() {
+    for provider in [Provider::LmStudio, Provider::LlamaCpp] {
+        let fixture = Fixture::new();
+        let mut store = fixture.open().await;
+        fixture.memory.0.lock().unavailable = Some(secrets::Error::Locked);
+        let id = store.create(create(provider, "Local")).await.unwrap();
+        assert_eq!(store.default_id(provider), Some(id));
+        let local = automatic(ConnectionScope::Local);
+        assert_eq!(store.resolve_for(&local, TextGeneration).unwrap().id, id);
+        let cloud = automatic(ConnectionScope::Cloud);
+        assert!(matches!(
+            store.resolve_for(&cloud, TextGeneration),
+            Err(Error::MissingConnection)
+        ));
     }
 }
 

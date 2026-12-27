@@ -16,6 +16,29 @@ fn summary(action: &ActionInstance, locale: &str) -> Option<String> {
 }
 
 #[test]
+fn generate_text_summary_omits_prompts_and_instructions() {
+    use action_definition::actions::GenerateText;
+    let action = ActionInstance::GenerateText(
+        GenerateText {
+            model: Scriptable::new_static(Some("demo-model".to_owned())).into(),
+            prompt: Scriptable::new_static("private prompt").into(),
+            system_instructions: Scriptable::new_static(Some("private instructions".to_owned()))
+                .into(),
+            ..Default::default()
+        }
+        .into(),
+    );
+    for (locale, target) in [("en-US", "Any connection"), ("fr-FR", "Toute connexion")] {
+        let label = summary(&action, locale).unwrap();
+        assert!(
+            label.contains(target) && label.contains("demo-model") && label.contains("text"),
+            "{label}"
+        );
+        assert!(!label.contains("private"));
+    }
+}
+
+#[test]
 fn localizes_click_mode_and_only_shows_primary_parameters() {
     let click = Click {
         position: Scriptable::new_static(Some(point(10, 20))).into(),

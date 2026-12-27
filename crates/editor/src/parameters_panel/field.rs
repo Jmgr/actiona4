@@ -21,6 +21,7 @@ use serde_json::Value;
 use super::{codec, editor::ParameterEditor, source_code::SourceCodeEditor};
 use crate::{
     script_panel::{FieldValue, ScriptPanel, Targets},
+    settings::AiEnabled,
     translations::Translations,
 };
 
@@ -32,20 +33,21 @@ pub(super) enum FieldTarget {
 impl FieldTarget {
     fn apply(
         &self,
-        key: &'static str,
-        value: &Value,
+        edits: &[(&'static str, &Value)],
         origins: Option<&[Option<usize>]>,
         cx: &mut App,
     ) -> bool {
         match self {
             Self::Script(script, targets) => script.update(cx, |script, cx| {
-                script.edit_parameter(targets, key, value, origins, cx)
+                script.edit_parameters(targets, edits, origins, cx)
             }),
             Self::Input(input) => input.update(cx, |action, cx| {
                 let Ok(mut json) = serde_json::to_value(&*action) else {
                     return false;
                 };
-                json[key] = value.clone();
+                for &(key, value) in edits {
+                    json[key] = value.clone();
+                }
                 let Ok(updated) = serde_json::from_value(json) else {
                     return false;
                 };
@@ -81,7 +83,20 @@ impl Field {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let editor = <dyn ParameterEditor>::new(&data.parameter.kind, labels, window, cx);
+        let editor = <dyn ParameterEditor>::new(&data, labels.clone(), window, cx);
+        cx.observe_global_in::<AiEnabled>(window, move |field, window, cx| {
+            // A mixed selection can acquire a common model connection after the field is created.
+            if field.data.model_connection.is_some()
+                || matches!(field.data.parameter.kind, ParameterKind::AiConnection(_))
+            {
+                field.editor = <dyn ParameterEditor>::new(&field.data, labels.clone(), window, cx);
+                field
+                    .editor
+                    .reset(field.literal.as_ref(), field.placeholder(cx), window, cx);
+                cx.notify();
+            }
+        })
+        .detach();
         let expression = data
             .parameter
             .scriptable
@@ -130,7 +145,12 @@ impl Field {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let changed = self.data.value != data.value
+        let connection_changed = self.data.model_connection != data.model_connection;
+        if connection_changed {
+            self.editor = <dyn ParameterEditor>::new(&data, labels.clone(), window, cx);
+        }
+        let changed = connection_changed
+            || self.data.value != data.value
             || self.data.disabled != data.disabled
             || self.data.all_script != data.all_script;
         self.data = data;
@@ -311,12 +331,21 @@ impl Field {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let changed = self.data.value.as_ref() != Some(&value);
-        if (origins.is_some() || changed)
-            && !self
-                .target
-                .apply(self.data.parameter.id, &value, origins, cx)
-        {
+        self.apply_edits(value, &[], origins, window, cx)
+    }
+
+    pub(super) fn apply_edits(
+        &mut self,
+        value: Value,
+        extra: &[(&'static str, &Value)],
+        origins: Option<&[Option<usize>]>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let changed = self.data.value.as_ref() != Some(&value) || !extra.is_empty();
+        let mut edits = vec![(self.data.parameter.id, &value)];
+        edits.extend_from_slice(extra);
+        if (origins.is_some() || changed) && !self.target.apply(&edits, origins, cx) {
             self.error = Some(
                 cx.global::<Translations>()
                     .text("editor-script-edit-failed"),

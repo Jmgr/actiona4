@@ -16,7 +16,7 @@ library name differs it is given in parentheses.
 | `config` | On-disk settings and persistent state (TOML under the platform config dirs). |
 | `core` (`actiona_core`) | The scripting API surface. `src/api/` holds one module per JS/TS namespace (`mouse`, `keyboard`, `image`, `file`, `windows`, `clipboard`, …) exposed through `rquickjs`. The largest crate; most feature work lands here. |
 | `macros` | Proc macros used by `core` and `action-definition`: `#[js_methods]`, class/enum derives, `from_js_object`, platform gates, action definitions. |
-| `action-definition` | Declarative catalogue of actions (parameters, schemas, Fluent i18n, RPC types), grouped under `src/actions/` as `clipboard`, `flow`, `misc`, `mouse`, `random`, `system`, `window`. |
+| `action-definition` | Declarative catalogue of actions (parameters, schemas, Fluent i18n, RPC types), grouped under `src/actions/` as `ai`, `clipboard`, `flow`, `misc`, `mouse`, `random`, `system`, `window`. |
 | `action-execution` | Runtime that executes action trees, on top of `action-definition` + `core`. |
 | `file-format` | Script document storage: SQLite database (`rusqlite` + migrations) and chunked attachments. |
 | `screenshot` | Low-level cross-platform screen capture (`Capture`, `Screen`, pixel-format helpers). |
@@ -65,6 +65,16 @@ Only read CI state. Do not re-run, cancel, or dispatch workflows without being a
 
 ## Code conventions
 
+- Every new action must have equivalent functionality available through the TypeScript API in
+  `crates/core`. Reuse an existing API or implement it alongside the action. Share the underlying
+  Rust implementation wherever possible. Include TypeScript documentation and tests, and regenerate
+  declarations with `cargo make doc`.
+- Generate TypeScript declarations from the Rust API and the doc generator's structured
+  annotations. Use `@verbatim` only as a last resort when the generator cannot express the
+  required TypeScript declaration.
+- Keep each action in its own file under its category in both `crates/action-definition/src/actions/`
+  and `crates/action-execution/src/actions/`. AI actions belong in `ai/`, for example
+  `ai/generate_text.rs` and `ai/generate_number.rs`. Keep shared helpers in the category module.
 - Never use `std::sync::Mutex` or `std::sync::RwLock`. Use `parking_lot::Mutex` /
   `parking_lot::RwLock` instead: they have no poisoning, so `lock()` returns the guard
   directly rather than a `Result` that every call site has to unwrap, and `new` is a `const fn`

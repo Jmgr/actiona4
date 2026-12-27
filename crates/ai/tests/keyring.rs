@@ -58,6 +58,7 @@ mod tests {
             assert!(store.list().is_empty());
             store
                 .create(CreateConnection {
+                    text_model: None,
                     provider,
                     name: "Work".to_owned(),
                     endpoint: None,

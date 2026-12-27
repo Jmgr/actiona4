@@ -18,6 +18,7 @@ use crate::{
 };
 
 pub mod action_list;
+pub mod ai_connection;
 pub mod array;
 pub mod boolean;
 pub mod branches;
@@ -39,6 +40,7 @@ pub use summary::ParameterSummary;
 
 #[derive(Debug)]
 pub enum ParameterKind {
+    AiConnection(ai_connection::AiConnectionParameter),
     /// A list of actions used as inputs to a flow action.
     ActionList(ActionListParameter),
     /// A list of typed items or a script expression that returns an array.

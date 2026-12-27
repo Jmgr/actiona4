@@ -27,6 +27,7 @@ windows = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
 
 [dependencies]
 action-definition = { path = "../action-definition" }
+ai = { path = "../ai" }
 common = { path = "../common" }
 config = { path = "../config" }
 execution = { path = "../execution" }
@@ -52,7 +53,9 @@ serde_json.workspace = true
 strum.workspace = true
 sys-locale.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
+tokio-util.workspace = true
 unic-langid = { workspace = true, features = ["macros"] }
+unit-prefix.workspace = true
 versions.workspace = true
 
 [build-dependencies]

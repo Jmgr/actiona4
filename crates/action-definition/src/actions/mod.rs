@@ -13,6 +13,7 @@ use crate::{
     tree::BranchKind,
 };
 
+pub mod ai;
 pub mod clipboard;
 pub mod flow;
 pub mod misc;
@@ -22,6 +23,7 @@ pub(crate) mod summary;
 pub mod system;
 pub mod window;
 
+pub use ai::*;
 pub use clipboard::*;
 pub use flow::*;
 pub use macros::action;
@@ -363,6 +365,10 @@ pub enum ActionInstance {
 
     // Window
     MessageBox(WithCommon<MessageBox>),
+
+    // AI
+    GenerateText(WithCommon<GenerateText>),
+    GenerateNumber(WithCommon<GenerateNumber>),
 }
 
 static_dispatch::implementation!(WithDefinition for ActionInstance);
@@ -394,6 +400,7 @@ pub enum ActionCategory {
     Random,
     System,
     Clipboard,
+    Ai,
 }
 
 impl ActionCategory {
@@ -409,6 +416,7 @@ impl ActionCategory {
             Self::Random => IconType::Dices,
             Self::System => IconType::Settings,
             Self::Clipboard => IconType::Clipboard,
+            Self::Ai => IconType::BrainCircuit,
         }
     }
 

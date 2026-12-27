@@ -64,13 +64,13 @@ pub fn process_enums(items: &Items) -> Result<Vec<Enum>> {
                 process_rustdoc(item.docs.as_ref(), RustdocContext::EnumVariant)?;
             if instructions
                 .iter()
-                .any(|instruction| !instruction.is_platforms())
+                .any(|instruction| !instruction.is_platforms() && !instruction.is_rename())
             {
                 warn!("Unexpected instructions: {enum_name}::{name}");
             }
 
             result_variants.push(EnumVariant {
-                name,
+                name: instructions.rename().unwrap_or(name),
                 comments,
                 platforms: instructions.platforms(),
             });

@@ -1,15 +1,16 @@
 use gpui_kit::{
-    AppContext as _, Context, Entity, SharedString, Styled as _, Subscription, Window,
+    Anchor, App, AppContext as _, Context, Entity, SharedString, Styled as _, Subscription, Window,
     assets::IconName,
     component::{
-        Disableable as _, Sizable as _,
+        Disableable as _,
+        button::Button,
         input::{InputEvent, InputState, NumberInput, NumberInputEvent, StepAction},
-        setting::{SettingField, SettingGroup, SettingItem, SettingPage},
+        menu::{DropdownMenu as _, PopupMenuItem},
     },
 };
 use strum::IntoEnumIterator as _;
 
-use super::{LimitChanged, SaveStatus, SettingsDialog};
+use super::{LimitChanged, Page, Row, SaveStatus, SettingsDialog};
 use crate::{
     settings::{EditorSettings, EditorSettingsSaver},
     theme::ThemePreference,
@@ -52,24 +53,51 @@ pub(super) struct LimitInput {
 }
 
 impl LimitInput {
-    fn item(&self, label: SharedString, description: SharedString) -> SettingItem {
-        let input_label = label.clone();
-        let input = self.input.clone();
-        let saving = self.save.is_saving();
-        let field = SettingField::render(move |options, _, _| {
-            NumberInput::new(&input)
-                .accessibility_label(input_label.clone())
-                .with_size(options.size())
-                .disabled(options.is_disabled() || saving)
-                .w_48()
-                .max_w_full()
-        });
-        SettingItem::new(label, field).description(description)
+    fn item(&self, label: SharedString, description: SharedString) -> Row {
+        let input = NumberInput::new(&self.input)
+            .accessibility_label(label.clone())
+            .disabled(self.save.is_saving())
+            .w_48()
+            .max_w_full();
+        Row::new(label, input).description(description)
     }
 }
 
+fn dropdown(
+    id: &'static str,
+    label: SharedString,
+    items: Vec<(SharedString, SharedString)>,
+    selected: &SharedString,
+    saving: bool,
+    on_change: impl Fn(SharedString, &mut App) + Clone + 'static,
+) -> Row {
+    let value = items
+        .iter()
+        .find(|(id, _)| id == selected)
+        .map_or_else(|| selected.clone(), |(_, name)| name.clone());
+    let selected = selected.clone();
+    let control = Button::new(id)
+        .accessibility_label(format!("{label} — {value}"))
+        .label(value)
+        .dropdown_caret(true)
+        .outline()
+        .disabled(saving)
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            items.iter().fold(menu, |menu, (value, name)| {
+                let on_change = on_change.clone();
+                let value = value.clone();
+                menu.item(
+                    PopupMenuItem::new(name.clone())
+                        .checked(value == selected)
+                        .on_click(move |_, _, cx| on_change(value.clone(), cx)),
+                )
+            })
+        });
+    Row::new(label, control)
+}
+
 impl SettingsDialog {
-    pub(super) fn general_page(&self, window: &Window, cx: &Context<Self>) -> SettingPage {
+    pub(super) fn general_page(&self, window: &Window, cx: &Context<Self>) -> Page {
         let translations = cx.global::<Translations>();
         let mut languages = vec![(
             SharedString::default(),
@@ -82,17 +110,18 @@ impl SettingsDialog {
         );
         let editor = self.settings_saver.editor.clone();
         let dialog = cx.weak_entity();
-        let language = SettingField::dropdown(
+        let language = dropdown(
+            "settings-language",
+            translations.text("editor-settings-language"),
             languages,
-            move |_| {
-                editor.with(|settings| {
-                    settings
-                        .language
-                        .as_deref()
-                        .and_then(bundled_locale)
-                        .map_or_else(SharedString::default, |locale| locale.id.to_string().into())
-                })
-            },
+            &editor.with(|settings| {
+                settings
+                    .language
+                    .as_deref()
+                    .and_then(bundled_locale)
+                    .map_or_else(SharedString::default, |locale| locale.id.to_string().into())
+            }),
+            self.language_save.is_saving(),
             move |value, cx| {
                 let language = if value.is_empty() {
                     None
@@ -136,11 +165,14 @@ impl SettingsDialog {
         let editor = self.settings_saver.editor.clone();
         let dialog = cx.weak_entity();
         let window = window.window_handle();
-        let theme = SettingField::dropdown(
+        let theme = dropdown(
+            "settings-theme",
+            translations.text("editor-settings-theme"),
             ThemePreference::iter()
                 .map(|theme| (<&str>::from(theme).into(), translations.text(theme.label())))
                 .collect(),
-            move |_| editor.with(|settings| <&str>::from(settings.theme).into()),
+            &editor.with(|settings| <&str>::from(settings.theme).into()),
+            self.theme_save.is_saving(),
             move |value, cx| {
                 let Ok(theme) = value.parse::<ThemePreference>() else {
                     return;
@@ -164,27 +196,22 @@ impl SettingsDialog {
                 });
             },
         );
-        SettingPage::new(translations.text("editor-settings-general"))
-            .icon(IconName::Settings)
-            .group(
-                SettingGroup::new()
-                    .item(self.recent_files.item(
-                        translations.text("editor-settings-recent-files"),
-                        translations.text("editor-settings-recent-files-help"),
-                    ))
-                    .item(self.undo_history.item(
-                        translations.text("editor-settings-undo-history-limit"),
-                        translations.text("editor-settings-undo-history-limit-help"),
-                    ))
-                    .item(
-                        SettingItem::new(translations.text("editor-settings-theme"), theme)
-                            .disabled(self.theme_save.is_saving()),
-                    )
-                    .item(
-                        SettingItem::new(translations.text("editor-settings-language"), language)
-                            .disabled(self.language_save.is_saving()),
-                    ),
-            )
+        Page {
+            id: "editor-settings-general",
+            icon: IconName::Settings.into(),
+            rows: vec![
+                self.recent_files.item(
+                    translations.text("editor-settings-recent-files"),
+                    translations.text("editor-settings-recent-files-help"),
+                ),
+                self.undo_history.item(
+                    translations.text("editor-settings-undo-history-limit"),
+                    translations.text("editor-settings-undo-history-limit-help"),
+                ),
+                theme,
+                language,
+            ],
+        }
     }
 }
 

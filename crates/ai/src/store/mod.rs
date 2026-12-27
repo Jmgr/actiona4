@@ -47,6 +47,12 @@ impl Settings {
         let mut names = HashSet::new();
         for connection in &mut self.connections {
             connection.name = connection.name.trim().to_owned();
+            if let Some(model) = &mut connection.text_model {
+                *model = model.trim().to_owned();
+                if model.is_empty() || model.chars().any(char::is_control) {
+                    return Err(Error::InvalidModel);
+                }
+            }
             connection.validate()?;
             if !ids.insert(connection.id) || connection.secret_id.is_some_and(|id| !keys.insert(id))
             {
@@ -101,6 +107,11 @@ pub struct ConnectionStore {
     file: Store<Settings>,
     settings: Settings,
     secrets: Vault,
+}
+
+pub async fn check_ai_enabled() -> Result<()> {
+    let file = settings_store(FILENAME).map_err(|_| Error::Directory)?;
+    ConnectionStore::ensure_enabled(&file).await
 }
 
 impl ConnectionStore {
@@ -261,10 +272,14 @@ impl ConnectionStore {
         self.commit(next, None, None).await
     }
 
+    pub(crate) async fn check_enabled(&self) -> Result<()> {
+        Self::ensure_enabled(&self.file).await
+    }
+
     /// Check the current AI preference even for connections without authentication.
     /// Only a connection configured without authentication returns `Ok(None)`.
     pub async fn credentials(&self, id: ConnectionId) -> Result<Option<Secret>> {
-        Self::ensure_enabled(&self.file).await?;
+        self.check_enabled().await?;
         let Some(key) = self.get(id)?.secret_id else {
             return Ok(None);
         };
@@ -314,6 +329,7 @@ impl ConnectionStore {
             name: request.name,
             provider: request.provider,
             endpoint: request.endpoint,
+            text_model: request.text_model,
             secret_id: request.credential.as_ref().map(|_| SecretId::new()),
         };
         let mut next = self.settings.clone();
@@ -356,7 +372,15 @@ impl ConnectionStore {
         };
         // Preferences describe a particular server's capabilities. Renames
         // and key rotations preserve them, changing the server clears them.
-        if connection.effective_endpoint()? != previous {
+        let changed = connection.effective_endpoint()? != previous;
+        match request.text_model {
+            crate::TextModelUpdate::Keep if !changed => {}
+            crate::TextModelUpdate::Set(model) => connection.text_model = Some(model),
+            crate::TextModelUpdate::Keep | crate::TextModelUpdate::Clear => {
+                connection.text_model = None;
+            }
+        }
+        if changed {
             next.clear_defaults(id);
         }
         self.commit(next, new_key, obsolete).await

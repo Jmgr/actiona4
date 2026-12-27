@@ -20,7 +20,10 @@ use self::{
     items::action_items,
     view::{ActionList, ActionListIcons},
 };
-use crate::translations::Translations;
+use crate::{
+    settings::{AiEnabled, ai_enabled},
+    translations::Translations,
+};
 
 pub struct ActionActivated(pub &'static ActionDefinition);
 
@@ -31,34 +34,38 @@ pub struct ActionListPanel {
 
 impl ActionListPanel {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe_global_in::<Translations>(window, |panel, window, cx| {
-            let translations = cx.global::<Translations>();
-            let query = panel.state.filter.read(cx).value();
-            let placeholder = translations.text("editor-action-filter-placeholder");
-            let items = action_items(Some(&query), translations);
-            panel.state.filter.update(cx, |input, cx| {
-                input.set_placeholder(placeholder, window, cx);
-            });
-            panel.state.tree.update(cx, |tree, cx| {
-                let items = items
-                    .into_iter()
-                    .map(|item| {
-                        let expanded = tree
-                            .index_of(&item.id)
-                            .and_then(|index| tree.entry(index))
-                            .is_none_or(TreeEntry::is_expanded);
-                        item.expanded(expanded)
-                    })
-                    .collect();
-                set_action_items(tree, items, cx);
-            });
-        })
-        .detach();
+        cx.observe_global_in::<Translations>(window, Self::refresh)
+            .detach();
+        cx.observe_global_in::<AiEnabled>(window, Self::refresh)
+            .detach();
 
         Self {
             state: ActionListState::new(window, cx),
             focus: cx.focus_handle(),
         }
+    }
+
+    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let translations = cx.global::<Translations>();
+        let query = self.state.filter.read(cx).value();
+        let placeholder = translations.text("editor-action-filter-placeholder");
+        let items = action_items(Some(&query), translations, ai_enabled(cx));
+        self.state.filter.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx);
+        });
+        self.state.tree.update(cx, |tree, cx| {
+            let items = items
+                .into_iter()
+                .map(|item| {
+                    let expanded = tree
+                        .index_of(&item.id)
+                        .and_then(|index| tree.entry(index))
+                        .is_none_or(TreeEntry::is_expanded);
+                    item.expanded(expanded)
+                })
+                .collect();
+            set_action_items(tree, items, cx);
+        });
     }
 }
 
@@ -107,7 +114,7 @@ struct ActionListState {
 impl ActionListState {
     fn new(window: &mut Window, cx: &mut App) -> Self {
         let translations = cx.global::<Translations>();
-        let items = action_items(None, translations);
+        let items = action_items(None, translations, ai_enabled(cx));
         let placeholder = translations.text("editor-action-filter-placeholder");
         let tree = cx.new(|cx| TreeState::new(cx).items(items));
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
@@ -119,7 +126,7 @@ impl ActionListState {
             }
 
             let query = input.read(cx).value();
-            let items = action_items(Some(&query), cx.global::<Translations>());
+            let items = action_items(Some(&query), cx.global::<Translations>(), ai_enabled(cx));
             local_tree.update(cx, |tree, cx| set_action_items(tree, items, cx));
         });
 

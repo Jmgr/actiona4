@@ -6,7 +6,7 @@
 
 Actiona is a desktop task automation tool. It automates tasks you would normally perform manually, such as transferring data between applications, running automated tests, or handling repetitive workflows. Actiona supports Windows 10 or later, and Ubuntu 22.04 or later (X11 [preferred](#wayland)). Other Linux distributions should also work.
 
-Currently, Actiona 4 provides a command-line tool (CLI) called `Actiona Run` that runs JavaScript, TypeScript and saved Actiona scripts (`.actiona`). An action editor called `Actiona Editor`, similar to the one in Actiona 3, is planned.
+Currently, Actiona 4 provides a command-line tool (CLI) called `Actiona Run` that runs JavaScript, TypeScript and saved Actiona scripts (`.actiona`). An action editor called `Actiona Editor`, similar to the one in Actiona 3, is in development.
 
 Actiona 4 is still considered **unstable**. Expect bugs, incomplete features, and API changes between releases.
 
@@ -131,31 +131,13 @@ actiona-run macros record recording.amac
 actiona-run macros play recording.amac
 ```
 
-**Manage AI connections** — configure cloud accounts and local servers without opening the editor
-
-```sh
-actiona-run ai providers
-actiona-run ai add anthropic Work
-actiona-run ai add ollama Local
-actiona-run ai list --json
-actiona-run ai set-default text-generation ollama Local --scope local
-```
-
-Cloud accounts prompt for an API key with terminal echo disabled. On Linux, credentials
-are stored in the user's Secret Service keyring. For automation, pipe a single key
-into `actiona-run ai add gemini Personal --key-stdin`. Connections without credentials
-work without a keyring. See the [AI CLI guide](crates/ai/README.md#command-line-setup)
-for editing, defaults and removal. These commands do not contact AI providers.
-
-Use `actiona-run ai disable` to turn off all AI features, including local models.
-Check the setting with `actiona-run ai status`. Run `actiona-run ai enable` to
-restore access to your saved connections and keys.
-
 **REPL** — allows you to enter and evaluate code line by line
 
 ```sh
 actiona-run repl
 ```
+
+To generate text or numbers in a script, see the [AI guide](crates/ai/README.md).
 
 ### Compilation
 
@@ -176,7 +158,7 @@ If you need those features then the simplest option is to start an X11 session i
 
 ### Actiona 3 has an editor app, where is the one for Actiona 4?
 
-It's not done yet. To make development faster we decided to split the work in two: the command-line interface tool (CLI) and the editor itself. If you don't want to write JavaScript or TypeScript to automate your desktop, you can still use Actiona 3's editor in the meantime.
+Actiona Editor is still in development. You can keep using Actiona 3's editor in the meantime.
 
 ### Will Actiona 3's scripts be compatible with Actiona 4?
 

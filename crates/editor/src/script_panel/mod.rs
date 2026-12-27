@@ -116,18 +116,17 @@ impl ScriptPanel {
         self.table.read(cx).delegate().parameters()
     }
 
-    pub fn edit_parameter(
+    pub fn edit_parameters(
         &self,
         targets: &Targets,
-        key: &'static str,
-        value: &serde_json::Value,
+        edits: &[(&'static str, &serde_json::Value)],
         origins: Option<&[Option<usize>]>,
         cx: &mut Context<Self>,
     ) -> bool {
         self.table.update(cx, |table, cx| {
             if table
                 .delegate_mut()
-                .edit_parameter(targets, key, value, origins)
+                .edit_parameters(targets, edits, origins)
                 .unwrap_or(false)
             {
                 table.refresh(cx);

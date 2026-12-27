@@ -13,6 +13,7 @@ categories.workspace = true
 
 [dependencies]
 action-definition = { path = "../action-definition" }
+ai = { path = "../ai" }
 core = { path = "../core" }
 dialogs = { path = "../dialogs" }
 
@@ -29,6 +30,7 @@ tokio-util.workspace = true
 unicode-segmentation.workspace = true
 
 [dev-dependencies]
+ai = { path = "../ai", features = ["mock-generation"] }
 parking_lot.workspace = true
 
 [lints]

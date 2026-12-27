@@ -63,6 +63,7 @@ use crate::{
     IntoJSError,
     api::{
         action_result::js::{JsActionBranch, JsActionResult},
+        ai::js::JsAi,
         app::js::JsApp,
         audio::{PlayingSoundsTracker, js::JsAudio},
         clipboard::{Clipboard, js::JsClipboard},
@@ -858,6 +859,7 @@ impl Runtime {
         register_value_class::<JsAbortController>(ctx)?;
 
         // Singletons
+        register_singleton_class::<JsAi>(ctx, JsAi::default())?;
         register_singleton_class::<JsApp>(ctx, app)?;
         register_singleton_class::<JsMouse>(ctx, mouse)?;
         register_singleton_class::<JsKeyboard>(ctx, keyboard)?;

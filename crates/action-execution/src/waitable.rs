@@ -1,19 +1,66 @@
-use std::{future::Future, pin::Pin};
+use std::{collections::BTreeSet, fmt, future::Future, pin::Pin};
 
 use action_definition::actions::{
     ActionInstance, WithCommon, WithCommonParameters, WithDefinition,
 };
 use futures_util::{StreamExt, stream::FuturesUnordered};
+use rquickjs::{IntoJs, Object};
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 
-use crate::{ExecutionContext, RunError, RunErrorKind};
+use crate::{ExecutionContext, RunError, RunErrorKind, context::variables};
 
-pub type WaitFuture = Pin<Box<dyn Future<Output = Result<(), RunError>> + Send + 'static>>;
+type Assignment = Box<dyn FnOnce(&Object<'_>) -> rquickjs::Result<()> + Send>;
+
+/// Keep writes local to the wait until every enclosing group has succeeded.
+#[derive(Default)]
+pub struct WaitOutput(Vec<Assignment>);
+
+impl fmt::Debug for WaitOutput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WaitOutput")
+            .field("assignments", &self.0.len())
+            .finish()
+    }
+}
+
+impl WaitOutput {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn with_variable<V>(mut self, name: String, value: V) -> Self
+    where
+        V: for<'js> IntoJs<'js> + Send + 'static,
+    {
+        self.0.push(Box::new(move |vars| vars.set(name, value)));
+        self
+    }
+
+    pub(crate) async fn commit(self, context: &ExecutionContext) -> Result<(), RunError> {
+        if context.cancellation_token.is_cancelled() {
+            return Err(RunError::new(RunErrorKind::Canceled));
+        }
+        if self.0.is_empty() {
+            return Ok(());
+        }
+        context
+            .script_engine
+            .with(move |ctx| {
+                let vars = variables(&ctx.globals())?;
+                self.0.into_iter().try_for_each(|assign| assign(&vars))
+            })
+            .await?;
+        Ok(())
+    }
+}
+
+pub type WaitFuture = Pin<Box<dyn Future<Output = Result<WaitOutput, RunError>> + Send + 'static>>;
 
 /// An action input whose parameters have been resolved and which can be
 /// started later with a caller-provided cancellation token.
 pub struct PreparedWait {
+    pub(crate) destinations: BTreeSet<String>,
     start: Box<dyn FnOnce(CancellationToken) -> WaitFuture + Send>,
 }
 
@@ -23,7 +70,19 @@ impl PreparedWait {
         F: FnOnce(CancellationToken) -> Fut + Send + 'static,
         Fut: Future<Output = Result<(), RunError>> + Send + 'static,
     {
+        Self::with_output(BTreeSet::new(), move |token| async move {
+            start(token).await?;
+            Ok(WaitOutput::new())
+        })
+    }
+
+    pub(crate) fn with_output<F, Fut>(destinations: BTreeSet<String>, start: F) -> Self
+    where
+        F: FnOnce(CancellationToken) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<WaitOutput, RunError>> + Send + 'static,
+    {
         Self {
+            destinations,
             start: Box::new(move |token| Box::pin(start(token))),
         }
     }
@@ -49,17 +108,20 @@ impl<T: Waitable> Waitable for WithCommon<T> {
             return Ok(prepared);
         };
         // Start input deadlines together, after every sibling has been prepared.
-        Ok(PreparedWait::new(move |token| async move {
-            tokio::select! {
-                biased;
-                () = token.cancelled() => Err(RunError::new(RunErrorKind::Canceled)),
-                result = prepared.start(token.clone()) => result,
-                () = sleep(timeout.into()) => {
-                    token.cancel();
-                    Err(RunError::new(RunErrorKind::InputTimeout))
+        Ok(PreparedWait::with_output(
+            prepared.destinations.clone(),
+            move |token| async move {
+                tokio::select! {
+                    biased;
+                    () = token.cancelled() => Err(RunError::new(RunErrorKind::Canceled)),
+                    result = prepared.start(token.clone()) => result,
+                    () = sleep(timeout.into()) => {
+                        token.cancel();
+                        Err(RunError::new(RunErrorKind::InputTimeout))
+                    }
                 }
-            }
-        }))
+            },
+        ))
     }
 }
 
@@ -74,6 +136,8 @@ impl Waitable for ActionInstance {
         match self {
             Self::And(action) => Box::pin(action.prepare(context)).await,
             Self::Or(action) => Box::pin(action.prepare(context)).await,
+            Self::GenerateText(action) => action.prepare(context).await,
+            Self::GenerateNumber(action) => action.prepare(context).await,
             Self::Wait(action) => action.prepare(context).await,
             Self::WaitUntil(action) => action.prepare(context).await,
             Self::WaitWhile(action) => action.prepare(context).await,
@@ -96,6 +160,8 @@ pub async fn run_prepared_wait(
         .prepare(context)
         .await?
         .start(context.cancellation_token.clone())
+        .await?
+        .commit(context)
         .await
 }
 
@@ -118,27 +184,26 @@ pub async fn prepare_inputs(
 pub async fn join_waits(
     prepared: Vec<PreparedWait>,
     parent_token: &CancellationToken,
-) -> Result<(), RunError> {
+) -> Result<WaitOutput, RunError> {
     let conditions_token = parent_token.child_token();
     let mut waits = FuturesUnordered::new();
     for wait in prepared {
         waits.push(wait.start(conditions_token.child_token()));
     }
 
+    let mut output = WaitOutput::new();
     while let Some(result) = waits.next().await {
-        if let Err(error) = result {
-            conditions_token.cancel();
-            return Err(error);
-        }
+        output
+            .0
+            .extend(result.inspect_err(|_| conditions_token.cancel())?.0);
     }
-
-    Ok(())
+    Ok(output)
 }
 
 pub async fn race_waits(
     prepared: Vec<PreparedWait>,
     parent_token: &CancellationToken,
-) -> Result<usize, RunError> {
+) -> Result<(usize, WaitOutput), RunError> {
     let conditions_token = parent_token.child_token();
     let mut waits = FuturesUnordered::new();
     for (index, wait) in prepared.into_iter().enumerate() {
@@ -149,9 +214,9 @@ pub async fn race_waits(
     let mut first_error = None;
     while let Some((index, result)) = waits.next().await {
         match result {
-            Ok(()) => {
+            Ok(output) => {
                 conditions_token.cancel();
-                return Ok(index);
+                return Ok((index, output));
             }
             Err(error) => {
                 // An expired alternative cannot mask an actual execution error.
@@ -170,13 +235,59 @@ pub async fn race_waits(
 
 #[cfg(test)]
 mod tests {
-    use std::{sync::Arc, time::Duration};
+    use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
+    use actiona_core::runtime::{
+        ExtensionDiscovery, Runtime, RuntimeOptions, RuntimePlatformSetup,
+    };
     use tokio::{sync::Notify, time::sleep};
     use tokio_util::sync::CancellationToken;
 
-    use super::{PreparedWait, join_waits, race_waits};
-    use crate::{RunError, RunErrorKind};
+    use super::{PreparedWait, WaitOutput, join_waits, race_waits};
+    use crate::{ExecutionContext, RunError, RunErrorKind};
+
+    #[tokio::test]
+    async fn mixed_outputs_are_published_only_on_commit() {
+        Runtime::run(
+            RuntimePlatformSetup::new(false).unwrap(),
+            |runtime, engine| async move {
+                let token = CancellationToken::new();
+                let context = ExecutionContext::new(token.clone(), runtime, engine.clone());
+                context.set_variable("ready", false).await?;
+                let output = WaitOutput::new()
+                    .with_variable("ready".into(), true)
+                    .with_variable("items".into(), vec![1, 2, 3]);
+                assert!(
+                    engine
+                        .eval_async::<bool>("!vars.ready && !('items' in vars)")
+                        .await?
+                );
+                output.commit(&context).await?;
+                assert!(
+                    engine
+                        .eval_async::<bool>("vars.ready && vars.items.join(',') === '1,2,3'")
+                        .await?
+                );
+
+                let cancelled = WaitOutput::new().with_variable("ready".into(), false);
+                token.cancel();
+                assert!(matches!(
+                    cancelled.commit(&context).await.unwrap_err().kind,
+                    RunErrorKind::Canceled
+                ));
+                assert!(engine.eval_async::<bool>("vars.ready").await?);
+                Ok(())
+            },
+            RuntimeOptions {
+                install_ctrl_c_handler: false,
+                show_tray_icon: false,
+                discover_extensions: ExtensionDiscovery::None,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    }
 
     fn succeeds_after(duration: Duration) -> PreparedWait {
         PreparedWait::new(move |token| async move {
@@ -248,7 +359,7 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(winner, 1);
+        assert_eq!(winner.0, 1);
     }
 
     #[tokio::test]
@@ -268,7 +379,7 @@ mod tests {
     #[tokio::test]
     async fn canceling_parent_cancels_nested_waits() {
         let token = CancellationToken::new();
-        let nested = PreparedWait::new(|child| async move {
+        let nested = PreparedWait::with_output(BTreeSet::new(), |child| async move {
             join_waits(vec![succeeds_after(Duration::from_secs(60))], &child).await
         });
         token.cancel();
@@ -286,6 +397,6 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(winner, 1);
+        assert_eq!(winner.0, 1);
     }
 }

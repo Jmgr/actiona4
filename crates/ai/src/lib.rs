@@ -1,4 +1,5 @@
-//! Offline AI connection management for the editor and runner.
+//! AI connections, model discovery and text generation for the editor and runner.
+//! Only [`Client`] performs provider requests. Discovery never runs inference.
 //!
 //! Persist only [`ConnectionTarget`] in scripts. [`Connection`] belongs in local
 //! settings. Fetch credentials separately, just before using the connection.
@@ -18,20 +19,37 @@
 #![deny(unsafe_code)]
 
 mod capability;
+mod catalogue;
+mod client;
 mod connection;
 mod error;
+mod generation;
 mod locality;
+mod model;
 mod provider;
 mod store;
 
 pub use capability::{Capability, CapabilitySupport};
+pub use catalogue::{CloudCatalogue, is_dated_model, text_generation_support, token_pricing};
+pub use client::{Client, TextGenerationRequest};
 pub use connection::{
     Connection, ConnectionId, ConnectionRef, ConnectionSelection, CreateConnection,
-    CredentialUpdate, UpdateConnection,
+    CredentialUpdate, TextModelUpdate, UpdateConnection,
 };
 pub use error::{Error, Result};
+#[cfg(feature = "mock-generation")]
+pub use generation::MOCK_GENERATION;
+pub use generation::{
+    Generation, GenerationMetadata, TextProgress, TextProgressHandler, generate_number,
+    generate_text, stream_text,
+};
 pub use locality::{ConnectionScope, ConnectionTarget, Locality};
-pub use provider::{Authentication, Provider};
-pub use secrets::{Secret, UnlockPolicy};
+pub use model::{Discovery, DiscoveryWarning, ModelInfo, ModelKind};
+pub use provider::Provider;
+pub use rig_core::{
+    catalog::ModelSpec,
+    completion::{Cost, Usage},
+};
+pub use secrets::{Error as SecretError, Secret, UnlockPolicy};
 pub use store::ConnectionStore;
 pub use url::Url;

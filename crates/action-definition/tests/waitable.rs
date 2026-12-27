@@ -21,6 +21,8 @@ mod tests {
     #[test]
     fn only_supported_wait_actions_are_waitable() {
         for id in [
+            "generate_text",
+            "generate_number",
             "and",
             "or",
             "wait",

@@ -569,7 +569,11 @@ const fn allowed_context_for_instruction(
             RustdocContext::Enum,
         ],
         Default => &[RustdocContext::Property, RustdocContext::Enum],
-        Rename => &[RustdocContext::Method, RustdocContext::Enum],
+        Rename => &[
+            RustdocContext::Method,
+            RustdocContext::Enum,
+            RustdocContext::EnumVariant,
+        ],
         Platforms => &[
             RustdocContext::Method,
             RustdocContext::MethodOverload,
@@ -918,6 +922,16 @@ mod tests {
         assert_eq!(comments, Comments::default());
         assert_eq!(instructions, vec![Instruction::Skip].into());
         assert_eq!(overloads, Overloads::default());
+    }
+
+    #[test]
+    fn enum_variant_can_preserve_acronym_spelling() {
+        let (_, instructions, _) = process_rustdoc(
+            Some(&"@rename OpenAI".to_owned()),
+            RustdocContext::EnumVariant,
+        )
+        .unwrap();
+        assert_eq!(instructions.rename().as_deref(), Some("OpenAI"));
     }
 
     #[test]

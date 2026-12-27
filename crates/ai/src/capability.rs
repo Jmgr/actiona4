@@ -28,7 +28,8 @@ pub enum Capability {
     Embeddings,
 }
 
-#[derive(Clone, Copy, Debug, EnumIs, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, EnumIs, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum CapabilitySupport {
     Supported,
     Unsupported,
@@ -47,6 +48,16 @@ impl Provider {
             Self::Anthropic => match capability {
                 TextGeneration | ImageUnderstanding => Supported,
                 _ => Unsupported,
+            },
+            Self::Groq
+            | Self::DeepSeek
+            | Self::XAi
+            | Self::Mistral
+            | Self::OpenRouter
+            | Self::LmStudio
+            | Self::LlamaCpp => match capability {
+                TextGeneration => Supported,
+                _ => Unknown,
             },
             Self::OpenAiCompatible => Unknown,
             Self::Ollama => match capability {

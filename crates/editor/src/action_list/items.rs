@@ -8,11 +8,15 @@ use crate::translations::Translations;
 pub(super) fn action_items(
     filter: Option<&str>,
     translations: &Translations,
+    ai_enabled: bool,
 ) -> Vec<tree::TreeItem> {
     let filter = filter.map(|filter| filter.trim().to_lowercase().replace('_', " "));
     let mut grouped_actions = BTreeMap::<ActionCategory, Vec<tree::TreeItem>>::new();
 
     for action in ACTION_DEFINITIONS {
+        if !ai_enabled && action.category == ActionCategory::Ai {
+            continue;
+        }
         let label = translations
             .resolve(action.name)
             .map_or_else(|| SharedString::from(action.id), SharedString::from);
@@ -57,7 +61,7 @@ mod tests {
     fn filters_action_names_case_insensitively() {
         let translations =
             Translations::load(Some("en-US")).expect("load bundled English translations");
-        let categories = action_items(Some("  DoUbLe ClIcK "), &translations);
+        let categories = action_items(Some("  DoUbLe ClIcK "), &translations, true);
         assert_eq!(categories.len(), 1);
         let category = categories.first().unwrap();
         assert_eq!(category.label.as_str(), "Mouse");
@@ -72,7 +76,7 @@ mod tests {
     fn filters_french_actions_by_label_and_id() {
         let translations = Translations::load(Some("fr-FR")).expect("load bundled French");
         for filter in ["double click", "double-clic"] {
-            let categories = action_items(Some(filter), &translations);
+            let categories = action_items(Some(filter), &translations, true);
             assert_eq!(categories.len(), 1);
             let category = categories.first().unwrap();
             assert_eq!(category.label.as_str(), "Souris");
@@ -84,15 +88,24 @@ mod tests {
     }
 
     #[test]
+    fn disabled_ai_is_hidden_even_when_searched_by_id() {
+        let translations = Translations::load(Some("en-US")).unwrap();
+        for id in ["generate_text", "generate_number"] {
+            assert!(action_items(Some(id), &translations, false).is_empty());
+            assert_eq!(action_items(Some(id), &translations, true).len(), 1);
+        }
+    }
+
+    #[test]
     fn empty_filter_restores_all_actions() {
         let translations =
             Translations::load(Some("en-US")).expect("load bundled English translations");
-        let categories = action_items(Some("   "), &translations);
+        let categories = action_items(Some("   "), &translations, true);
         let action_count: usize = categories
             .iter()
             .map(|category| category.children.len())
             .sum();
         assert_eq!(action_count, ACTION_DEFINITIONS.len());
-        assert!(action_items(Some("no matching action"), &translations).is_empty());
+        assert!(action_items(Some("no matching action"), &translations, true).is_empty());
     }
 }

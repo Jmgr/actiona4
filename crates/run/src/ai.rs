@@ -1,9 +1,9 @@
 use std::io::{self, IsTerminal as _};
 
 use ::ai::{
-    Capability, CapabilitySupport, Connection, ConnectionRef, ConnectionScope, ConnectionSelection,
-    ConnectionStore, CreateConnection, CredentialUpdate, Locality, Provider, Secret, UnlockPolicy,
-    UpdateConnection, Url,
+    Capability, CapabilitySupport, Client, Connection, ConnectionRef, ConnectionScope,
+    ConnectionSelection, ConnectionStore, CreateConnection, CredentialUpdate, Discovery, Locality,
+    ModelInfo, Provider, Secret, UnlockPolicy, UpdateConnection, Url,
 };
 use color_eyre::{
     Result,
@@ -13,9 +13,11 @@ use config::{CommonSettings, Store};
 use dialoguer::{Confirm, Password};
 use serde::Serialize;
 use strum::IntoEnumIterator as _;
+use tokio::signal;
+use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-use crate::args::{AiCommands, AiConnectionCommands, AiKeyArgs, CapabilityArgs};
+use crate::args::{AiCommands, AiConnectionCommands, AiKeyArgs, CapabilityArgs, DiscoveryArgs};
 
 fn provider(id: &str) -> Result<Provider> {
     id.parse()
@@ -142,6 +144,38 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
     };
     let mut store = ConnectionStore::open(policy).await?;
     match command {
+        AiConnectionCommands::Test(query) => {
+            let connection = selected(&store, query)?;
+            let client = Client::new()?;
+            let cancel = CancellationToken::new();
+            interruptible(
+                &cancel,
+                client.test_connection(&store, connection.id, &cancel),
+            )
+            .await?;
+            if query.json {
+                print_json(&serde_json::json!({
+                    "provider": connection.provider, "name": connection.name, "ok": true,
+                }))?;
+            } else {
+                println!(
+                    "Model catalogue accessible for {} ({}).",
+                    connection.provider.display_name(),
+                    connection.name.escape_debug()
+                );
+            }
+        }
+        AiConnectionCommands::Models { query, details } => {
+            let connection = selected(&store, query)?;
+            let client = Client::new()?;
+            let cancel = CancellationToken::new();
+            let discovery = interruptible(
+                &cancel,
+                client.list_models(&store, connection.id, *details, &cancel),
+            )
+            .await?;
+            models(&discovery, query.json, *details)?;
+        }
         AiConnectionCommands::List {
             provider: filter,
             json,
@@ -152,13 +186,14 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
             provider: id,
             name,
             endpoint,
+            text_model,
             key,
         } => {
             let provider = provider(id)?;
             let endpoint = parse_endpoint(endpoint.as_deref())?;
             let credential = credential(
                 key,
-                provider.authentication().is_api_key_required(),
+                provider.requires_api_key(),
                 provider,
                 name,
                 interactive,
@@ -166,6 +201,7 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
             store
                 .create(CreateConnection {
                     provider,
+                    text_model: text_model.clone(),
                     name: name.clone(),
                     endpoint,
                     credential,
@@ -179,6 +215,8 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
             name,
             endpoint,
             reset_endpoint,
+            text_model,
+            clear_text_model,
             key,
             remove_key,
         } => {
@@ -186,6 +224,8 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
                 name.is_some()
                     || endpoint.is_some()
                     || *reset_endpoint
+                    || text_model.is_some()
+                    || *clear_text_model
                     || *remove_key
                     || key.with_key
                     || key.key_stdin,
@@ -211,6 +251,13 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
                 .update(
                     current.id,
                     UpdateConnection {
+                        text_model: if *clear_text_model {
+                            ai::TextModelUpdate::Clear
+                        } else {
+                            text_model
+                                .clone()
+                                .map_or(ai::TextModelUpdate::Keep, ai::TextModelUpdate::Set)
+                        },
                         name: name.clone(),
                         endpoint,
                         credential,
@@ -294,6 +341,99 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
     Ok(())
 }
 
+fn selected<'a>(store: &'a ConnectionStore, query: &DiscoveryArgs) -> Result<&'a Connection> {
+    Ok(store.resolve(&ConnectionRef {
+        provider: provider(&query.provider)?,
+        selection: query
+            .connection
+            .clone()
+            .map_or(ConnectionSelection::Any, ConnectionSelection::Named),
+    })?)
+}
+
+async fn interruptible<T>(
+    cancel: &CancellationToken,
+    operation: impl Future<Output = ::ai::Result<T>>,
+) -> Result<T> {
+    let mut operation = Box::pin(operation);
+    tokio::select! {
+        result = &mut operation => Ok(result?),
+        signal = signal::ctrl_c() => {
+            signal?;
+            cancel.cancel();
+            Ok(operation.await?)
+        }
+    }
+}
+
+fn model_flags(model: &ModelInfo) -> String {
+    let mut flags = Vec::new();
+    for capability in Capability::iter() {
+        let name = capability.into_str();
+        let support = model.support(capability);
+        let source = if model.capabilities[&capability].is_unknown() {
+            " [catalogue]"
+        } else {
+            ""
+        };
+        match support {
+            CapabilitySupport::Supported => flags.push(format!("{name}{source}")),
+            CapabilitySupport::Unsupported => flags.push(format!("{name} (unsupported){source}")),
+            CapabilitySupport::Unknown => {}
+        }
+    }
+    if flags.is_empty() {
+        "unknown".to_owned()
+    } else {
+        flags.join(", ")
+    }
+}
+
+fn models(discovery: &Discovery, json: bool, details: bool) -> Result<()> {
+    for warning in &discovery.warnings {
+        eprintln!(
+            "Warning: could not read details for {} ({})",
+            warning.model_id.escape_debug(),
+            warning.error
+        );
+    }
+    if json {
+        return print_json(&discovery.models);
+    }
+    if discovery.models.is_empty() {
+        println!("The model catalogue is empty.");
+        return Ok(());
+    }
+    println!(
+        "{:<12} {:<28} {:<22} CAPABILITIES (others unknown)",
+        "KIND", "ID", "DISPLAY NAME"
+    );
+    for model in &discovery.models {
+        println!(
+            "{:<12} {:<28} {:<22} {}",
+            model.kind.into_str(),
+            model.id.escape_debug().to_string(),
+            model.name().unwrap_or("-").escape_debug().to_string(),
+            model_flags(model)
+        );
+        if details && let Some(info) = &model.catalogue {
+            if let Some(description) = &info.description {
+                println!("    {}", description.escape_debug());
+            }
+            if let Some(context) = info.context_window {
+                println!("    Context window {context} tokens");
+            }
+            if let Some(pricing) = info.pricing {
+                println!(
+                    "    Base USD per million tokens  input ${}  output ${}",
+                    pricing.input, pricing.output
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 fn print_json(value: &impl Serialize) -> Result<()> {
     println!("{}", serde_json::to_string(value)?);
     Ok(())
@@ -305,6 +445,8 @@ struct ConnectionInfo<'a> {
     name: &'a str,
     locality: &'static str,
     endpoint: Url,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text_model: Option<&'a str>,
     key_configured: bool,
     default: bool,
 }
@@ -320,6 +462,7 @@ impl<'a> ConnectionInfo<'a> {
                 Locality::Cloud => "cloud",
             },
             endpoint: connection.effective_endpoint()?,
+            text_model: connection.text_model.as_deref(),
             key_configured: connection.secret_id.is_some(),
             default: store.default_id(connection.provider) == Some(connection.id),
         })
@@ -337,12 +480,12 @@ fn list(store: &ConnectionStore, filter: Option<Provider>, json: bool) -> Result
         return print_json(&rows);
     }
     println!(
-        "{:<19} {:<20} {:<14} {:<11} {:<8} ENDPOINT",
+        "{:<19} {:<20} {:<14} {:<11} {:<8} ENDPOINT  TEXT MODEL",
         "PROVIDER", "NAME", "LOCALITY", "API KEY", "DEFAULT"
     );
     for row in rows {
         println!(
-            "{:<19} {:<20} {:<14} {:<11} {:<8} {}",
+            "{:<19} {:<20} {:<14} {:<11} {:<8} {}  {}",
             row.provider.id(),
             row.name.escape_debug().to_string(),
             row.locality,
@@ -352,7 +495,8 @@ fn list(store: &ConnectionStore, filter: Option<Provider>, json: bool) -> Result
                 "None"
             },
             if row.default { "Yes" } else { "No" },
-            row.endpoint
+            row.endpoint,
+            row.text_model.unwrap_or("-").escape_debug()
         );
     }
     Ok(())
@@ -380,7 +524,7 @@ fn providers(json: bool) -> Result<()> {
             ProviderInfo {
                 provider,
                 display_name: provider.display_name(),
-                api_key_required: provider.authentication().is_api_key_required(),
+                api_key_required: provider.requires_api_key(),
                 configurable_endpoint: provider.configurable_endpoint(),
                 default_endpoint: provider.default_endpoint(),
                 supported: capabilities(CapabilitySupport::Supported),
@@ -464,6 +608,20 @@ mod tests {
 
     use super::*;
     use crate::args::Args;
+
+    #[test]
+    fn model_flags_distinguish_catalogue_and_reported_support() {
+        let mut model = ModelInfo::new("gpt-4o-mini".into());
+        ai::CloudCatalogue::bundled().enrich(Provider::OpenAi, &mut model);
+        assert!(model_flags(&model).contains("text-generation [catalogue]"));
+        model
+            .capabilities
+            .insert(Capability::TextGeneration, CapabilitySupport::Unsupported);
+        ai::CloudCatalogue::bundled().enrich(Provider::OpenAi, &mut model);
+        let flags = model_flags(&model);
+        assert!(flags.contains("text-generation (unsupported)"));
+        assert!(!flags.contains("text-generation (unsupported) [catalogue]"));
+    }
 
     #[test]
     fn cli_identifiers_agree_with_portable_identifiers() {

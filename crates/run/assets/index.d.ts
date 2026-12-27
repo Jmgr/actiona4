@@ -221,6 +221,55 @@ declare function formatPercent(percent: number, precision?: number): string;
  */
 declare function formatBytes(bytes: number): string;
 /**
+ * Providers that support text and number generation.
+ * @category AI
+ */
+declare enum AiProvider {
+    OpenAI,
+
+    Anthropic,
+
+    Gemini,
+
+    Groq,
+
+    DeepSeek,
+
+    XAI,
+
+    Mistral,
+
+    OpenRouter,
+
+    Ollama,
+
+    LMStudio,
+
+    LlamaCpp,
+
+    OpenAICompatible,
+}
+/**
+ * Restrict automatic selection to a group of saved connections.
+ * @category AI
+ */
+declare enum AiScope {
+    /**
+     * Use the text generation default for any connection.
+     */
+    Any,
+
+    /**
+     * Use the cloud text generation default.
+     */
+    Cloud,
+
+    /**
+     * Only select a connection on this computer (loopback). Never fall back to the cloud.
+     */
+    Local,
+}
+/**
  * Day of the week, used with `datetime.waitForSchedule`.
  * 
  * ```ts
@@ -3266,6 +3315,178 @@ declare class ActionResult {
      */
     toString(): string;
 }
+/**
+ * Token counts include their breakdowns. Missing counters were unavailable.
+ * @category AI
+ */
+declare interface AiUsage {
+    inputTokens?: number;
+    outputTokens?: number;
+    totalTokens?: number;
+    /**
+     * Input tokens read from the provider's cache.
+     */
+    cachedInputTokens?: number;
+    /**
+     * Input tokens written to the provider's cache.
+     */
+    cacheCreationInputTokens?: number;
+    /**
+     * Output tokens spent on reasoning.
+     */
+    reasoningTokens?: number;
+    /**
+     * Input tokens added by provider tools.
+     */
+    toolUsePromptTokens?: number;
+    /**
+     * Estimated USD at local catalogue token rates. Actual charges can differ.
+     */
+    estimatedCostUsd?: number;
+}
+/**
+ * Details of a completed generation.
+ * @category AI
+ */
+declare interface AiMetadata {
+    provider: AiProvider;
+    /**
+     * Model sent to the provider after resolving defaults.
+     */
+    model: string;
+    /**
+     * Model identifier returned by the provider.
+     */
+    responseModel?: string;
+    responseId?: string;
+    /**
+     * Milliseconds spent calling the model, including request encoding and response decoding.
+     */
+    durationMs: number;
+    usage: AiUsage;
+}
+/**
+ * A validated answer and its generation metadata.
+ * @category AI
+ */
+declare interface AiResult<T> extends AiMetadata {
+    value: T;
+}
+/**
+ * Provisional text from a running generation. Await the task for the validated answer.
+ * @category AI
+ */
+declare interface AiProgress {
+    /**
+     * New visible text since the previous update.
+     */
+    delta: string;
+    /**
+     * Milliseconds since the model call started.
+     */
+    elapsedMs: number;
+    /**
+     * Cumulative output tokens, when reported by the provider.
+     */
+    outputTokens?: number;
+}
+/**
+ * Options shared by `ai.text` and `ai.number`. Omit the connection options
+ * to use the text generation default on this computer.
+ * @category AI
+ * @expand
+ */
+declare interface AiOptions {
+    /**
+     * Use this provider's default account unless `account` is specified.
+     * @defaultValue `undefined`
+     */
+    provider?: AiProvider;
+    /**
+     * Name of a saved account. Requires `provider`.
+     * @defaultValue `undefined`
+     */
+    account?: string;
+    /**
+     * Automatic selection scope. Cannot be combined with `provider` or `account`.
+     * @defaultValue `undefined`
+     */
+    scope?: AiScope;
+    /**
+     * Model ID. Omit or leave blank to use the saved connection's text model.
+     * @defaultValue `undefined`
+     */
+    model?: string;
+    /**
+     * Instructions for the model, separate from the prompt.
+     * @defaultValue `undefined`
+     */
+    systemInstructions?: string;
+    /**
+     * Nonnegative sampling temperature. Omit for the provider's default.
+     * @defaultValue `undefined`
+     */
+    temperature?: number;
+    /**
+     * Maximum number of output tokens, as a positive integer.
+     * @defaultValue `undefined`
+     */
+    maxOutputTokens?: number;
+    /**
+     * Time limit for the entire operation, in milliseconds or as a duration such as `"30s"`.
+     * @defaultValue `undefined`
+     */
+    timeout?: DurationLike;
+    /**
+     * Abort signal to cancel the operation.
+     * @defaultValue `undefined`
+     */
+    signal?: AbortSignal;
+}
+/**
+ * Generate answers using saved AI connections. Calls may incur provider charges.
+ * Configure accounts in Settings → AI or with `actiona-run ai`.
+ * If AI is disabled, both methods reject without contacting a provider.
+ * @category AI
+ */
+declare interface Ai {
+    /**
+     * Generate a text response to a prompt.
+     * ```ts
+     * const { value, usage } = await ai.text("Explain photosynthesis.");
+     * const { value: summary } = await ai.text("Describe the water cycle.", {
+     *     scope: AiScope.Cloud,
+     *     systemInstructions: "Use two sentences.",
+     *     maxOutputTokens: 200,
+     * });
+     * ```
+     * Iterate the task for provisional text. A failure ends iteration and rejects the task.
+     * Always await the task to validate the answer. Breaking out of the loop keeps it running.
+     * ```ts
+     * const task = ai.text("Explain gravity.");
+     * for await (const progress of task) {
+     *     print(progress.delta);
+     * }
+     * const result = await task;
+     * ```
+     */
+    text(prompt: string, options?: AiOptions): ProgressTask<AiResult<string>, AiProgress>;
+    /**
+     * Generate a single finite number. Rejects replies with units or extra text.
+     * ```ts
+     * const { value: height } = await ai.number("How tall is the Eiffel Tower in metres?", {
+     *     provider: AiProvider.OpenAI,
+     *     account: "Personal",
+     *     timeout: "30s",
+     * });
+     * ```
+     */
+    number(prompt: string, options?: AiOptions): Task<AiResult<number>>;
+}
+/**
+ * @category AI
+ */
+declare const ai: Ai;
 /**
  * The global application singleton, providing access to environment information
  * and execution settings.

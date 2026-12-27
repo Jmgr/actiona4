@@ -14,6 +14,10 @@ mod tests {
     use actiona_common::sentry::DISABLE_CRASH_REPORTING_ENV;
     use ai::{ConnectionStore, Provider, UnlockPolicy};
     use serde_json::{Value, json};
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{method, path},
+    };
 
     fn runner(home: &Path) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_actiona-run"));
@@ -49,14 +53,38 @@ mod tests {
             serde_json::from_str(&run(&args, true)).expect("JSON")
         };
 
-        assert_eq!(
-            query(&["providers"]).as_array().expect("providers").len(),
-            6
-        );
+        let providers = query(&["providers"]);
+        let providers = providers.as_array().expect("providers");
+        assert_eq!(providers.len(), 13);
+        for (id, endpoint) in [
+            ("lmstudio", "http://localhost:1234/v1"),
+            ("llamacpp", "http://127.0.0.1:9931/v1"),
+        ] {
+            let row = providers.iter().find(|row| row["provider"] == id).unwrap();
+            assert_eq!(row["api_key_required"], false);
+            assert_eq!(row["configurable_endpoint"], true);
+            assert_eq!(row["default_endpoint"], endpoint);
+        }
+        for id in ["groq", "deepseek", "xai", "mistral", "openrouter"] {
+            let row = providers.iter().find(|row| row["provider"] == id).unwrap();
+            assert_eq!(row["api_key_required"], true);
+            assert_eq!(row["configurable_endpoint"], false);
+            assert!(
+                row["supported"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("text-generation"))
+            );
+        }
         assert!(run(&["providers"], true).contains("openai-compatible"));
         assert_eq!(query(&["list"]), json!([]));
         run(&["add", "ollama", "Local"], true);
-        run(&["add", "ollama", "Other"], true);
+        run(&["add", "ollama", "Other", "--text-model", "first"], true);
+        assert_eq!(query(&["list"])[1]["text_model"], "first");
+        run(&["edit", "ollama", "Other", "--clear-text-model"], true);
+        assert!(query(&["list"])[1].get("text_model").is_none());
+        run(&["edit", "ollama", "Other", "--text-model", "second"], true);
+        run(&["edit", "ollama", "Other", "--text-model", " "], false);
         run(&["add", "comfyui", "Images"], true);
         run(
             &[
@@ -72,6 +100,7 @@ mod tests {
         run(&["default", "ollama", "other"], true);
         run(&["edit", "ollama", "Other", "--name", "GPU"], true);
         assert_eq!(query(&["default", "ollama"])["name"], "GPU");
+        assert_eq!(query(&["default", "ollama"])["text_model"], "second");
         run(
             &["edit", "ollama", "GPU", "--endpoint", "http://192.168.0.2"],
             true,
@@ -138,6 +167,17 @@ mod tests {
             ],
             false,
         );
+        for provider in ["lmstudio", "llamacpp"] {
+            run(
+                &["add", provider, "Desktop", "--text-model", "org/model"],
+                true,
+            );
+            let default = query(&["default", provider]);
+            assert_eq!(default["name"], "Desktop");
+            assert_eq!(default["text_model"], "org/model");
+            assert_eq!(default["locality"], "local");
+            assert_eq!(default["key_configured"], false);
+        }
         assert!(run(&["--help"], true).contains("set-default"));
         assert!(
             output(runner(directory.path()).args(["completions", "bash"]), true)
@@ -204,6 +244,84 @@ mod tests {
         }
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn discovery_uses_only_the_selected_connection_and_does_not_change_settings() {
+        let home = tempfile::tempdir().expect("home");
+        let run =
+            |args: &[&str], success| output(runner(home.path()).arg("ai").args(args), success);
+        let server = MockServer::start().await;
+        for (name, prefix) in [("Work", "work"), ("Home", "home"), ("Broken", "broken")] {
+            let endpoint = format!("{}/{prefix}", server.uri());
+            run(&["add", "ollama", name, "--endpoint", &endpoint], true);
+        }
+        run(&["default", "ollama", "Home"], true);
+        let before = run(&["list", "--json"], true);
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("requests")
+                .is_empty()
+        );
+
+        Mock::given(method("GET"))
+            .and(path("/home/api/tags"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"models":[]})))
+            .expect(2)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/work/api/tags"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"models":[{"name":"example:latest"}]})),
+            )
+            .expect(2)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/work/api/show"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"capabilities":["vision"]})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/broken/api/tags"))
+            .respond_with(ResponseTemplate::new(401).set_body_string("private-fixture"))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let status: Value =
+            serde_json::from_str(&run(&["test", "ollama", "--json"], true)).expect("status");
+        assert_eq!(status, json!({"provider":"ollama","name":"Home","ok":true}));
+        assert_eq!(run(&["models", "ollama", "--json"], true).trim(), "[]");
+        let basic = run(&["models", "ollama", "Work"], true);
+        assert!(basic.contains("example:latest") && basic.contains("unknown"));
+        let detailed: Value = serde_json::from_str(&run(
+            &["models", "ollama", "work", "--details", "--json"],
+            true,
+        ))
+        .expect("models");
+        assert_eq!(detailed[0]["id"], "example:latest");
+        assert_eq!(detailed[0]["kind"], "model");
+        assert_eq!(
+            detailed[0]["capabilities"]["image-understanding"],
+            "supported"
+        );
+        assert_eq!(detailed[0]["capabilities"]["image-generation"], "unknown");
+        let error = run(&["test", "ollama", "Broken", "--json"], false);
+        assert!(error.contains("401") && !error.contains("private-fixture"));
+        run(&["test", "ollama", "Missing"], false);
+        assert_eq!(run(&["list", "--json"], true), before);
+        assert!(run(&["models", "--help"], true).contains("--details"));
+        assert!(
+            output(runner(home.path()).args(["completions", "bash"]), true).contains("--details")
+        );
+    }
+
     #[test]
     fn switch_controls_all_ai_commands_and_preserves_settings() {
         let home = tempfile::tempdir().expect("home");
@@ -229,6 +347,8 @@ mod tests {
         for args in [
             &["ai", "list", "--json"][..],
             &["ai", "providers"],
+            &["ai", "test", "ollama"],
+            &["ai", "models", "ollama", "Home", "--details"],
             &["ai", "add", "gemini", "Work", "--key-stdin"],
             &["ai", "add", "ollama", "Local"],
             &["ai", "edit", "ollama", "Home", "--with-key"],

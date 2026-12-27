@@ -191,6 +191,8 @@ rayon = "1.12.0"
 regex = "1.13.2"
 reqwest = { version = "0.13.5", default-features = false }
 rfd = "0.18.0"
+rig-core = { version = "0.47.2", default-features = false }
+rig-reqwest = { version = "0.47.2", default-features = false }
 rodio = { version = "0.23.0", default-features = false }
 rquickjs = { version = "0.14.0", default-features = false }
 rquickjs-serde = "0.8.0"
@@ -232,6 +234,7 @@ tracing-subscriber = { version = "0.3.23", default-features = false }
 tween = "2.2.0"
 two-face = "0.5.2"
 unicode-segmentation = "1.13.3"
+unit-prefix = "0.5.2"
 url = "2.5.9"
 uuid = "1.29.3"
 versions = "8.0.1"
@@ -276,6 +279,7 @@ serial_test = "4.0.1"
 tempfile = "3.27.0"
 tracing-test = "0.2.6"
 unic-langid = "0.9.6"
+wiremock = "0.6"
 
 # Build dependencies
 built = "0.9.0"

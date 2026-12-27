@@ -14,7 +14,7 @@ use actiona_core::{
     },
     scripting::ScriptError,
 };
-use rquickjs::FromJs;
+use rquickjs::{Coerced, FromJs};
 
 use crate::ExecutionContext;
 
@@ -251,10 +251,10 @@ where
 }
 
 impl ScriptableParamValue for String {
-    type ScriptValue = Self;
+    type ScriptValue = Coerced<Self>;
 
     fn from_script_value(value: Self::ScriptValue) -> Self {
-        value
+        value.0
     }
 }
 
@@ -383,6 +383,7 @@ mod tests {
 
     use action_definition::{
         actions::{
+            MessageBox,
             clipboard::{ClearClipboard, ClipboardMode},
             mouse::click::Click,
         },
@@ -541,6 +542,65 @@ mod tests {
         assert_eq!(error.error(), "must be at most 2147483647");
         assert_eq!(error.line(), None);
         assert_eq!(error.column(), None);
+    }
+
+    #[tokio::test]
+    async fn scripted_text_uses_javascript_string_conversion() {
+        Runtime::run(
+            RuntimePlatformSetup::new(false).unwrap(),
+            |runtime, script_engine| async move {
+                let context =
+                    ExecutionContext::new(CancellationToken::new(), runtime, script_engine);
+                let mut message = MessageBox::default();
+                for (source, expected) in [
+                    ("true", "true"),
+                    ("1e-7", "1e-7"),
+                    ("[1, 2, 3]", "1,2,3"),
+                    ("({})", "[object Object]"),
+                    ("null", "null"),
+                    ("undefined", "undefined"),
+                    ("({ toString() { return 'custom'; } })", "custom"),
+                    ("new Point(1, 2)", "Point(x: 1, y: 2)"),
+                ] {
+                    message.text = Scriptable::new_script(source).into();
+                    assert_eq!(message.text.resolve(&context).await?, expected, "{source}");
+                }
+
+                // Optional text fields still treat null and undefined as absent.
+                for source in ["null", "undefined"] {
+                    message.title = Scriptable::new_script(source).into();
+                    assert_eq!(message.title.resolve(&context).await?, None);
+                }
+                message.title = Scriptable::new_script("false").into();
+                assert_eq!(
+                    message.title.resolve(&context).await?.as_deref(),
+                    Some("false")
+                );
+
+                message.text = Scriptable::new_script(
+                    "({ toString() { throw new Error('conversion failed'); } })",
+                )
+                .into();
+                let error = message.text.resolve(&context).await.unwrap_err();
+                assert_eq!(error.parameter(), "text");
+                assert!(error.error().contains("conversion failed"), "{error}");
+                Ok(())
+            },
+            RuntimeOptions {
+                install_ctrl_c_handler: false,
+                show_tray_icon: false,
+                discover_extensions: ExtensionDiscovery::None,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn scripted_text_validates_length_after_conversion() {
+        let error = resolve_title("123456").await.unwrap_err();
+        assert_eq!(error.error(), "must be at most 5 characters");
     }
 
     #[tokio::test]

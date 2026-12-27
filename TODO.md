@@ -1,3 +1,6 @@
+* order actions and categories alphabetically
+* add skip_serializing_if everywhere?
+
 # Task and thread ownership
 
 Use the owning component's `TaskTracker` for background work. Avoid direct

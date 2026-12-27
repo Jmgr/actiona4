@@ -101,6 +101,8 @@ pub struct Connection {
     pub name: String,
     pub provider: Provider,
     pub endpoint: Option<Url>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_model: Option<String>,
     pub secret_id: Option<SecretId>,
 }
 
@@ -108,6 +110,7 @@ pub struct CreateConnection {
     pub name: String,
     pub provider: Provider,
     pub endpoint: Option<Url>,
+    pub text_model: Option<String>,
     pub credential: Option<Secret>,
 }
 
@@ -116,6 +119,15 @@ pub struct UpdateConnection {
     pub name: String,
     pub endpoint: Option<Url>,
     pub credential: CredentialUpdate,
+    pub text_model: TextModelUpdate,
+}
+
+#[derive(Default)]
+pub enum TextModelUpdate {
+    #[default]
+    Keep,
+    Set(String),
+    Clear,
 }
 
 #[derive(Default)]
@@ -163,7 +175,7 @@ impl Connection {
         if self.name.is_empty() {
             return Err(Error::EmptyName);
         }
-        if self.provider.authentication().is_api_key_required() && self.secret_id.is_none() {
+        if self.provider.requires_api_key() && self.secret_id.is_none() {
             return Err(Error::KeyRequired);
         }
         self.effective_endpoint()?;

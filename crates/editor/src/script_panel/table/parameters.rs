@@ -34,6 +34,8 @@ pub struct FieldValue {
     pub modified: bool,
     pub disabled: bool,
     pub all_script: bool,
+    /// Only shared model fields can offer suggestions for a specific connection.
+    pub model_connection: Option<ai::ConnectionTarget>,
 }
 
 impl FieldValue {
@@ -80,6 +82,7 @@ impl FieldValue {
                 modified: false,
                 disabled: false,
                 all_script: parameter.scriptable,
+                model_connection: None,
             })
             .collect();
         Some(fields)
@@ -87,10 +90,24 @@ impl FieldValue {
 
     fn populate(fields: &mut [Self], action: &ActionInstance, first: bool) -> Option<()> {
         let disabled = action.disabled_parameters();
+        let model_connection = match action {
+            ActionInstance::GenerateText(text) => Some(text.connection.value()),
+            ActionInstance::GenerateNumber(number) => Some(number.connection.value()),
+            _ => None,
+        };
         // Serialize once per action, independent of how many fields it has.
         let values = serde_json::to_value(action).ok()?;
         for field in fields {
             let key = field.parameter.id;
+            if let Some(target) = model_connection
+                && key == "model"
+            {
+                if first {
+                    field.model_connection = Some(target.clone());
+                } else if field.model_connection.as_ref() != Some(target) {
+                    field.model_connection = None;
+                }
+            }
             field.disabled |= disabled.contains(&key);
             let value = &values[key]; // serde omits unset timing fields
             field.all_script &= value["mode"] == "script";
@@ -223,11 +240,21 @@ impl ActionRows {
         })
     }
 
+    #[cfg(test)]
     pub(in crate::script_panel) fn edit_parameter(
         &mut self,
         targets: &Targets,
         key: &'static str,
         value: &Value,
+        origins: Option<&[Option<usize>]>,
+    ) -> Result<bool, Error> {
+        self.edit_parameters(targets, &[(key, value)], origins)
+    }
+
+    pub(in crate::script_panel) fn edit_parameters(
+        &mut self,
+        targets: &Targets,
+        edits: &[(&'static str, &Value)],
         origins: Option<&[Option<usize>]>,
     ) -> Result<bool, Error> {
         if self.document != targets.document
@@ -243,38 +270,40 @@ impl ActionRows {
             let mut changed = false;
             // Editing a parent's branches may remove a selected descendant.
             for &id in targets.selected.iter().rev() {
-                let action = tree
-                    .get_node(id)?
-                    .payload()
-                    .try_as_action_ref()
-                    .ok_or(Error::NotAnAction(id))?;
-                if action.definition().id != targets.action
-                    || action.disabled_parameters().contains(&key)
-                {
-                    return Err(Error::UnknownParameter(key.to_owned()));
-                }
-                // Mixed wait lists have no shared row identities. Match each target
-                // independently, consuming identical inputs in their original order.
-                let matched;
-                let origins = if origins.is_none()
-                    && key == "inputs"
-                    && matches!(action, ActionInstance::Or(_))
-                {
-                    let old = read(tree, id, key)?;
-                    if old == *value {
-                        continue;
+                for &(key, value) in edits {
+                    let action = tree
+                        .get_node(id)?
+                        .payload()
+                        .try_as_action_ref()
+                        .ok_or(Error::NotAnAction(id))?;
+                    if action.definition().id != targets.action
+                        || action.disabled_parameters().contains(&key)
+                    {
+                        return Err(Error::UnknownParameter(key.to_owned()));
                     }
-                    matched = match_inputs(&old, value);
-                    Some(matched.as_slice())
-                } else {
-                    origins
-                };
-                if let Some(origins) = origins {
-                    tree.set_named_branches(id, key, value.clone(), origins)?;
-                    changed = true;
-                } else if read(tree, id, key)? != *value {
-                    write(tree, id, key, value)?;
-                    changed = true;
+                    // Mixed wait lists have no shared row identities. Match each target
+                    // independently, consuming identical inputs in their original order.
+                    let matched;
+                    let origins = if origins.is_none()
+                        && key == "inputs"
+                        && matches!(action, ActionInstance::Or(_))
+                    {
+                        let old = read(tree, id, key)?;
+                        if old == *value {
+                            continue;
+                        }
+                        matched = match_inputs(&old, value);
+                        Some(matched.as_slice())
+                    } else {
+                        origins
+                    };
+                    if let Some(origins) = origins {
+                        tree.set_named_branches(id, key, value.clone(), origins)?;
+                        changed = true;
+                    } else if read(tree, id, key)? != *value {
+                        write(tree, id, key, value)?;
+                        changed = true;
+                    }
                 }
             }
             Ok(changed.then_some(((), HistoryEdit::EditParameter)))
@@ -285,11 +314,92 @@ impl ActionRows {
 
 #[cfg(test)]
 mod tests {
-    use action_definition::actions::{Click, ForEach, RandomBranch, Switch, Wait};
+    use action_definition::actions::{
+        Click, ForEach, GenerateNumber, GenerateText, RandomBranch, Switch, Wait,
+    };
     use serde_json::json;
 
     use super::*;
     use crate::script_panel::sample::build_sample_tree;
+
+    #[test]
+    fn model_suggestions_follow_the_shared_connection_including_nested_inputs() {
+        let mut tree = ActionTree::default();
+        let a = tree
+            .append_new_action(&GenerateText::DEFINITION, tree.root())
+            .unwrap();
+        let b = tree
+            .append_new_action(&GenerateText::DEFINITION, tree.root())
+            .unwrap();
+        let connection = json!({"provider":"gemini", "connection":{"named":"Work"}});
+        write(&mut tree, a, "connection", &connection).unwrap();
+        let model_target = |fields: Vec<FieldValue>| {
+            fields
+                .into_iter()
+                .find(|f| f.parameter.id == "model")
+                .unwrap()
+                .model_connection
+        };
+        let action = tree
+            .get_node(a)
+            .unwrap()
+            .payload()
+            .try_as_action_ref()
+            .unwrap();
+        assert_eq!(
+            json!(model_target(FieldValue::for_input(action))),
+            connection
+        );
+        let mut rows = ActionRows::new(tree, &[]);
+        rows.selected = HashSet::from([a, b]);
+        let selection = rows.parameters().unwrap();
+        assert!(model_target(selection.fields).is_none());
+        rows.edit_parameter(&selection.targets, "connection", &connection, None)
+            .unwrap();
+        assert_eq!(
+            json!(model_target(rows.parameters().unwrap().fields)),
+            connection
+        );
+    }
+
+    #[test]
+    fn generate_number_uses_the_same_model_picker_for_wait_inputs() {
+        let action = ActionInstance::GenerateNumber(GenerateNumber::default().into());
+        let fields = FieldValue::for_input(&action);
+        let model = fields.iter().find(|f| f.parameter.id == "model").unwrap();
+        assert_eq!(json!(model.model_connection), json!({"connection":"any"}));
+    }
+
+    #[test]
+    fn choosing_a_connection_and_model_is_one_undo_step() {
+        let mut tree = ActionTree::default();
+        let id = tree
+            .append_new_action(&GenerateText::DEFINITION, tree.root())
+            .unwrap();
+        let mut rows = ActionRows::new(tree, &[]);
+        rows.selected = HashSet::from([id]);
+        let selection = rows.parameters().unwrap();
+        let connection = json!({"provider":"gemini", "connection":{"named":"Work"}});
+        let model = json!({"mode":"static","value":"sample"});
+        rows.edit_parameters(
+            &selection.targets,
+            &[("connection", &connection), ("model", &model)],
+            None,
+        )
+        .unwrap();
+        assert_eq!(read(&rows.tree, id, "connection").unwrap(), connection);
+        assert_eq!(read(&rows.tree, id, "model").unwrap(), model);
+        assert!(rows.restore_history(false));
+        assert_eq!(
+            read(&rows.tree, id, "connection").unwrap(),
+            json!({"connection":"any"})
+        );
+        assert_eq!(
+            read(&rows.tree, id, "model").unwrap(),
+            json!({"mode":"static","value":null})
+        );
+        assert!(!rows.can_undo());
+    }
 
     #[test]
     fn bulk_array_replacement_undo_restores_each_original_mode() {

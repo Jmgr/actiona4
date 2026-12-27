@@ -201,7 +201,7 @@ pub enum Commands {
         value: Option<String>,
     },
 
-    /// Manage AI connections and default accounts without contacting providers
+    /// Manage AI connections and discover models on demand
     ///
     /// Examples:
     /// - `actiona-run ai disable`
@@ -210,6 +210,8 @@ pub enum Commands {
     /// - `actiona-run ai add anthropic Work`
     /// - `actiona-run ai add ollama Local`
     /// - `actiona-run ai list --json`
+    /// - `actiona-run ai test anthropic Work`
+    /// - `actiona-run ai models ollama --details`
     /// - `actiona-run ai set-default text-generation ollama Local --scope local`
     #[command(verbatim_doc_comment)]
     Ai {
@@ -278,8 +280,29 @@ pub enum AiCommands {
     Connections(AiConnectionCommands),
 }
 
+#[derive(ClapArgs, Debug)]
+pub struct DiscoveryArgs {
+    /// Provider identifier from `ai providers`
+    pub provider: String,
+    /// Saved connection name (defaults to the provider's default)
+    pub connection: Option<String>,
+    /// Print JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum AiConnectionCommands {
+    /// Check access to the first model catalogue page without running inference
+    Test(DiscoveryArgs),
+    /// List models or ComfyUI checkpoints from the selected server
+    Models {
+        #[command(flatten)]
+        query: DiscoveryArgs,
+        /// Allow extra requests for model capabilities (Ollama and LM Studio)
+        #[arg(long)]
+        details: bool,
+    },
     /// List configured connections without accessing credentials
     List {
         /// Limit results to this provider
@@ -298,6 +321,9 @@ pub enum AiConnectionCommands {
         /// Server URL for configurable providers
         #[arg(long)]
         endpoint: Option<String>,
+        /// Default model ID for Generate text and Generate number
+        #[arg(long)]
+        text_model: Option<String>,
         #[command(flatten)]
         key: AiKeyArgs,
     },
@@ -315,6 +341,12 @@ pub enum AiConnectionCommands {
         /// Restore the provider's default endpoint
         #[arg(long)]
         reset_endpoint: bool,
+        /// Default model ID for Generate text and Generate number
+        #[arg(long, conflicts_with = "clear_text_model")]
+        text_model: Option<String>,
+        /// Require Generate text and Generate number to specify a model
+        #[arg(long)]
+        clear_text_model: bool,
         #[command(flatten)]
         key: AiKeyArgs,
         /// Delete the optional API key

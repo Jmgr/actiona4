@@ -911,6 +911,25 @@ fn choose_script_item(cx: &mut VisualTestContext, label: &str) {
 }
 
 #[gpui_kit::test]
+fn execution_errors_wrap_long_details_and_can_be_dismissed(cx: &TestAppContext) {
+    let dir = tempdir().unwrap();
+    let (_editor, mut window) = sample_fixture(cx, dir.path());
+    window.update(|window, cx| {
+        Editor::show_execution_error(
+            "editor-execution-failed",
+            "action NodeId(3v1): failed to resolve parameter `text`: script error: Error converting from js 'undefined' into type 'string'",
+            window,
+            cx,
+        );
+        window.render_frame(cx);
+        let bounds = window.find("execution-error-detail").bounds();
+        assert!(bounds.size.width <= px(560.) && bounds.size.height > px(30.), "{bounds:?}");
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| assert!(!window.has_active_dialog(cx)));
+}
+
+#[gpui_kit::test]
 fn help_opens_the_website_and_about_can_be_dismissed(cx: &TestAppContext) {
     let dir = tempdir().unwrap();
     let (editor, mut window) = sample_fixture(cx, dir.path());
@@ -1211,6 +1230,328 @@ fn click_parameter(cx: &mut VisualTestContext, key: &'static str) {
             "{key} {bounds:?}"
         );
         window.click_at(key, point(px(18.), bounds.size.height / 2.), cx);
+    });
+}
+
+#[gpui_kit::test]
+fn settings_keyboard_navigation(cx: &TestAppContext) {
+    use super::Settings;
+    let dir = tempdir().unwrap();
+    let (_, mut cx) = sample_fixture(cx, dir.path());
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.dispatch_action(Settings);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("tab down");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.find("manage-ai-connections");
+    });
+    cx.update(|window, cx| {
+        window.press("tab", cx);
+        assert_eq!(window.find("settings-disable-ai").focused(), Some(true));
+        window.press("tab", cx);
+        assert_eq!(window.find("manage-ai-connections").focused(), Some(true));
+        window.press("enter", cx);
+        window.find("ai-close");
+    });
+    cx.simulate_keystrokes("escape ctrl-tab");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.find("check-for-updates-now");
+        window.press("tab", cx);
+        assert_eq!(window.find("settings-update-check").focused(), Some(true));
+    });
+    cx.simulate_keystrokes("ctrl-shift-tab");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.find("manage-ai-connections");
+    });
+    cx.simulate_keystrokes("up");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.find("settings-theme");
+    });
+    cx.simulate_keystrokes("escape");
+    cx.update(|window, cx| assert!(!window.has_active_dialog(cx)));
+}
+
+#[gpui_kit::test]
+fn settings_navigation_keeps_disable_ai_available_and_filters_sections(cx: &TestAppContext) {
+    use super::Settings;
+    use crate::settings::AiEnabled;
+
+    let dir = tempdir().unwrap();
+    let (_, mut cx) = sample_fixture(cx, dir.path());
+    cx.update(|_, cx| cx.set_global(AiEnabled(false)));
+    cx.dispatch_action(Settings);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-tab");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("settings-disable-ai").checked(), Some(true));
+        assert!(window.try_find("manage-ai-connections").is_none());
+    });
+    cx.simulate_keystrokes("shift-tab");
+    cx.update(|window, cx| window.input("language", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.find("settings-language");
+        assert!(window.try_find("editor-settings-updates").is_none());
+        assert!(window.try_find("settings-theme").is_none());
+    });
+    cx.simulate_keystrokes("escape");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.has_active_dialog(cx));
+        window.find("editor-settings-updates");
+    });
+}
+
+#[gpui_kit::test]
+fn settings_disable_ai_round_trips_without_editing_the_script(cx: &TestAppContext) {
+    use action_definition::actions::GenerateText;
+
+    use super::Settings;
+    use crate::settings::ai_enabled;
+
+    let dir = tempdir().unwrap();
+    let mut script = Script::new();
+    let tree = script.actions_mut();
+    tree.append_new_action(&GenerateText::DEFINITION, tree.root())
+        .unwrap();
+    let (editor, mut cx) = fixture(cx, dir.path(), script);
+    let dialog = cx.cx.read(|cx| editor.read(cx).settings_dialog.clone());
+    cx.update(|window, cx| {
+        cx.set_reduce_motion(true);
+        window.click(("script-row", 0_usize), cx);
+        window.click("action-filter", cx);
+        window.input("generate", cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.find("generate_text");
+    });
+    cx.dispatch_action(Settings);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-tab tab");
+    for enabled in [false, true] {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("settings-disable-ai").checked(), Some(enabled));
+            if enabled {
+                window.click("settings-disable-ai", cx);
+            } else {
+                window.press("space", cx);
+            }
+        });
+        cx.cx.foreground_executor().block_test(
+            cx.cx
+                .clone()
+                .condition(&dialog, |_, cx| ai_enabled(cx) == enabled),
+        );
+        cx.run_until_parked();
+        let store = Store::<config::CommonSettings>::new(dir.path().to_owned(), "settings.toml");
+        block_on(Compat::new(store.load())).unwrap();
+        assert_eq!(store.with(|s| s.ai_enabled), enabled);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("settings-disable-ai").checked(), Some(!enabled));
+            assert_eq!(window.try_find("manage-ai-connections").is_some(), enabled);
+            assert_eq!(window.try_find("models-refresh").is_some(), enabled);
+            assert_eq!(window.try_find("generate_text").is_some(), enabled);
+            assert_eq!(window.try_find("generate_number").is_some(), enabled);
+            assert_eq!(editor.read(cx).script_panel.read(cx).revision(cx), 0);
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn ai_manager_opens_above_settings(cx: &TestAppContext) {
+    use super::Settings;
+
+    let dir = tempdir().unwrap();
+    let (_, mut cx) = sample_fixture(cx, dir.path());
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.dispatch_action(Settings);
+    cx.run_until_parked();
+    cx.update(|window, cx| window.click("editor-settings-ai", cx));
+    cx.update(|window, cx| window.click("manage-ai-connections", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.find("ai-close");
+    });
+    cx.simulate_click(point(px(30.), px(350.)), Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("ai-close").is_none());
+        assert!(window.has_active_dialog(cx));
+    });
+    cx.simulate_keystrokes("escape");
+    cx.update(|window, cx| assert!(!window.has_active_dialog(cx)));
+}
+
+#[gpui_kit::test]
+fn ai_manager_from_picker_preserves_portable_selection(cx: &TestAppContext) {
+    use action_definition::actions::GenerateText;
+
+    use crate::settings::ai::ConnectionsChanged;
+
+    let dir = tempdir().unwrap();
+    let mut script = Script::new();
+    let tree = script.actions_mut();
+    let id = tree
+        .append_new_action(&GenerateText::DEFINITION, tree.root())
+        .unwrap();
+    let (editor, mut cx) = fixture(cx, dir.path(), script);
+    cx.update(|window, cx| window.click(("script-row", 0_usize), cx));
+    cx.run_until_parked();
+    click_parameter(&mut cx, "connection");
+    cx.simulate_keystrokes("m a n a g e enter");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        assert!(window.has_active_dialog(cx));
+        cx.set_global(ConnectionsChanged);
+    });
+    cx.run_until_parked();
+    cx.cx.read(|cx| {
+        let panel = editor.read(cx).script_panel.read(cx);
+        let tree = panel.snapshot(cx);
+        assert_eq!(
+            tree.action_parameter(id, "connection").unwrap(),
+            serde_json::json!({"connection":"any"})
+        );
+        assert!(tree.action_parameter(id, "model").unwrap()["value"].is_null());
+        assert_eq!(panel.revision(cx), 0);
+    });
+}
+
+#[gpui_kit::test]
+fn generate_text_model_selects_provider_and_model_in_one_edit_without_an_account(
+    cx: &TestAppContext,
+) {
+    use action_definition::actions::GenerateText;
+    let dir = tempdir().unwrap();
+    let mut script = Script::new();
+    let tree = script.actions_mut();
+    let id = tree
+        .append_new_action(&GenerateText::DEFINITION, tree.root())
+        .unwrap();
+    let (editor, mut cx) = fixture(cx, dir.path(), script);
+    cx.update(|window, cx| window.click(("script-row", 0_usize), cx));
+    cx.run_until_parked();
+    click_parameter(&mut cx, "model");
+    cx.simulate_keystrokes("down down enter");
+    cx.run_until_parked();
+    cx.cx.read(|cx| {
+        let panel = editor.read(cx).script_panel.read(cx);
+        let tree = panel.snapshot(cx);
+        let connection = tree.action_parameter(id, "connection").unwrap();
+        assert_eq!(connection["connection"], "any");
+        assert!(connection["provider"].is_string());
+        assert!(tree.action_parameter(id, "model").unwrap()["value"].is_string());
+        assert_eq!(panel.revision(cx), 1);
+    });
+    cx.update(|window, cx| window.click(("script-row", 0_usize), cx));
+    cx.simulate_keystrokes("ctrl-z");
+    cx.run_until_parked();
+    cx.cx.read(|cx| {
+        let tree = editor.read(cx).script_panel.read(cx).snapshot(cx);
+        assert_eq!(
+            tree.action_parameter(id, "connection").unwrap(),
+            serde_json::json!({"connection":"any"})
+        );
+        assert!(tree.action_parameter(id, "model").unwrap()["value"].is_null());
+    });
+}
+
+#[gpui_kit::test]
+fn generate_text_model_allows_manual_entry_without_changing_connection(cx: &TestAppContext) {
+    use action_definition::actions::GenerateText;
+    let dir = tempdir().unwrap();
+    let mut script = Script::new();
+    let tree = script.actions_mut();
+    let id = tree
+        .append_new_action(&GenerateText::DEFINITION, tree.root())
+        .unwrap();
+    let (editor, mut cx) = fixture(cx, dir.path(), script);
+    cx.update(|window, cx| window.click(("script-row", 0_usize), cx));
+    cx.run_until_parked();
+    click_parameter(&mut cx, "model");
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.input("new-model-id", cx));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.cx.read(|cx| {
+        let panel = editor.read(cx).script_panel.read(cx);
+        let tree = panel.snapshot(cx);
+        assert_eq!(
+            tree.action_parameter(id, "model").unwrap()["value"],
+            "new-model-id"
+        );
+        assert_eq!(
+            tree.action_parameter(id, "connection").unwrap(),
+            serde_json::json!({"connection":"any"})
+        );
+        assert_eq!(panel.revision(cx), 1);
+    });
+}
+
+#[gpui_kit::test]
+fn disabled_ai_keeps_existing_generate_text_parameters(cx: &TestAppContext) {
+    use action_definition::actions::GenerateText;
+
+    use crate::settings::{AiEnabled, ai};
+
+    let dir = tempdir().unwrap();
+    let mut script = Script::new();
+    let tree = script.actions_mut();
+    let id = tree
+        .append_new_action(&GenerateText::DEFINITION, tree.root())
+        .unwrap();
+    let (editor, mut cx) = fixture(cx, dir.path(), script);
+    cx.update(|window, cx| {
+        cx.set_global(AiEnabled(false));
+        ai::open(window, cx);
+        assert!(!window.has_active_dialog(cx));
+        window.click(("script-row", 0_usize), cx);
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        for key in [
+            "connection",
+            "model",
+            "prompt",
+            "result",
+            "parameter-section-advanced",
+            "parameter-section-timing",
+        ] {
+            assert!(
+                window.within("parameters-panel").try_find(key).is_some(),
+                "{key}"
+            );
+        }
+        assert!(
+            window
+                .within("parameters-panel")
+                .try_find("temperature")
+                .is_none()
+        );
+    });
+    cx.cx.read(|cx| {
+        let panel = editor.read(cx).script_panel.read(cx);
+        assert_eq!(
+            panel
+                .snapshot(cx)
+                .action_parameter(id, "connection")
+                .unwrap(),
+            serde_json::json!({"connection":"any"})
+        );
+        assert_eq!(panel.revision(cx), 0);
     });
 }
 

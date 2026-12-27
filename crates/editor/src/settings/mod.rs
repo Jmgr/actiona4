@@ -17,7 +17,15 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{shortcuts::ShortcutOverrides, theme::ThemePreference};
 
+pub mod ai;
 pub mod dialog;
+
+pub struct AiEnabled(pub bool);
+impl gpui_kit::Global for AiEnabled {}
+
+pub fn ai_enabled(cx: &gpui_kit::App) -> bool {
+    cx.try_global::<AiEnabled>().is_none_or(|setting| setting.0)
+}
 
 /// Represents the status of how a window should be opened.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
