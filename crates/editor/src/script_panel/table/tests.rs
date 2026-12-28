@@ -8,7 +8,7 @@ use gpui_kit::{
 
 use super::{ActionRows, HistoryEdit};
 use crate::{
-    action_list::ActionListPanel,
+    action_list::{ActionListPanel, search_actions},
     script_panel::{ScriptPanel, action_drop::ActionDrop, sample::build_sample_tree},
     settings::ScriptColumnLayout,
     translations::Translations,
@@ -112,7 +112,7 @@ fn branch_drag_fixture(
         (window, table, branch)
     });
     let mut cx = VisualTestContext::from_window(window, cx);
-    cx.update(|window, cx| window.render_frame(cx));
+    search_actions(&mut cx, "click");
     (table, branch, cx)
 }
 

@@ -146,3 +146,15 @@ fn set_action_items(tree: &mut TreeState, items: Vec<TreeItem>, cx: &mut Context
         tree.set_selected_index(Some(index), cx);
     }
 }
+
+#[cfg(test)]
+pub fn search_actions(cx: &mut gpui_kit::VisualTestContext, query: &str) {
+    use gpui_kit::test::TestWindowExt as _;
+
+    cx.update(|window, cx| {
+        window.click("action-filter", cx);
+        window.input(query, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+}

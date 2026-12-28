@@ -35,9 +35,12 @@ pub(super) fn action_items(
             .push(tree::TreeItem::new(action.id, label));
     }
 
-    grouped_actions
+    let by_label =
+        |a: &tree::TreeItem, b: &tree::TreeItem| translations.compare_labels(&a.label, &b.label);
+    let mut categories = grouped_actions
         .into_iter()
-        .map(|(category, actions)| {
+        .map(|(category, mut actions)| {
+            actions.sort_by(by_label);
             let label = translations
                 .resolve(category.name())
                 .map_or_else(|| format!("{category:?}").into(), SharedString::from);
@@ -46,7 +49,9 @@ pub(super) fn action_items(
                 .children(actions)
                 .expanded(true)
         })
-        .collect()
+        .collect::<Vec<_>>();
+    categories.sort_by(by_label);
+    categories
 }
 
 pub(super) fn category_id(category: ActionCategory) -> String {
@@ -56,6 +61,54 @@ pub(super) fn category_id(category: ActionCategory) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sorts_visible_categories_and_actions_by_translated_label() {
+        for locale in ["en-US", "fr-FR"] {
+            let translations = Translations::load(Some(locale)).unwrap();
+            let ordered = |a: &tree::TreeItem, b: &tree::TreeItem| {
+                translations.compare_labels(&a.label, &b.label).is_le()
+            };
+            for filter in [None, Some("a")] {
+                for ai_enabled in [true, false] {
+                    let categories = action_items(filter, &translations, ai_enabled);
+                    assert!(categories.len() > 1);
+                    assert!(categories.is_sorted_by(ordered));
+                    for category in categories {
+                        assert!(category.children.is_sorted_by(ordered));
+                        if !ai_enabled {
+                            assert_ne!(category.id.as_str(), category_id(ActionCategory::Ai));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn french_accents_sort_with_their_base_letter() {
+        let translations = Translations::load(Some("fr-FR")).unwrap();
+        let categories = action_items(Some("aléatoire"), &translations, true);
+        let random = categories
+            .iter()
+            .find(|item| item.label == "Aléatoire")
+            .unwrap();
+        let labels = random
+            .children
+            .iter()
+            .map(|item| item.label.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            labels,
+            [
+                "Branche aléatoire",
+                "Chaîne aléatoire",
+                "Élément aléatoire",
+                "Entier aléatoire",
+                "Nombre aléatoire",
+            ]
+        );
+    }
 
     #[test]
     fn filters_action_names_case_insensitively() {

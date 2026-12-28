@@ -330,7 +330,7 @@ impl WaitDialog {
                     .into(),
             })
             .collect::<Vec<_>>();
-        choices.sort_by(|a, b| a.name.cmp(&b.name));
+        choices.sort_by(|a, b| tr.compare_labels(&a.name, &b.name));
         let picker = cx.new(|cx| {
             SelectState::new(SearchableVec::new(choices), None, window, cx).searchable(true)
         });

@@ -22,6 +22,7 @@ use super::{
     About, ClearRecentScripts, Editor, Help, OpenRecentScript, Redo, SaveScriptCopyAs, Undo,
 };
 use crate::{
+    action_list::search_actions,
     script::save_metadata,
     script_panel::sample::build_sample_tree,
     settings::{EditorSettingsSaver, EditorState},
@@ -163,6 +164,7 @@ fn untitled_script_starts_empty_and_accepts_the_first_action(cx: &TestAppContext
     wait_for_save(&editor, &cx);
     assert!(load(&path).actions().visible_rows().is_empty());
 
+    search_actions(&mut cx, "click");
     cx.update(|window, cx| {
         window.drag_to("click", "table", cx);
         window.render_frame(cx);
@@ -180,6 +182,7 @@ fn first_action_paints_stripes_without_hovering_the_script(cx: &TestAppContext) 
 
     let dir = tempdir().unwrap();
     let (_editor, mut cx) = fixture(cx, dir.path(), Script::new());
+    search_actions(&mut cx, "click");
     cx.update(|window, cx| window.double_click("click", cx));
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -201,6 +204,7 @@ fn first_action_paints_stripes_without_hovering_the_script(cx: &TestAppContext) 
 fn action_list_double_click_inserts_once_and_supports_undo(cx: &TestAppContext) {
     let dir = tempdir().unwrap();
     let (editor, mut cx) = fixture(cx, dir.path(), Script::new());
+    search_actions(&mut cx, "click");
     let script = cx.cx.read(|cx| editor.read(cx).script_panel.clone());
     cx.update(|window, cx| {
         let mouse = (ActionCategory::Mouse as u8).to_string();
@@ -243,6 +247,7 @@ fn action_list_double_click_inserts_once_and_supports_undo(cx: &TestAppContext) 
 fn action_list_double_click_appends_at_root_and_selects_the_new_action(cx: &TestAppContext) {
     let dir = tempdir().unwrap();
     let (editor, mut cx) = sample_fixture(cx, dir.path());
+    search_actions(&mut cx, "click");
     let script = cx.cx.read(|cx| editor.read(cx).script_panel.clone());
     let original = cx.cx.read(|cx| script.read(cx).snapshot(cx));
     cx.update(|window, cx| {
@@ -269,6 +274,7 @@ fn action_list_double_click_appends_at_root_and_selects_the_new_action(cx: &Test
 fn action_list_double_click_preserves_invalid_edits(cx: &TestAppContext) {
     let dir = tempdir().unwrap();
     let (editor, mut cx) = sample_fixture(cx, dir.path());
+    search_actions(&mut cx, "click");
     let script = cx.cx.read(|cx| editor.read(cx).script_panel.clone());
     edit_label(&mut cx, "click_target");
     cx.update(|window, cx| window.double_click("click", cx));
@@ -289,6 +295,7 @@ fn action_list_double_click_preserves_invalid_edits(cx: &TestAppContext) {
 fn action_list_double_click_respects_script_filter(cx: &TestAppContext) {
     let dir = tempdir().unwrap();
     let (editor, mut cx) = sample_fixture(cx, dir.path());
+    search_actions(&mut cx, "click");
     let script = cx.cx.read(|cx| editor.read(cx).script_panel.clone());
     cx.update(|window, cx| {
         window.click("script-filter", cx);
@@ -853,6 +860,7 @@ fn script_filter_shortcut_scope_and_escape_preserve_the_document(cx: &TestAppCon
     assert!(saved.actions().node_by_label("click_target").is_some());
     assert!(!cx.window_title().unwrap().starts_with('*'));
     cx.simulate_keystrokes("ctrl-n");
+    search_actions(&mut cx, "click");
     cx.update(|window, cx| {
         window.render_frame(cx);
         window.drag_to("click", "table", cx);
@@ -1328,12 +1336,9 @@ fn settings_disable_ai_round_trips_without_editing_the_script(cx: &TestAppContex
     cx.update(|window, cx| {
         cx.set_reduce_motion(true);
         window.click(("script-row", 0_usize), cx);
-        window.click("action-filter", cx);
-        window.input("generate", cx);
     });
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.render_frame(cx);
+    search_actions(&mut cx, "generate");
+    cx.update(|window, _| {
         window.find("generate_text");
     });
     cx.dispatch_action(Settings);
@@ -3284,6 +3289,7 @@ fn detached_panels_share_selection_edits_and_shortcuts(cx: &TestAppContext) {
     };
     let mut actions = detach(PanelKind::Actions);
     let mut parameters = detach(PanelKind::Parameters);
+    search_actions(&mut actions, "click");
 
     let revision = || cx.read(|cx| editor.read(cx).script_panel.read(cx).revision(cx));
     actions.update(|window, cx| {

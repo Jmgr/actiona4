@@ -45,6 +45,8 @@ futures.workspace = true
 gpui-kit = { workspace = true, features = ["gpui-fast", "tree-sitter-typescript"] }
 humansize.workspace = true
 icons.workspace = true
+icu_collator.workspace = true
+icu_locale_core.workspace = true
 raw-window-handle.workspace = true
 regex.workspace = true
 same-file.workspace = true

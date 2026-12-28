@@ -161,6 +161,8 @@ http-body-util = "0.1.5"
 human-units = "0.6.0"
 humansize = "2.1.3"
 icons = "0.19.0"
+icu_collator = "2.4.1"
+icu_locale_core = "2.4.0"
 image = { version = "0.25.10", default-features = false }
 imageproc = { version = "0.27.0", default-features = false }
 indexmap = "2.14.2"

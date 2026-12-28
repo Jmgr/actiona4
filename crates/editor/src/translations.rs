@@ -1,4 +1,4 @@
-use std::{borrow::Cow, rc::Rc};
+use std::{borrow::Cow, cmp::Ordering, rc::Rc};
 
 use action_definition::{
     TranslationKey,
@@ -9,6 +9,7 @@ use color_eyre::{Result, eyre::eyre};
 use fluent::{FluentArgs, FluentBundle, FluentResource};
 use fluent_langneg::{NegotiationStrategy, negotiate_languages};
 use gpui_kit::{Global, SharedString};
+use icu_collator::{CollatorBorrowed, options::CollatorOptions};
 use unic_langid::{LanguageIdentifier, langid};
 
 #[derive(Eq, PartialEq)]
@@ -90,6 +91,7 @@ fn select_locale<'a>(
 
 #[derive(Clone)]
 pub struct Translations {
+    collator: Rc<CollatorBorrowed<'static>>,
     localized: Option<Rc<FluentBundle<FluentResource>>>,
     fallback: Rc<FluentBundle<FluentResource>>,
 }
@@ -105,15 +107,22 @@ impl Translations {
     }
 
     fn from_locale(locale: &Locale, fallback: &Locale) -> Result<Self> {
+        let id = locale.id.to_string().parse::<icu_locale_core::Locale>()?;
+        let collator = CollatorBorrowed::try_new(id.into(), CollatorOptions::default())?;
         let localized = if locale.id == fallback.id {
             None
         } else {
             Some(Rc::new(locale.bundle()?))
         };
         Ok(Self {
+            collator: Rc::new(collator),
             localized,
             fallback: Rc::new(fallback.bundle()?),
         })
+    }
+
+    pub fn compare_labels(&self, left: &str, right: &str) -> Ordering {
+        self.collator.compare(left, right)
     }
 
     pub fn resolve(&self, key: TranslationKey) -> Option<Cow<'_, str>> {
