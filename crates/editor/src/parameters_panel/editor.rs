@@ -97,17 +97,25 @@ impl dyn ParameterEditor {
             input
         };
         if let Some(target) = model_connection {
+            if matches!(data.parameter.id, "size" | "quality") {
+                return Box::new(super::image_option::ImageOptionEditor::new(
+                    input(),
+                    target,
+                    data.parameter.id,
+                ));
+            }
             return Box::new(super::ai_model::ModelEditor::new(
                 target.clone(),
+                data.generation_kind,
                 input(),
                 window,
                 cx,
             ));
         }
         match &data.parameter.kind {
-            ParameterKind::AiConnection(_) => {
-                Box::new(super::ai_connection::ConnectionEditor::new(window, cx))
-            }
+            ParameterKind::AiConnection(_) => Box::new(
+                super::ai_connection::ConnectionEditor::new(data.generation_kind, window, cx),
+            ),
             ParameterKind::Boolean(_) => Box::new(BooleanEditor::default()),
             ParameterKind::Enum(settings) => Box::new(EnumEditor::new(settings, window, cx)),
             ParameterKind::Integer(_) => Box::new(IntegerEditor { input: input() }),
@@ -115,7 +123,13 @@ impl dyn ParameterEditor {
             ParameterKind::Decimal(_) => Box::new(DecimalEditor { input: input() }),
             ParameterKind::Duration(_) => Box::new(DurationEditor { input: input() }),
             ParameterKind::Position(_) => Box::new(PositionEditor::new(window, cx)),
-            ParameterKind::Text(_) => Box::new(TextEditor { input: input() }),
+            ParameterKind::Text(settings) => match settings.picker {
+                Some(picker) => Box::new(super::path::PathEditor {
+                    input: input(),
+                    picker,
+                }),
+                None => Box::new(TextEditor { input: input() }),
+            },
             ParameterKind::Label(_) => Box::new(LabelEditor {
                 input: input(),
                 labels,
@@ -252,6 +266,7 @@ mod tests {
         assert_eq!(DurationEditor::display(&Value::from("500ms")), "500 ms");
         let text = ParameterKind::Text(TextParameter {
             max_length: Some(1),
+            picker: None,
         });
         assert_eq!(TextEditor::parse(&text, "e\u{301}").unwrap(), "e\u{301}");
         assert!(TextEditor::parse(&text, "ab").is_err());

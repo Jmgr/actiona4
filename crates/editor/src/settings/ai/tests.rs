@@ -67,7 +67,7 @@ fn ai_manager_saves_and_deletes_local_connections(cx: &TestAppContext) {
                 panic!()
             };
             assert!(form.can_discover_locally(cx));
-            assert_eq!(form.model.read(cx).value(), "example");
+            assert_eq!(form.text.input.read(cx).value(), "example");
             assert!(window.try_find("ai-reset-endpoint").is_none());
             assert!(window.try_find("ai-enter-key").is_none());
             window.click("ai-cancel", cx);
@@ -97,7 +97,7 @@ fn ai_manager_saves_and_deletes_local_connections(cx: &TestAppContext) {
             panic!()
         };
         assert!(!form.can_discover_locally(cx));
-        assert!(form.model.read(cx).value().is_empty());
+        assert!(form.text.input.read(cx).value().is_empty());
         window.click("ai-reset-endpoint", cx);
     });
     cx.run_until_parked();
@@ -108,8 +108,8 @@ fn ai_manager_saves_and_deletes_local_connections(cx: &TestAppContext) {
         let Page::Edit(form) = &manager.read(cx).page else {
             panic!()
         };
-        assert!(!form.manual && !form.dirty(cx));
-        assert_eq!(form.model.read(cx).value(), "example");
+        assert!(!form.text.manual && !form.dirty(cx));
+        assert_eq!(form.text.input.read(cx).value(), "example");
         form.name
             .clone()
             .update(cx, |input, cx| input.set_value("Local", window, cx));

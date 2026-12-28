@@ -2,12 +2,12 @@ use std::time::Duration;
 
 use action_definition::{
     actions::{
-        ActionInstance, GenerateNumber, GenerateText,
+        ActionInstance, GenerateImage, GenerateJson, GenerateNumber, GenerateText,
         flow::{And, Break, Continue, For, ForEach, Loop, Or, Switch, WaitUntil, WaitWhile, While},
         misc::test::Test,
         mouse::click::Click,
         random::{RandomBranch, RandomInteger, RandomItem, RandomNumber, RandomString},
-        system::code::Code,
+        system::{Code, Open},
         window::message_box::MessageBox,
     },
     parameters::duration::DurationValue,
@@ -85,6 +85,17 @@ mod tests {
     }
 
     #[test]
+    fn open_action_roundtrips() {
+        assert_roundtrips(&ActionInstance::Open(
+            Open {
+                path: Scriptable::new_script("vars.path").into(),
+                with_app: Scriptable::new_static(Some("viewer".into())).into(),
+            }
+            .into(),
+        ));
+    }
+
+    #[test]
     fn roundtrips() {
         assert_roundtrips(&ActionInstance::Test(Test::default().into()));
     }
@@ -99,6 +110,14 @@ mod tests {
             (
                 ActionInstance::GenerateNumber(GenerateNumber::default().into()),
                 "number",
+            ),
+            (
+                ActionInstance::GenerateJson(GenerateJson::default().into()),
+                "json",
+            ),
+            (
+                ActionInstance::GenerateImage(GenerateImage::default().into()),
+                "image",
             ),
         ] {
             assert_roundtrips(&instance);

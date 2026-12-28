@@ -81,10 +81,36 @@ pub enum Error {
     UnsupportedTextProvider,
     #[error("choose a model or set the connection default with actiona-run ai edit --text-model")]
     MissingTextModel,
+    #[error("the selected provider is unavailable for image generation")]
+    UnsupportedImageProvider,
+    #[error("choose a model or set the connection default with actiona-run ai edit --image-model")]
+    MissingImageModel,
+    #[error("the provider returned an invalid or oversized image")]
+    InvalidImage,
+    #[error(
+        "invalid image size for {0}. Use WIDTHxHEIGHT or auto for OpenAI, 512/1K/2K/4K for Gemini or 1K/2K for xAI"
+    )]
+    InvalidImageSize(&'static str),
+    #[error(
+        "unsupported image quality for {0}. Use auto/low/medium for xAI, auto/low/medium/high/xhigh/max for OpenAI or omit quality for Gemini"
+    )]
+    InvalidImageQuality(&'static str),
     #[error(
         "expected the AI response to contain a single finite number without units or other text"
     )]
     InvalidGeneratedNumber,
+    #[error("expected a single JSON value from the AI provider (line {line}, column {column})")]
+    InvalidGeneratedJson { line: usize, column: usize },
+    #[error("invalid JSON Schema (line {line}, column {column})")]
+    InvalidSchemaSyntax { line: usize, column: usize },
+    #[error("expected a self-contained Draft 2020-12 JSON Schema")]
+    InvalidSchema,
+    #[error("generated JSON does not match the schema at #{0}")]
+    SchemaMismatch(String),
+    #[error("native structured output requires a JSON Schema object")]
+    NativeSchemaRequired,
+    #[error("native structured output is unavailable for this provider")]
+    NativeSchemaUnsupported,
     #[error("specify a non-empty model ID valid for this provider")]
     InvalidModel,
     #[error("the prompt cannot be empty")]
@@ -93,11 +119,11 @@ pub enum Error {
     InvalidTemperature,
     #[error("the output token limit must be positive")]
     InvalidTokenLimit,
-    #[error("cannot encode the requested text generation options")]
+    #[error("cannot encode the requested generation options")]
     InvalidGenerationRequest,
     #[error("the provider stopped at its token limit")]
     Truncated,
-    #[error("the provider blocked or refused text generation")]
+    #[error("the provider blocked or refused generation")]
     Refused,
     #[error("the provider returned no usable text or requested a tool")]
     UnexpectedOutput,

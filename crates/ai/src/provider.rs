@@ -54,6 +54,12 @@ impl Provider {
         !matches!(self, Self::ComfyUi)
     }
 
+    /// Providers with an image adapter in the generation client.
+    #[must_use]
+    pub const fn supports_image_generation(self) -> bool {
+        matches!(self, Self::OpenAi | Self::Gemini | Self::XAi)
+    }
+
     #[must_use]
     pub const fn id(self) -> &'static str {
         self.into_str()

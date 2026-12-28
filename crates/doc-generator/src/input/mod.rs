@@ -250,8 +250,9 @@ newtype!(pub Overloads, Vec<(Instructions, Comments)>);
 
 static INSTRUCTION_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^@(\w+) ?(.*)$").expect("instruction regex is valid"));
-static RETURNS_AND_TYPE_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^([\w\s\[\]<>,|]+)$").expect("return/type regex is valid"));
+static RETURNS_AND_TYPE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"^((?:[\w\s\[\]<>,|]|"[\w-]+")+)$"#).expect("return/type regex is valid")
+});
 static CONST_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?P<value>[\w]+)(?: // (?P<comment>.+))?$").expect("constant regex is valid")
 });
@@ -888,6 +889,14 @@ mod tests {
         input::{Comments, Instructions, Overloads},
         types::{Context, Instruction, RustdocContext, Type, Variable},
     };
+
+    #[test]
+    fn string_literal_union_type() {
+        let literals = r#""auto" | "low" | "high""#;
+        let captures = super::RETURNS_AND_TYPE_REGEX.captures(literals).unwrap();
+        assert_eq!(&captures[1], literals);
+        assert!(!super::RETURNS_AND_TYPE_REGEX.is_match(r#""auto" | "low"#));
+    }
 
     #[test]
     fn empty() {

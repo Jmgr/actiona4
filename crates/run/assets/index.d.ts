@@ -221,7 +221,7 @@ declare function formatPercent(percent: number, precision?: number): string;
  */
 declare function formatBytes(bytes: number): string;
 /**
- * Providers that support text and number generation.
+ * Available generation providers. Image generation supports OpenAI, Gemini and XAI.
  * @category AI
  */
 declare enum AiProvider {
@@ -255,12 +255,12 @@ declare enum AiProvider {
  */
 declare enum AiScope {
     /**
-     * Use the text generation default for any connection.
+     * Use the matching default for any connection.
      */
     Any,
 
     /**
-     * Use the cloud text generation default.
+     * Use the matching cloud default.
      */
     Cloud,
 
@@ -268,6 +268,51 @@ declare enum AiScope {
      * Only select a connection on this computer (loopback). Never fall back to the cloud.
      */
     Local,
+}
+/**
+ * Shape of a generated image. Exact pixel dimensions depend on the provider.
+ * @category AI
+ */
+declare enum AiImageAspectRatio {
+    /**
+     * 1:1
+     */
+    Square,
+
+    /**
+     * 3:2
+     */
+    Landscape,
+
+    /**
+     * 2:3
+     */
+    Portrait,
+
+    /**
+     * 16:9
+     */
+    Wide,
+
+    /**
+     * 9:16
+     */
+    Tall,
+
+    /**
+     * 4:3
+     */
+    Classic,
+
+    /**
+     * 3:4
+     */
+    Vertical,
+
+    /**
+     * 21:9
+     */
+    Ultrawide,
 }
 /**
  * Day of the week, used with `datetime.waitForSchedule`.
@@ -3391,12 +3436,11 @@ declare interface AiProgress {
     outputTokens?: number;
 }
 /**
- * Options shared by `ai.text` and `ai.number`. Omit the connection options
- * to use the text generation default on this computer.
+ * Connection and task options shared by all generation methods.
  * @category AI
  * @expand
  */
-declare interface AiOptions {
+declare interface AiGenerationOptions {
     /**
      * Use this provider's default account unless `account` is specified.
      * @defaultValue `undefined`
@@ -3413,10 +3457,27 @@ declare interface AiOptions {
      */
     scope?: AiScope;
     /**
-     * Model ID. Omit or leave blank to use the saved connection's text model.
+     * Model ID. Omit or leave blank to use the saved connection's default for this type of generation.
      * @defaultValue `undefined`
      */
     model?: string;
+    /**
+     * Time limit for the entire operation, in milliseconds or as a duration such as `"30s"`.
+     * @defaultValue `undefined`
+     */
+    timeout?: DurationLike;
+    /**
+     * Abort signal to cancel the operation.
+     * @defaultValue `undefined`
+     */
+    signal?: AbortSignal;
+}
+/**
+ * Options shared by `ai.text`, `ai.number` and `ai.json`.
+ * @category AI
+ * @expand
+ */
+declare interface AiOptions extends AiGenerationOptions {
     /**
      * Instructions for the model, separate from the prompt.
      * @defaultValue `undefined`
@@ -3432,21 +3493,53 @@ declare interface AiOptions {
      * @defaultValue `undefined`
      */
     maxOutputTokens?: number;
+}
+/**
+ * Options for generating one image through OpenAI, Gemini or xAI.
+ * @category AI
+ * @expand
+ */
+declare interface AiImageOptions extends AiGenerationOptions {
     /**
-     * Time limit for the entire operation, in milliseconds or as a duration such as `"30s"`.
+     * Requested shape of the generated image.
+     * @defaultValue `AiImageAspectRatio.Square`
+     */
+    aspectRatio?: AiImageAspectRatio;
+    /**
+     * OpenAI accepts "auto" or pixel dimensions such as "1536x1024", overriding aspectRatio.
+     * Gemini accepts "512", "1K", "2K" or "4K". xAI accepts "1K" or "2K".
      * @defaultValue `undefined`
      */
-    timeout?: DurationLike;
+    size?: string;
     /**
-     * Abort signal to cancel the operation.
+     * OpenAI supports model-dependent quality levels. xAI supports auto, low and medium
+     * on compatible models. Omit for Gemini or to use the provider default.
      * @defaultValue `undefined`
      */
-    signal?: AbortSignal;
+    quality?: "auto" | "low" | "medium" | "high" | "xhigh" | "max";
+}
+/**
+ * Options for generating a complete JSON value.
+ * @category AI
+ * @expand
+ */
+declare interface AiJsonOptions extends AiOptions {
+    /**
+     * Optional, self-contained Draft 2020-12 JSON Schema. Validation runs locally.
+     * @defaultValue `undefined`
+     */
+    schema?: Record<string, unknown> | boolean;
+    /**
+     * Send an object schema through the provider's native structured output API.
+     * Unsupported requests fail without retrying.
+     * @defaultValue `false`
+     */
+    nativeSchema?: boolean;
 }
 /**
  * Generate answers using saved AI connections. Calls may incur provider charges.
  * Configure accounts in Settings → AI or with `actiona-run ai`.
- * If AI is disabled, both methods reject without contacting a provider.
+ * If AI is disabled, all methods reject without contacting a provider.
  * @category AI
  */
 declare interface Ai {
@@ -3471,6 +3564,28 @@ declare interface Ai {
      * ```
      */
     text(prompt: string, options?: AiOptions): ProgressTask<AiResult<string>, AiProgress>;
+    /**
+     * Generate one image through OpenAI, Gemini or xAI. Omit the model to use
+     * the saved image model. Usage and cost fields may be unavailable.
+     * ```ts
+     * const { value: image } = await ai.image("A lighthouse at sunset", {
+     *     aspectRatio: AiImageAspectRatio.Landscape,
+     * });
+     * await image.save("sunset.png");
+     * ```
+     */
+    image(prompt: string, options?: AiImageOptions): Task<AiResult<Image>>;
+    /**
+     * Generate a single JSON value, including arrays, scalars and null.
+     * Rejects invalid JSON and replies that do not match the supplied schema.
+     * ```ts
+     * const { value } = await ai.json("List three cities in France", {
+     *     schema: { type: "array", items: { type: "string" } },
+     * });
+     * if (Array.isArray(value)) print(value.join(", "));
+     * ```
+     */
+    json(prompt: string, options?: AiJsonOptions): Task<AiResult<Record<string, unknown> | unknown[] | string | number | boolean | null>>;
     /**
      * Generate a single finite number. Rejects replies with units or extra text.
      * ```ts
@@ -10233,7 +10348,24 @@ declare interface System {
     logout(force?: boolean): void;
     hibernate(): void;
     sleep(): void;
+    /**
+     * Opens a file, folder or URL with the default application or the program specified by `withApp`.
+     * Include the URL scheme. Returns without waiting for the application to close.
+     * ```ts
+     * system.open("https://example.com");
+     * system.open("mailto:hello@example.com");
+     * ```
+     */
     open(path: string, withApp?: string): void;
+    /**
+     * Opens a file or folder in the default application or the program specified by `withApp`.
+     * Returns without waiting for the application to close.
+     * ```ts
+     * const path = `${standardPaths.home}/preview.png`;
+     * await vars.image.save(path);
+     * system.openPath(path);
+     * ```
+     */
     openPath(path: string, withApp?: string): void;
     /**
      * Returns a string representation of the `system` singleton.

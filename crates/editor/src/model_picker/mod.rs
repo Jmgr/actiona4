@@ -1,3 +1,5 @@
+use ai::{Capability, Connection, ConnectionStore, ConnectionTarget, Provider};
+
 mod choices;
 mod items;
 
@@ -15,6 +17,39 @@ use items::Item;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::translations::Translations;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Kind {
+    Text,
+    Image,
+}
+
+impl Kind {
+    pub const fn supports(self, provider: Provider) -> bool {
+        match self {
+            Self::Text => provider.supports_text_generation(),
+            Self::Image => provider.supports_image_generation(),
+        }
+    }
+
+    pub const fn capability(self) -> Capability {
+        match self {
+            Self::Text => Capability::TextGeneration,
+            Self::Image => Capability::ImageGeneration,
+        }
+    }
+
+    pub fn resolve<'a>(
+        self,
+        store: &'a ConnectionStore,
+        target: &ConnectionTarget,
+    ) -> ai::Result<&'a Connection> {
+        match self {
+            Self::Text => store.resolve_for(target, Capability::TextGeneration),
+            Self::Image => store.resolve_image(target),
+        }
+    }
+}
 
 /// Both model pickers use the refresh button to cancel an active load.
 #[derive(Default)]

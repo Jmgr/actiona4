@@ -1,25 +1,26 @@
 # AI connections
 
-This crate manages local connections, discovers models and generates text.
+This crate manages local connections, discovers models and generates text, numbers, JSON and images.
 Automatic connection selection works offline. The editor can query a local
 server while you set up a connection.
 
 ## Editor setup
 
 Open **Settings → AI → Manage connections…** or choose **Manage connections…**
-in the connection picker for **Generate text** or **Generate number**. Saving
+in the connection picker for any AI generation action. Saving
 a connection refreshes the picker and keeps the script’s existing selection.
 
 1. Choose **Add connection…**, select a provider and give the account a name.
-   Both generation actions support OpenAI, Anthropic Claude, Google Gemini,
+   Text, number and JSON generation support OpenAI, Anthropic Claude, Google Gemini,
    Groq, DeepSeek, xAI, Mistral, OpenRouter, Ollama, LM Studio, llama.cpp
-   and OpenAI-compatible servers. ComfyUI supports checkpoint discovery only.
+   and OpenAI-compatible servers. Image generation supports OpenAI, Gemini and xAI.
+   ComfyUI supports checkpoint discovery only.
 2. Enter the server URL if needed. On Linux, enter a key in the masked field
    to store it in Secret Service. The editor never displays a saved key. Use
    **Replace key…** to rotate one. Connections with optional authentication
    also offer **Remove key**.
-3. Choose a default text model or enter its ID manually. An explicit model
-   in a script takes precedence.
+3. Choose a **Default text model** and, where available, a **Default image model**.
+   You can also enter model IDs manually. A model set in a script takes precedence.
 4. Choose **Save**, then **Test connection** to check catalogue access.
    This does not run inference or verify access to a specific model.
 
@@ -43,8 +44,9 @@ and OpenAI-compatible connections, save first and click ↻ to list models.
 
 **Make default account** sets the account for a provider’s **Any account**
 selection. Under **Automatic defaults**, choose an account separately for
-**Any connection**, **Any cloud connection** and **Any local connection**. These choices apply immediately
-to both generation actions. Choose **Automatic** to clear a preference and
+**Any connection**, **Any cloud connection** and **Any local connection**.
+Image generation has separate defaults for **Any connection** and **Any cloud
+connection**. Changes apply immediately. Choose **Automatic** to clear a preference and
 see which account Actiona resolves. If several providers match, select one
 explicitly. Reopen the connection manager to see changes made outside the editor.
 
@@ -54,9 +56,9 @@ setting also applies to the runner. Existing scripts keep their AI actions.
 If execution reaches one while AI is disabled, that action fails before
 accessing credentials or contacting a provider.
 
-### Generate text and Generate number
+### Generate text, numbers and JSON
 
-Choose **AI → Generate text** or **AI → Generate number**. Select a named
+Choose **Generate text**, **Generate number** or **Generate JSON** under **AI**. Select a named
 account, a provider default or an automatic connection. Automatic choices
 use the text-generation defaults. **Any local connection** only selects a
 loopback server. A local proxy may itself forward requests elsewhere. A failed
@@ -125,6 +127,56 @@ negative values, decimals with a decimal point and scientific notation.
 A reply such as `330 m`, `1,000` or `null` fails the action and leaves the
 result variable unchanged. The check validates the format only. The model
 can still give an incorrect answer.
+
+**Generate JSON** stores a parsed value in `vars.json` by default. For example,
+ask for a list of products with names and prices. A later expression can read
+`vars.json[0].price` directly. Objects, arrays, strings, numbers, booleans and
+`null` are all valid results. Markdown fences, additional text and incomplete
+JSON fail the action and leave the previous result unchanged.
+
+Under **Advanced → JSON Schema**, optionally enter a self-contained Draft
+2020-12 schema as JSON text. A script expression for this field should return
+text, for example `JSON.stringify(vars.schema)`. Use local references such as
+`#/$defs/product`. Actiona never fetches a file or URL to resolve a reference.
+
+By default, Actiona sends the schema in the instructions. **Native structured
+output** sends an object schema through the provider's structured output API.
+Model support varies, including support for arrays and scalars at the root.
+If the provider rejects the request, Actiona reports the error without retrying.
+Both modes check the answer locally against the original schema, even if the
+provider adapter changes constraints. Keep sensitive data out of schemas.
+
+### Generate an image
+
+Choose **AI → Generate image**, select an OpenAI, Gemini or xAI connection
+and describe the image in **Prompt**. Leave **Model** blank to use the
+connection’s default image model. The picker shows image models from the
+public catalogue. You can enter a model ID manually if it is missing.
+
+**Aspect ratio** defaults to square (1:1). You can also choose 3:2, 2:3,
+16:9, 9:16, 4:3, 3:4 or 21:9. Leave **Size** and **Advanced → Quality**
+blank for a script that can run across providers.
+
+| Provider | Size | Quality |
+| --- | --- | --- |
+| OpenAI | Pixel dimensions such as `1536x1024`, or `auto`. An explicit size overrides the aspect ratio. | `auto`, `low`, `medium`, `high`, `xhigh` or `max` |
+| Gemini | `512`, `1K`, `2K` or `4K` | Leave blank |
+| xAI | `1K` or `2K` | `auto`, `low` or `medium` |
+
+Individual models may support fewer choices. Actiona checks provider options
+before sending the request. If the model rejects a setting, the action fails
+without retrying. Use `vars.image.width` and `vars.image.height` to check the
+actual dimensions. To save the result from a Code action, use
+`await vars.image.save("picture.png")`.
+
+Actiona requests one image and stores the decoded `Image` in `vars.image` by
+default. It rejects missing or invalid images and limits decoding to 8192
+pixels per side with a 128 MiB decoder allocation budget. A failure leaves
+the previous result unchanged. A local-only selection never uses the cloud.
+An explicit default for a discovery-only provider such as ComfyUI must be
+cleared or changed before use.
+
+### Metadata and timing
 
 Optionally set **Advanced → Metadata** to a separate variable name such as
 `info`. Read `vars.info.usage.totalTokens` or `vars.info.usage.estimatedCostUsd`
@@ -235,6 +287,14 @@ overrides this setting. Use `ai edit anthropic Work --clear-text-model` to
 remove the saved model. Renaming a connection or rotating its key preserves
 the model. Changing the server clears it.
 
+For OpenAI, Gemini and xAI, use `--image-model` with `ai add` or `ai edit`.
+The two model preferences are independent.
+
+```sh
+actiona-run ai edit openai Work --image-model IMAGE_MODEL_ID
+actiona-run ai edit openai Work --clear-image-model
+```
+
 ### Defaults and removal
 
 ```sh
@@ -242,7 +302,7 @@ actiona-run ai default openai
 actiona-run ai default openai Work
 actiona-run ai set-default text-generation anthropic Work --scope cloud
 actiona-run ai set-default text-generation ollama Local --scope local
-actiona-run ai set-default image-generation comfyui Images
+actiona-run ai set-default image-generation openai Work
 actiona-run ai defaults
 actiona-run ai clear-default image-generation
 actiona-run ai remove openai Work --replacement Private
@@ -328,8 +388,8 @@ capability flags.
 
 ## TypeScript generation
 
-Use `await ai.text(prompt, options?)` for text or `await ai.number(prompt, options?)`
-for a finite number. Both return cancellable tasks that resolve to an object
+Use `ai.text()` for text, `ai.number()` for a finite number `ai.json()` for a
+parsed JSON value and `ai.image()` for an `Image`. All return cancellable tasks that resolve to an object
 with a `value` field and metadata. They share the visual actions'
 connection selection and model defaults. Configure accounts in the editor or CLI.
 Scripts cannot supply an API key or endpoint through this API.
@@ -345,6 +405,35 @@ const { value: height } = await ai.number("How tall is the Eiffel Tower in metre
     account: "Personal",
     timeout: "30s",
 });
+```
+
+Use `AiImageOptions` to choose an image model, account, aspect ratio, size,
+quality, timeout or abort signal. See the [provider options](#generate-an-image)
+for accepted values. Image generation omits text sampling options. Token counts
+and response IDs depend on the adapter. Actiona omits image cost estimates
+because text token rates cannot reliably price image requests.
+
+```ts
+const { value: image } = await ai.image("A lighthouse at sunset", {
+    provider: AiProvider.OpenAI,
+    size: "1536x1024",
+    quality: "medium",
+    timeout: "2m",
+});
+await image.save("sunset.png");
+```
+
+Pass a schema directly as a JavaScript object or boolean in `AiJsonOptions`.
+Omit `schema` to accept any JSON value. Set `nativeSchema: true` only with an
+object schema and a model that supports it. Narrow the result before using it.
+
+```ts
+const { value } = await ai.json("List three cities in France", {
+    schema: { type: "array", items: { type: "string" }, minItems: 3, maxItems: 3 },
+});
+if (Array.isArray(value)) {
+    print(value.join(", "));
+}
 ```
 
 `ai.text()` streams a single request. You can await it directly or iterate
@@ -363,7 +452,7 @@ const result = await task;
 Treat the preview as provisional. A refusal, truncation or connection failure
 can end the loop and reject the task after some text has arrived. Always await
 the task for the validated answer. Leaving the loop early keeps generation
-running. Use `task.cancel()` to stop it. `ai.number()` and the visual actions
+running. Use `task.cancel()` to stop it. `ai.number()`, `ai.json()`, `ai.image()` and the visual actions
 still request complete responses.
 
 The result includes `provider`, the resolved request `model`, the time spent
@@ -392,15 +481,19 @@ const total = await ai.number("How many minutes in one hour?", {
 });
 ```
 
-A provider and a scope are mutually exclusive. Use `model` to override the saved model and
-`temperature` to request a nonnegative sampling temperature.
+A provider and a scope are mutually exclusive. Use `model` to override the saved model.
+For text, number and JSON requests, use `temperature` to request a nonnegative sampling temperature.
 
 Use `task.cancel()` or pass an `AbortSignal` as `signal`. An optional `timeout`
 accepts milliseconds or a duration string. Use `try/catch` around the awaited
 call to handle errors such as disabled AI, missing credentials or an invalid
-numeric response. A provider may charge for a request even if you cancel it.
+numeric or JSON response. A provider may charge for a request even if you cancel it.
 
-## Text generation from Rust
+## Generation from Rust
+
+`ai::generate_image(target, request, token)` takes an `ImageGenerationRequest`
+and returns a `Generation<Vec<u8>>` containing the encoded image. The action
+and TypeScript API share the decoder in `core`.
 
 `Client::generate_text` uses Rig’s Responses adapter for OpenAI and xAI,
 Messages for Claude, GenerateContent for Gemini and native chat for Ollama.
@@ -502,7 +595,9 @@ name since it also appears in the keyring label.
 ## Automatic connection selection
 
 Pass a `ConnectionTarget` and the action's required `Capability` to
-`ConnectionStore::resolve_for`. Automatic targets omit the provider.
+`ConnectionStore::resolve_for`. For image generation, use
+`ConnectionStore::resolve_image` to restrict automatic choices to providers
+with generation adapters. Automatic targets omit the provider.
 
 | Script selection | Eligible endpoints |
 | --- | --- |
@@ -526,7 +621,7 @@ hints. A single candidate wins. If several belong to one provider, its default
 wins when in scope. Otherwise the caller must choose a capability default.
 Unknown support, including OpenAI-compatible servers, requires a deliberate
 provider selection or explicit capability default. Unsupported capabilities
-are rejected. Callers supply the model separately when generating text.
+are rejected. Scripts may override the selected account’s text or image model.
 
 ## Credentials
 

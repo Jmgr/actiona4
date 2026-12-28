@@ -7,7 +7,7 @@ use ai::{
 use macros::{FromJsObject, FromSerde, IntoSerde, js_class, js_enum, js_methods, options};
 use num_traits::ToPrimitive as _;
 use rquickjs::{
-    Ctx, Exception, JsLifetime, Promise, Result,
+    Ctx, Exception, FromJs, IntoJs, JsLifetime, Promise, Result, Value,
     class::{Trace, Tracer},
     prelude::Opt,
 };
@@ -28,7 +28,7 @@ use crate::{
     error::CommonError,
 };
 
-/// Providers that support text and number generation.
+/// Available generation providers. Image generation supports OpenAI, Gemini and XAI.
 ///
 /// @category AI
 #[derive(Clone, Copy, Debug, Deserialize, EnumIter, FromSerde, Serialize)]
@@ -166,13 +166,49 @@ impl TryFrom<ai::GenerationMetadata> for JsAiMetadata {
 /// @category AI
 /// @generic
 /// @extends AiMetadata
-#[derive(Serialize)]
 pub struct JsAiResult<T> {
     /// @type T
     pub value: T,
     /// @skip
-    #[serde(flatten)]
     pub metadata: JsAiMetadata,
+}
+
+impl<'js, T: IntoJs<'js>> IntoJs<'js> for JsAiResult<T> {
+    fn into_js(self, ctx: &Ctx<'js>) -> Result<Value<'js>> {
+        let metadata = self.metadata.into_js(ctx)?;
+        let result = metadata
+            .as_object()
+            .ok_or_else(|| Exception::throw_type(ctx, "Invalid AI metadata"))?;
+        result.set("value", self.value)?;
+        Ok(metadata)
+    }
+}
+
+/// A validated JSON value, shared with the visual action's wait output.
+/// @skip
+pub struct JsJsonValue(pub serde_json::Value);
+
+impl<'js> IntoJs<'js> for JsJsonValue {
+    fn into_js(self, ctx: &Ctx<'js>) -> Result<Value<'js>> {
+        // Parse as JSON so keys such as __proto__ are ordinary own properties.
+        let bytes = serde_json::to_vec(&self.0)
+            .map_err(|_| Exception::throw_message(ctx, "Cannot encode generated JSON"))?;
+        ctx.json_parse(bytes)
+    }
+}
+
+/// @skip
+pub struct JsJsonSchema(String);
+
+impl<'js> FromJs<'js> for JsJsonSchema {
+    fn from_js(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Self> {
+        let invalid = || Exception::throw_type(ctx, "Expected a JSON Schema object or boolean");
+        if !value.is_bool() && (!value.is_object() || value.is_array()) {
+            return Err(invalid());
+        }
+        let json = ctx.json_stringify(value)?.ok_or_else(invalid)?;
+        Ok(Self(json.to_string()?))
+    }
 }
 
 /// Provisional text from a running generation. Await the task for the validated answer.
@@ -194,41 +230,126 @@ pub struct JsAiProgress {
 #[derive(Clone, Copy, Debug, Deserialize, EnumIter, FromSerde, Serialize)]
 #[js_enum]
 pub enum JsAiScope {
-    /// Use the text generation default for any connection.
+    /// Use the matching default for any connection.
     Any,
-    /// Use the cloud text generation default.
+    /// Use the matching cloud default.
     Cloud,
     /// Only select a connection on this computer (loopback). Never fall back to the cloud.
     Local,
 }
 
-/// Options shared by `ai.text` and `ai.number`. Omit the connection options
-/// to use the text generation default on this computer.
+/// Connection and task options shared by all generation methods.
 /// @category AI
 #[options]
 #[derive(FromJsObject)]
-pub struct JsAiOptions {
+pub struct JsAiGenerationOptions {
     /// Use this provider's default account unless `account` is specified.
     pub provider: Option<JsAiProvider>,
     /// Name of a saved account. Requires `provider`.
     pub account: Option<String>,
     /// Automatic selection scope. Cannot be combined with `provider` or `account`.
     pub scope: Option<JsAiScope>,
-    /// Model ID. Omit or leave blank to use the saved connection's text model.
+    /// Model ID. Omit or leave blank to use the saved connection's default for this type of generation.
     pub model: Option<String>,
-    /// Instructions for the model, separate from the prompt.
-    pub system_instructions: Option<String>,
-    /// Nonnegative sampling temperature. Omit for the provider's default.
-    pub temperature: Option<f64>,
-    /// Maximum number of output tokens, as a positive integer.
-    pub max_output_tokens: Option<f64>,
     /// Time limit for the entire operation, in milliseconds or as a duration such as `"30s"`.
     pub timeout: Option<JsDuration>,
     /// Abort signal to cancel the operation.
     pub signal: Option<JsAbortSignal>,
 }
 
-impl JsAiOptions {
+/// Options shared by `ai.text`, `ai.number` and `ai.json`.
+/// @category AI
+/// @extends AiGenerationOptions
+#[options]
+#[derive(FromJsObject)]
+pub struct JsAiOptions {
+    /// @skip
+    pub common: JsAiGenerationOptions,
+    /// Instructions for the model, separate from the prompt.
+    pub system_instructions: Option<String>,
+    /// Nonnegative sampling temperature. Omit for the provider's default.
+    pub temperature: Option<f64>,
+    /// Maximum number of output tokens, as a positive integer.
+    pub max_output_tokens: Option<f64>,
+}
+
+/// Shape of a generated image. Exact pixel dimensions depend on the provider.
+/// @category AI
+#[derive(Clone, Copy, Debug, Default, Deserialize, EnumIter, FromSerde, Serialize)]
+#[js_enum]
+pub enum JsAiImageAspectRatio {
+    /// 1:1
+    #[default]
+    Square,
+    /// 3:2
+    Landscape,
+    /// 2:3
+    Portrait,
+    /// 16:9
+    Wide,
+    /// 9:16
+    Tall,
+    /// 4:3
+    Classic,
+    /// 3:4
+    Vertical,
+    /// 21:9
+    Ultrawide,
+}
+
+impl From<JsAiImageAspectRatio> for ai::ImageAspectRatio {
+    fn from(value: JsAiImageAspectRatio) -> Self {
+        match value {
+            JsAiImageAspectRatio::Square => Self::Square,
+            JsAiImageAspectRatio::Landscape => Self::Landscape,
+            JsAiImageAspectRatio::Portrait => Self::Portrait,
+            JsAiImageAspectRatio::Wide => Self::Wide,
+            JsAiImageAspectRatio::Tall => Self::Tall,
+            JsAiImageAspectRatio::Classic => Self::Classic,
+            JsAiImageAspectRatio::Vertical => Self::Vertical,
+            JsAiImageAspectRatio::Ultrawide => Self::Ultrawide,
+        }
+    }
+}
+
+/// Options for generating one image through OpenAI, Gemini or xAI.
+/// @category AI
+/// @extends AiGenerationOptions
+#[options]
+#[derive(FromJsObject)]
+pub struct JsAiImageOptions {
+    /// @skip
+    pub common: JsAiGenerationOptions,
+    /// Requested shape of the generated image.
+    #[default(JsAiImageAspectRatio::Square, ts = "AiImageAspectRatio.Square")]
+    pub aspect_ratio: JsAiImageAspectRatio,
+    /// OpenAI accepts "auto" or pixel dimensions such as "1536x1024", overriding aspectRatio.
+    /// Gemini accepts "512", "1K", "2K" or "4K". xAI accepts "1K" or "2K".
+    pub size: Option<String>,
+    /// OpenAI supports model-dependent quality levels. xAI supports auto, low and medium
+    /// on compatible models. Omit for Gemini or to use the provider default.
+    /// @type "auto" | "low" | "medium" | "high" | "xhigh" | "max"
+    pub quality: Option<String>,
+}
+
+/// Options for generating a complete JSON value.
+/// @category AI
+/// @extends AiOptions
+#[options]
+#[derive(FromJsObject)]
+pub struct JsAiJsonOptions {
+    /// @skip
+    pub common: JsAiOptions,
+    /// Optional, self-contained Draft 2020-12 JSON Schema. Validation runs locally.
+    /// @type Record<string, unknown> | boolean
+    pub schema: Option<JsJsonSchema>,
+    /// Send an object schema through the provider's native structured output API.
+    /// Unsupported requests fail without retrying.
+    #[default(false)]
+    pub native_schema: bool,
+}
+
+impl JsAiGenerationOptions {
     fn target(&mut self, ctx: &Ctx<'_>) -> Result<ConnectionTarget> {
         match (self.provider, self.account.take(), self.scope) {
             (Some(_), _, Some(_)) => Err(Exception::throw_type(
@@ -255,38 +376,19 @@ impl JsAiOptions {
         }
     }
 
-    fn generate<'js, T: Serialize + 'js>(
+    fn task<'js, R: 'js, T: IntoJs<'js> + 'js>(
         mut self,
         ctx: Ctx<'js>,
-        prompt: String,
+        request: R,
         updates: Option<UnboundedReceiver<PendingProgress>>,
         generate: impl AsyncFnOnce(
             &ConnectionTarget,
-            TextGenerationRequest,
+            R,
             &CancellationToken,
         ) -> ai::Result<ai::Generation<T>>
         + 'js,
     ) -> Result<Promise<'js>> {
         let target = self.target(&ctx)?;
-        // QuickJS's integer conversion truncates fractional values.
-        let max_output_tokens = self
-            .max_output_tokens
-            .map(|limit| {
-                limit
-                    .to_u32()
-                    .filter(|&value| value > 0 && limit.fract() == 0.0)
-                    .ok_or_else(|| {
-                        Exception::throw_range(&ctx, "maxOutputTokens must be a positive integer")
-                    })
-            })
-            .transpose()?;
-        let request = TextGenerationRequest {
-            model: self.model.unwrap_or_default(),
-            prompt,
-            system_instructions: self.system_instructions,
-            temperature: self.temperature,
-            max_output_tokens,
-        };
         let run = async move |ctx: Ctx<'js>, token: CancellationToken| {
             let operation = generate(&target, request, &token);
             let result = match self.timeout {
@@ -306,8 +408,7 @@ impl JsAiOptions {
                     ai::Error::Cancelled => CommonError::Cancelled.into_js(&ctx),
                     _ => Exception::throw_message(&ctx, &error.to_string()),
                 })?;
-            rquickjs_serde::to_value(ctx.clone(), &result)
-                .map_err(|err| Exception::throw_message(&ctx, &err.to_string()))
+            result.into_js(&ctx)
         };
         match updates {
             Some(rx) => {
@@ -318,9 +419,43 @@ impl JsAiOptions {
     }
 }
 
+impl JsAiOptions {
+    fn generate<'js, T: IntoJs<'js> + 'js>(
+        mut self,
+        ctx: Ctx<'js>,
+        prompt: String,
+        updates: Option<UnboundedReceiver<PendingProgress>>,
+        generate: impl AsyncFnOnce(
+            &ConnectionTarget,
+            TextGenerationRequest,
+            &CancellationToken,
+        ) -> ai::Result<ai::Generation<T>>
+        + 'js,
+    ) -> Result<Promise<'js>> {
+        // QuickJS's integer conversion truncates fractional values.
+        let max_output_tokens = self
+            .max_output_tokens
+            .map(|limit| {
+                limit
+                    .to_u32()
+                    .filter(|&value| value > 0 && limit.fract() == 0.0)
+                    .ok_or_else(|| {
+                        Exception::throw_range(&ctx, "maxOutputTokens must be a positive integer")
+                    })
+            })
+            .transpose()?;
+        let mut request =
+            TextGenerationRequest::new(self.common.model.take().unwrap_or_default(), prompt);
+        request.system_instructions = self.system_instructions;
+        request.temperature = self.temperature;
+        request.max_output_tokens = max_output_tokens;
+        self.common.task(ctx, request, updates, generate)
+    }
+}
+
 /// Generate answers using saved AI connections. Calls may incur provider charges.
 /// Configure accounts in Settings → AI or with `actiona-run ai`.
-/// If AI is disabled, both methods reject without contacting a provider.
+/// If AI is disabled, all methods reject without contacting a provider.
 ///
 /// @category AI
 /// @singleton
@@ -335,6 +470,7 @@ impl<'js> Trace<'js> for JsAi {
 impl<'js> SingletonClass<'js> for JsAi {
     fn register_dependencies(ctx: &Ctx<'js>) -> Result<()> {
         register_enum::<JsAiProvider>(ctx)?;
+        register_enum::<JsAiImageAspectRatio>(ctx)?;
         register_enum::<JsAiScope>(ctx)
     }
 }
@@ -373,6 +509,63 @@ impl JsAi {
             Some(rx),
             async move |target, request, token| ai::stream_text(target, request, token, send).await,
         )
+    }
+
+    /// Generate one image through OpenAI, Gemini or xAI. Omit the model to use
+    /// the saved image model. Usage and cost fields may be unavailable.
+    /// ```ts
+    /// const { value: image } = await ai.image("A lighthouse at sunset", {
+    ///     aspectRatio: AiImageAspectRatio.Landscape,
+    /// });
+    /// await image.save("sunset.png");
+    /// ```
+    /// @returns Task<AiResult<Image>>
+    pub fn image<'js>(
+        &self,
+        ctx: Ctx<'js>,
+        prompt: String,
+        options: Opt<JsAiImageOptions>,
+    ) -> Result<Promise<'js>> {
+        let mut options = options.0.unwrap_or_default();
+        let request = ai::ImageGenerationRequest {
+            model: options.common.model.take().unwrap_or_default(),
+            prompt,
+            aspect_ratio: options.aspect_ratio.into(),
+            size: options.size,
+            quality: options.quality,
+        };
+        options
+            .common
+            .task(ctx, request, None, super::generate_image)
+    }
+
+    /// Generate a single JSON value, including arrays, scalars and null.
+    /// Rejects invalid JSON and replies that do not match the supplied schema.
+    /// ```ts
+    /// const { value } = await ai.json("List three cities in France", {
+    ///     schema: { type: "array", items: { type: "string" } },
+    /// });
+    /// if (Array.isArray(value)) print(value.join(", "));
+    /// ```
+    /// @returns Task<AiResult<Record<string, unknown> | unknown[] | string | number | boolean | null>>
+    pub fn json<'js>(
+        &self,
+        ctx: Ctx<'js>,
+        prompt: String,
+        options: Opt<JsAiJsonOptions>,
+    ) -> Result<Promise<'js>> {
+        let options = options.0.unwrap_or_default();
+        let json = ai::JsonOptions {
+            schema: options.schema.map(|schema| schema.0),
+            native_schema: options.native_schema,
+        };
+        options
+            .common
+            .generate(ctx, prompt, None, async move |target, request, token| {
+                ai::generate_json(target, request, json, token)
+                    .await
+                    .map(|generation| generation.map(JsJsonValue))
+            })
     }
 
     /// Generate a single finite number. Rejects replies with units or extra text.

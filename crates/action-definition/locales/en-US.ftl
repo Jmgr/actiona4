@@ -324,6 +324,19 @@ action-code-branches =
     .name = Branches
     .description = The named branches that the source code can select.
 
+action-open =
+    .name = Open
+    .description = Open a file, folder or URL and continue without waiting for the application to close.
+
+action-open-path =
+    .name = Path or URL
+    .description = Choose a file or folder, or enter a URL such as https://example.com or mailto:hello@example.com.
+
+action-open-with-app =
+    .name = Open with
+    .description = The program name or executable path. Leave blank to use the default application.
+    .placeholder = Default application
+
 action-test =
     .name = Test
     .description = Prototype action for testing editor behavior.
@@ -609,6 +622,55 @@ action-generate-text =
 action-generate-number =
     .name = Generate number
     .description = Ask an AI provider for one number. The action fails if the answer includes units or other text. Requests may incur charges.
+
+action-generate-json =
+    .name = Generate JSON
+    .description = Ask an AI provider for a single JSON value. Requests may incur charges.
+
+action-generate-json-result =
+    .name = Result
+    .description = The variable that receives the parsed value, including objects, arrays, numbers, strings, booleans or null.
+
+action-generate-json-schema =
+    .name = JSON Schema
+    .description = Optional self-contained Draft 2020-12 schema. Actiona sends it to the model and checks the result locally.
+    .placeholder = Any JSON value
+
+action-generate-json-native-schema =
+    .name = Native structured output
+    .description = Send an object schema through the provider’s structured output API. The request can fail if the model does not support it.
+
+action-generate-image =
+    .name = Generate image
+    .description = Ask OpenAI, Gemini or xAI for one image. Requests may incur charges.
+
+action-generate-image-result =
+    .name = Result
+    .description = The variable that receives the generated Image. You can save or edit it in a script.
+
+action-generate-image-aspect-ratio =
+    .name = Aspect ratio
+    .description = The requested shape. The exact dimensions depend on the provider.
+
+enum-image-aspect-ratio =
+    .square = Square (1:1)
+    .landscape = Landscape (3:2)
+    .portrait = Portrait (2:3)
+    .wide = Widescreen (16:9)
+    .tall = Mobile (9:16)
+    .classic = Classic (4:3)
+    .vertical = Vertical (3:4)
+    .ultrawide = Ultrawide (21:9)
+
+action-generate-image-size =
+    .name = Size
+    .description = OpenAI accepts auto or pixel dimensions such as 1536x1024, which override the aspect ratio. Gemini accepts 512, 1K, 2K or 4K. xAI accepts 1K or 2K.
+    .placeholder = Default
+
+action-generate-image-quality =
+    .name = Quality
+    .description = OpenAI accepts auto, low, medium, high, xhigh or max depending on the model. Supported xAI models accept auto, low or medium. Leave blank for Gemini.
+    .placeholder = Default
 
 action-generate-connection =
     .name = Connection

@@ -11,6 +11,7 @@ use system_shutdown::{
 use tokio::join;
 use tokio_util::task::TaskTracker;
 use tracing::instrument;
+use url::Url;
 
 use crate::{
     api::system::{
@@ -39,6 +40,11 @@ pub struct System {
     hardware: Hardware,
     storage: Storage,
     processes: Processes,
+}
+
+fn is_url(target: &str) -> bool {
+    // A one-letter scheme is ambiguous with Windows drive paths, including C:relative.
+    Url::parse(target).is_ok_and(|url| url.scheme().len() > 1)
 }
 
 impl Display for System {
@@ -156,7 +162,16 @@ impl System {
         Ok(())
     }
 
-    pub fn open(path: &OsStr, with: Option<&str>) -> Result<()> {
+    /// Pass URLs to their registered handler unchanged, including query strings and fragments.
+    pub fn open(target: &OsStr, with: Option<&str>) -> Result<()> {
+        if target.to_str().is_some_and(is_url) {
+            Self::launch(target, with)
+        } else {
+            Self::open_path(Path::new(target), with)
+        }
+    }
+
+    fn launch(path: &OsStr, with: Option<&str>) -> Result<()> {
         if let Some(with) = with {
             open::with_detached(path, with)?;
         } else {
@@ -171,9 +186,7 @@ impl System {
             _ = path.metadata()?;
         }
 
-        Self::open(path.as_os_str(), with)?;
-
-        Ok(())
+        Self::launch(path.as_os_str(), with)
     }
 }
 
@@ -181,6 +194,32 @@ impl System {
 mod tests {
     use super::*;
     use crate::runtime::Runtime;
+
+    #[test]
+    fn open_action_distinguishes_urls_from_paths() {
+        for url in [
+            "https://example.com/a%20b?x=1&y=2#section",
+            "HTTP://localhost:8368/",
+            "mailto:hello@example.com?subject=Hello",
+            "file:///tmp/preview.png",
+            "custom-app://open/123",
+        ] {
+            assert!(is_url(url), "{url}");
+        }
+        for path in [
+            "",
+            "preview.png",
+            "images/1:2.png",
+            "/tmp/file:name",
+            "./report:today",
+            r"C:\Users\Alice\image.png",
+            "D:/folder",
+            "c:relative",
+            r"\\server\share",
+        ] {
+            assert!(!is_url(path), "{path}");
+        }
+    }
 
     #[test]
     #[ignore]

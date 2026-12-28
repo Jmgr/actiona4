@@ -1,8 +1,6 @@
 use std::iter;
 
-use ::ai::{
-    Capability, Connection, ConnectionId, ConnectionScope, ConnectionStore, ConnectionTarget, Error,
-};
+use ::ai::{Connection, ConnectionId, ConnectionScope, ConnectionStore, ConnectionTarget, Error};
 use gpui_kit::{
     Context, Div, ParentElement as _, SharedString, Styled as _,
     base::StyledExt as _,
@@ -15,10 +13,10 @@ use gpui_kit::{
 };
 
 use super::{Destination, Manager, Page, operations::Operation};
-use crate::translations::Translations;
+use crate::{model_picker::Kind, translations::Translations};
 
-fn eligible(connection: &Connection, scope: ConnectionScope) -> bool {
-    connection.provider.supports_text_generation()
+fn eligible(connection: &Connection, scope: ConnectionScope, kind: Kind) -> bool {
+    kind.supports(connection.provider)
         && connection
             .locality()
             .is_ok_and(|where_| scope.matches(where_))
@@ -31,22 +29,53 @@ fn account_name(c: &Connection) -> String {
 impl Manager {
     pub(super) fn defaults(&self, store: &ConnectionStore, cx: &Context<Self>) -> Div {
         let tr = cx.global::<Translations>();
+        div()
+            .v_flex()
+            .gap_4()
+            .child(
+                div()
+                    .text_lg()
+                    .font_semibold()
+                    .child(tr.text("editor-ai-defaults")),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .whitespace_normal()
+                    .child(tr.text("editor-ai-defaults-help")),
+            )
+            .child(
+                div()
+                    .font_semibold()
+                    .child(tr.text("editor-ai-text-defaults")),
+            )
+            .child(self.default_choices(store, Kind::Text, cx))
+            .child(
+                div()
+                    .font_semibold()
+                    .child(tr.text("editor-ai-image-defaults")),
+            )
+            .child(self.default_choices(store, Kind::Image, cx))
+    }
+
+    fn default_choices(&self, store: &ConnectionStore, kind: Kind, cx: &Context<Self>) -> Div {
+        let tr = cx.global::<Translations>();
         let mut columns = div().h_flex().gap_4().items_start();
         for (scope, key) in [
             (ConnectionScope::Any, "ai-any-connection"),
             (ConnectionScope::Cloud, "ai-cloud-connection"),
             (ConnectionScope::Local, "ai-local-connection"),
         ] {
-            let selected = store.capability_default(scope, Capability::TextGeneration);
-            let resolved = store.resolve_for(
-                &ConnectionTarget::Automatic { connection: scope },
-                Capability::TextGeneration,
-            );
+            let selected = store.capability_default(scope, kind.capability());
+            if kind == Kind::Image && scope == ConnectionScope::Local && selected.is_none() {
+                continue;
+            }
+            let resolved = kind.resolve(store, &ConnectionTarget::Automatic { connection: scope });
             let hint = match resolved {
-                Ok(c) if c.provider.supports_text_generation() => {
-                    SharedString::from(account_name(c))
+                Ok(c) if kind.supports(c.provider) => SharedString::from(account_name(c)),
+                Ok(_) | Err(Error::UnsupportedImageProvider) => {
+                    tr.text("editor-ai-unsupported-default")
                 }
-                Ok(_) => tr.text("editor-ai-unsupported-default"),
                 Err(Error::AmbiguousConnection) => tr.text("editor-ai-ambiguous"),
                 Err(_) => tr.text("editor-ai-no-match"),
             };
@@ -67,15 +96,18 @@ impl Manager {
                 store
                     .list()
                     .iter()
-                    .filter(|c| eligible(c, scope))
+                    .filter(|c| eligible(c, scope, kind))
                     .map(|c| (Some(c.id), SharedString::from(account_name(c)))),
             );
             for (index, (id, label)) in options.enumerate() {
                 let active = selected == id;
-                let prefix = match scope {
-                    ConnectionScope::Any => "ai-any",
-                    ConnectionScope::Cloud => "ai-cloud",
-                    ConnectionScope::Local => "ai-local",
+                let prefix = match (kind, scope) {
+                    (Kind::Image, ConnectionScope::Any) => "ai-image-any",
+                    (Kind::Image, ConnectionScope::Cloud) => "ai-image-cloud",
+                    (Kind::Image, ConnectionScope::Local) => "ai-image-local",
+                    (Kind::Text, ConnectionScope::Any) => "ai-any",
+                    (Kind::Text, ConnectionScope::Cloud) => "ai-cloud",
+                    (Kind::Text, ConnectionScope::Local) => "ai-local",
                 };
                 column = column.child(
                     Button::new((prefix, index))
@@ -87,29 +119,18 @@ impl Manager {
                         .disabled(self.busy())
                         .on_click(cx.listener(move |view, _, window, cx| {
                             if !active {
-                                view.perform(Operation::Automatic(scope, id), window, cx);
+                                view.perform(
+                                    Operation::Automatic(scope, kind.capability(), id),
+                                    window,
+                                    cx,
+                                );
                             }
                         })),
                 );
             }
             columns = columns.child(column);
         }
-        div()
-            .v_flex()
-            .gap_4()
-            .child(
-                div()
-                    .text_lg()
-                    .font_semibold()
-                    .child(tr.text("editor-ai-defaults")),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .whitespace_normal()
-                    .child(tr.text("editor-ai-defaults-help")),
-            )
-            .child(columns)
+        columns
     }
 
     pub(super) fn delete_confirmation(

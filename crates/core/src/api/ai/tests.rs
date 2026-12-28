@@ -1,12 +1,13 @@
-use std::{future::pending, time::Duration};
+use std::{env::temp_dir, fs, future::pending, time::Duration};
 
 use ai::{
     ConnectionRef, ConnectionScope, ConnectionSelection, ConnectionTarget, MOCK_GENERATION,
     Provider, TextGenerationRequest,
 };
 use tokio::time::sleep;
+use uuid::Uuid;
 
-use crate::runtime::Runtime;
+use crate::{runtime::Runtime, scripting::Engine};
 
 async fn reply(
     target: ConnectionTarget,
@@ -66,6 +67,20 @@ async fn reply(
             );
             Ok("local".into())
         }
+        "json" => {
+            assert!(progress.is_none());
+            assert_eq!(request.model, "model-id");
+            assert!(
+                request
+                    .system_instructions
+                    .as_ref()
+                    .unwrap()
+                    .starts_with("Metric\n\nReturn exactly")
+            );
+            Ok(r#"{"data":[null, 4, "été", true], "__proto__":{"custom":true}}"#.into())
+        }
+        "null" => Ok("null".into()),
+        "invalid JSON" => Ok("private content".into()),
         "roundtrip" => Ok("42".into()),
         "cloud" => {
             assert_eq!(
@@ -178,6 +193,13 @@ fn generation_handles_failures_deadlines_and_cancellation() {
         MOCK_GENERATION.scope(|target, request, progress| Box::pin(reply(target.clone(), request, progress)), async {
             for (source, expected) in [
                 ("await ai.text('failure')", "401"),
+                ("await ai.json('invalid JSON')", "single JSON value"),
+                ("await ai.json('roundtrip', { schema: { type: 'string' } })", "does not match"),
+                ("await ai.json('roundtrip', { schema: false })", "does not match"),
+                ("await ai.json('invalid', { nativeSchema: true })", "requires a JSON Schema object"),
+                ("await ai.json('invalid', { schema: { type: 'bad' } })", "Draft 2020-12"),
+                ("await ai.json('pending', {timeout: 5})", "timed out"),
+                ("const job = ai.json('pending'); job.cancel(); await job", "Cancelled"),
                 ("await ai.number('bad number')", "single finite number"),
                 ("await ai.number('pending', {timeout: 5})", "timed out"),
                 ("const operation = ai.text('pending'); operation.cancel(); await operation", "Cancelled"),
@@ -281,5 +303,149 @@ fn generation_preserves_each_provider_in_result_metadata() {
                 results.every((r, i) => r.value === 42 && r.provider === providers[i])
             "#).await.unwrap());
         }).await;
+    });
+}
+
+#[test]
+fn json_results_are_native_values_with_metadata() {
+    Runtime::test_with_script_engine(|engine| async move {
+        MOCK_GENERATION
+            .scope(
+                |target, request, progress| Box::pin(reply(target.clone(), request, progress)),
+                async {
+                    assert!(
+                        engine
+                            .eval_async::<bool>(
+                                r#"
+                const task = ai.json("json", {
+                    provider: AiProvider.Gemini, model: "model-id", systemInstructions: "Metric",
+                    schema: {type:"object", required:["data"]}, nativeSchema: true
+                });
+                const result = await task;
+                const obj = result.value;
+                const scalar = await ai.json("roundtrip", {schema: {type: "number", minimum: 40}});
+                const nil = await ai.json("null", {schema: true});
+                !(Symbol.asyncIterator in task) && result.model === "model-id" &&
+                result.provider === AiProvider.Gemini && result.durationMs === 125 &&
+                Array.isArray(obj.data) && obj.data[0] === null && obj.data[1] === 4 &&
+                obj.data[2] === "été" && obj.data[3] === true &&
+                Object.prototype.hasOwnProperty.call(obj, "__proto__") &&
+                Object.getPrototypeOf(obj) === Object.prototype && obj.__proto__.custom === true &&
+                scalar.value === 42 && nil.value === null
+            "#
+                            )
+                            .await
+                            .unwrap()
+                    );
+                },
+            )
+            .await;
+    });
+}
+
+#[test]
+fn image_decoder_checks_dimensions_before_publishing() {
+    use std::io::Cursor;
+
+    use image::{DynamicImage, ImageFormat};
+
+    for (width, height) in [(8193, 1), (1, 8193), (8192, 1)] {
+        let mut out = Cursor::new(Vec::new());
+        DynamicImage::new_rgba8(width, height)
+            .write_to(&mut out, ImageFormat::Png)
+            .unwrap();
+        assert_eq!(
+            super::decode_image(out.get_ref()).is_ok(),
+            width <= 8192 && height <= 8192
+        );
+    }
+}
+
+async fn image_reply(
+    target: ConnectionTarget,
+    request: ai::ImageGenerationRequest,
+) -> ai::Result<ai::Generation<Vec<u8>>> {
+    if request.prompt == "landscape" {
+        assert_eq!(request.aspect_ratio, ai::ImageAspectRatio::Landscape);
+        assert_eq!(request.size.as_deref(), Some("2K"));
+        assert!(request.quality.is_none());
+        assert_eq!(request.model, "model-id");
+        assert!(
+            matches!(&target, ConnectionTarget::Provider(ConnectionRef {provider: Provider::Gemini, selection: ConnectionSelection::Named(name)}) if name == "Work")
+        );
+    } else if request.prompt == "custom" {
+        assert_eq!(request.size.as_deref(), Some("2048x1152"));
+        assert_eq!(request.quality.as_deref(), Some("high"));
+    } else {
+        assert_eq!(request.aspect_ratio, ai::ImageAspectRatio::Square);
+        assert!(request.model.is_empty());
+    }
+    let value = match request.prompt.as_str() {
+        "pending" => return pending().await,
+        "invalid" => vec![1, 2, 3],
+        _ => include_bytes!("../../../test-data/fill_color_green.png").to_vec(),
+    };
+    Ok(ai::Generation {
+        value,
+        metadata: ai::GenerationMetadata {
+            provider: match target {
+                ConnectionTarget::Provider(account) => account.provider,
+                ConnectionTarget::Automatic { .. } => Provider::Gemini,
+            },
+            model: request.model,
+            response_model: None,
+            response_id: Some("image-id".into()),
+            duration: Duration::from_millis(42),
+            usage: ai::Usage::default(),
+        },
+    })
+}
+
+async fn check_image_task(engine: Engine) {
+    let path = temp_dir().join(format!("actiona-{}.png", Uuid::new_v4()));
+    // After an asynchronous decode, QuickJS can resume on a different task.
+    // Start each request in its own evaluation under the task-local mock.
+    assert!(engine.eval_async::<bool>(r#"
+        const custom = await ai.image("custom", {provider: AiProvider.OpenAI, size: "2048x1152", quality: "high"});
+        custom.value instanceof Image
+    "#).await.unwrap());
+    let script = r#"
+                const result = await ai.image("landscape", {
+                    provider: AiProvider.Gemini, account: "Work", model: "model-id",
+                    aspectRatio: AiImageAspectRatio.Landscape, size: "2K"
+                });
+                const img = result.value;
+                await img.save(PATH);
+                const saved = await Image.load(PATH);
+                img instanceof Image && saved.equals(img) && img.width === 495 && img.height === 464 &&
+                    !img.clone().invertColors().equals(img) && result.model === "model-id" &&
+                    result.responseId === "image-id" && result.durationMs === 42 &&
+                    result.usage.estimatedCostUsd === undefined
+            "#.replace("PATH", &serde_json::to_string(&path).unwrap());
+    let result = engine.eval_async::<bool>(&script).await;
+    let _ = fs::remove_file(path);
+    assert!(result.unwrap());
+    for (source, message) in [
+        ("await ai.image('invalid')", "invalid or oversized image"),
+        ("await ai.image('pending', {timeout: 5})", "timed out"),
+        (
+            "const job = ai.image('pending'); job.cancel(); await job",
+            "Cancelled",
+        ),
+    ] {
+        let error = engine.eval_async::<()>(source).await.unwrap_err();
+        assert!(error.to_string().contains(message), "{error}");
+    }
+}
+
+#[test]
+fn image_task_returns_an_editable_image_and_handles_failure_and_cancellation() {
+    Runtime::test_with_script_engine(|engine| async move {
+        ai::MOCK_IMAGE_GENERATION
+            .scope(
+                |target, request| Box::pin(image_reply(target.clone(), request)),
+                check_image_task(engine),
+            )
+            .await;
     });
 }

@@ -187,6 +187,7 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
             name,
             endpoint,
             text_model,
+            image_model,
             key,
         } => {
             let provider = provider(id)?;
@@ -202,6 +203,7 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
                 .create(CreateConnection {
                     provider,
                     text_model: text_model.clone(),
+                    image_model: image_model.clone(),
                     name: name.clone(),
                     endpoint,
                     credential,
@@ -216,7 +218,9 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
             endpoint,
             reset_endpoint,
             text_model,
+            image_model,
             clear_text_model,
+            clear_image_model,
             key,
             remove_key,
         } => {
@@ -226,6 +230,8 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
                     || *reset_endpoint
                     || text_model.is_some()
                     || *clear_text_model
+                    || image_model.is_some()
+                    || *clear_image_model
                     || *remove_key
                     || key.with_key
                     || key.key_stdin,
@@ -243,6 +249,15 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
                 credential(key, false, current.provider, &current.name, interactive)?
                     .map_or(CredentialUpdate::Keep, CredentialUpdate::Replace)
             };
+            let update_model = |model: &Option<String>, clear| {
+                if clear {
+                    ai::ModelUpdate::Clear
+                } else {
+                    model
+                        .clone()
+                        .map_or(ai::ModelUpdate::Keep, ai::ModelUpdate::Set)
+                }
+            };
             let name = name.as_ref().unwrap_or(&current.name);
             if name.trim() != current.name {
                 eprintln!("Warning: scripts using the previous connection name may need updating.");
@@ -251,13 +266,8 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
                 .update(
                     current.id,
                     UpdateConnection {
-                        text_model: if *clear_text_model {
-                            ai::TextModelUpdate::Clear
-                        } else {
-                            text_model
-                                .clone()
-                                .map_or(ai::TextModelUpdate::Keep, ai::TextModelUpdate::Set)
-                        },
+                        text_model: update_model(text_model, *clear_text_model),
+                        image_model: update_model(image_model, *clear_image_model),
                         name: name.clone(),
                         endpoint,
                         credential,
@@ -447,6 +457,8 @@ struct ConnectionInfo<'a> {
     endpoint: Url,
     #[serde(skip_serializing_if = "Option::is_none")]
     text_model: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image_model: Option<&'a str>,
     key_configured: bool,
     default: bool,
 }
@@ -463,6 +475,7 @@ impl<'a> ConnectionInfo<'a> {
             },
             endpoint: connection.effective_endpoint()?,
             text_model: connection.text_model.as_deref(),
+            image_model: connection.image_model.as_deref(),
             key_configured: connection.secret_id.is_some(),
             default: store.default_id(connection.provider) == Some(connection.id),
         })
@@ -480,12 +493,12 @@ fn list(store: &ConnectionStore, filter: Option<Provider>, json: bool) -> Result
         return print_json(&rows);
     }
     println!(
-        "{:<19} {:<20} {:<14} {:<11} {:<8} ENDPOINT  TEXT MODEL",
+        "{:<19} {:<20} {:<14} {:<11} {:<8} ENDPOINT  TEXT MODEL  IMAGE MODEL",
         "PROVIDER", "NAME", "LOCALITY", "API KEY", "DEFAULT"
     );
     for row in rows {
         println!(
-            "{:<19} {:<20} {:<14} {:<11} {:<8} {}  {}",
+            "{:<19} {:<20} {:<14} {:<11} {:<8} {}  {}  {}",
             row.provider.id(),
             row.name.escape_debug().to_string(),
             row.locality,
@@ -496,7 +509,8 @@ fn list(store: &ConnectionStore, filter: Option<Provider>, json: bool) -> Result
             },
             if row.default { "Yes" } else { "No" },
             row.endpoint,
-            row.text_model.unwrap_or("-").escape_debug()
+            row.text_model.unwrap_or("-").escape_debug(),
+            row.image_model.unwrap_or("-").escape_debug()
         );
     }
     Ok(())

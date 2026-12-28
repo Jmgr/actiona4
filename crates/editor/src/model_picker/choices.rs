@@ -5,6 +5,8 @@ use ai::{
 use strum::IntoEnumIterator as _;
 use tokio_util::sync::CancellationToken;
 
+use super::Kind;
+
 pub fn uses_server(target: &ConnectionTarget) -> bool {
     match target {
         ConnectionTarget::Provider(account) => account.provider.configurable_endpoint(),
@@ -114,9 +116,12 @@ impl Choices {
         Ok(choices)
     }
 
-    pub async fn load(target: &ConnectionTarget, load: Load) -> ai::Result<Self> {
+    pub async fn load(kind: Kind, target: &ConnectionTarget, load: Load) -> ai::Result<Self> {
         // Only an explicit refresh may send credentials to a saved server.
         let server = uses_server(target);
+        if kind == Kind::Image && server {
+            return Ok(Self::default());
+        }
         if server && load == Load::Force {
             let store = ConnectionStore::open(UnlockPolicy::NonInteractive).await?;
             let id = store.resolve_for(target, Capability::TextGeneration)?.id;
@@ -128,6 +133,7 @@ impl Choices {
             let providers = Provider::iter()
                 .filter(|provider| {
                     !provider.configurable_endpoint()
+                        && kind.supports(*provider)
                         && match target {
                             ConnectionTarget::Provider(account) => account.provider == *provider,
                             ConnectionTarget::Automatic { .. } => true,
@@ -143,9 +149,12 @@ impl Choices {
         // A saved default is a label, never a prerequisite for browsing.
         if !cfg!(test)
             && let Ok(store) = ConnectionStore::open(UnlockPolicy::NonInteractive).await
-            && let Ok(connection) = store.resolve_for(target, Capability::TextGeneration)
+            && let Ok(connection) = kind.resolve(&store, target)
         {
-            choices.default_id.clone_from(&connection.text_model);
+            choices.default_id.clone_from(match kind {
+                Kind::Text => &connection.text_model,
+                Kind::Image => &connection.image_model,
+            });
         }
         Ok(choices)
     }
@@ -172,7 +181,7 @@ mod tests {
     use ai::{ConnectionRef, ConnectionSelection};
     use futures::executor::block_on;
 
-    use super::*;
+    use super::{Kind, *};
 
     #[test]
     fn server_lists_keep_their_own_ids_and_do_not_inherit_public_prices() {
@@ -193,7 +202,7 @@ mod tests {
                 selection: ConnectionSelection::Any,
             });
             assert!(uses_server(&target));
-            let choices = block_on(Choices::load(&target, Load::Cached)).unwrap();
+            let choices = block_on(Choices::load(Kind::Text, &target, Load::Cached)).unwrap();
             assert!(choices.fresh());
             assert!(choices.models().next().is_none());
             let mut model = ModelInfo::new("gpt-4o-mini".into());
@@ -212,7 +221,7 @@ mod tests {
                     .has_local_model_discovery()
                     .then_some("gpt-4o-mini")
             );
-            let groups = choices.action_groups(&tr);
+            let groups = choices.action_groups(Kind::Text, &tr);
             if provider == Provider::Ollama {
                 assert_eq!(groups[0].title, "Installed models");
             } else if provider.has_local_model_discovery() {
@@ -251,7 +260,7 @@ mod tests {
     #[test]
     fn public_models_follow_the_script_target_without_a_saved_account() {
         let load = |target| {
-            block_on(Choices::load(&target, Load::Cached))
+            block_on(Choices::load(Kind::Text, &target, Load::Cached))
                 .unwrap()
                 .models()
                 .map(|(provider, _)| provider)

@@ -208,14 +208,34 @@ impl JsSystem {
         Ok(())
     }
 
-    pub fn open(&self, ctx: Ctx<'_>, path: String, with_app: Opt<String>) -> Result<()> {
-        System::open(path.as_ref(), with_app.as_deref()).into_js_result(&ctx)?;
+    /// Opens a file, folder or URL with the default application or the program specified by `withApp`.
+    /// Include the URL scheme. Returns without waiting for the application to close.
+    /// ```ts
+    /// system.open("https://example.com");
+    /// system.open("mailto:hello@example.com");
+    /// ```
+    pub fn open(&self, ctx: Ctx<'_>, path: String, with_app: Opt<Option<String>>) -> Result<()> {
+        System::open(path.as_ref(), with_app.0.flatten().as_deref()).into_js_result(&ctx)?;
 
         Ok(())
     }
 
-    pub fn open_path(&self, ctx: Ctx<'_>, path: String, with_app: Option<String>) -> Result<()> {
-        System::open_path(Path::new(&path), with_app.as_deref()).into_js_result(&ctx)?;
+    /// Opens a file or folder in the default application or the program specified by `withApp`.
+    /// Returns without waiting for the application to close.
+    /// ```ts
+    /// const path = `${standardPaths.home}/preview.png`;
+    /// await vars.image.save(path);
+    /// system.openPath(path);
+    /// ```
+    pub fn open_path(
+        &self,
+        ctx: Ctx<'_>,
+        path: String,
+        with_app: Opt<Option<String>>,
+    ) -> Result<()> {
+        // Opt accepts an omitted argument and Option accepts an explicit undefined.
+        System::open_path(Path::new(&path), with_app.0.flatten().as_deref())
+            .into_js_result(&ctx)?;
 
         Ok(())
     }

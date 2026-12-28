@@ -1,5 +1,5 @@
 use ::ai::{
-    Connection, CreateConnection, CredentialUpdate, Error, Provider, Secret, TextModelUpdate,
+    Connection, CreateConnection, CredentialUpdate, Error, ModelUpdate, Provider, Secret,
     UpdateConnection, Url,
 };
 use async_compat::Compat;
@@ -16,7 +16,7 @@ use super::{
     operations::{Operation, error_key},
 };
 use crate::{
-    model_picker::{self, Choice, Choices, Load, Refresh},
+    model_picker::{self, Choice, Choices, Kind, Load, Refresh},
     translations::Translations,
 };
 
@@ -32,15 +32,36 @@ impl Key {
     }
 }
 
+pub(super) struct ModelField {
+    pub input: Entity<InputState>,
+    pub picker: Option<model_picker::Picker>,
+    pub manual: bool,
+}
+
+impl ModelField {
+    fn value(&self, cx: &App) -> Option<String> {
+        let id = self.input.read(cx).value().trim().to_owned();
+        (!id.is_empty()).then_some(id)
+    }
+
+    fn update(&self, saved: Option<&str>, cx: &App) -> ModelUpdate {
+        let value = self.value(cx);
+        if value.as_deref() == saved {
+            ModelUpdate::Keep
+        } else {
+            value.map_or(ModelUpdate::Clear, ModelUpdate::Set)
+        }
+    }
+}
+
 pub(super) struct Form {
     pub original: Option<Connection>,
     pub provider: Provider,
     pub name: Entity<InputState>,
     pub endpoint: Entity<InputState>,
-    pub model: Entity<InputState>,
+    pub text: ModelField,
+    pub image: ModelField,
     pub key: Key,
-    pub picker: Option<model_picker::Picker>,
-    pub manual: bool,
     pub advanced: bool,
     // Stop suggesting defaults once the user has made a choice, including "none".
     auto_select: bool,
@@ -79,6 +100,11 @@ impl Form {
                 .and_then(|c| c.text_model.as_deref())
                 .unwrap_or_default(),
         );
+        let image = input(
+            saved
+                .and_then(|c| c.image_model.as_deref())
+                .unwrap_or_default(),
+        );
         if let Some(url) = provider.default_endpoint() {
             endpoint.update(cx, |input, cx| input.set_placeholder(url, window, cx));
         }
@@ -100,50 +126,61 @@ impl Form {
         } else {
             Key::Keep
         };
-        let picker = provider.supports_text_generation().then(|| {
-            let picker = model_picker::new(window, cx);
-            subscriptions.push(cx.subscribe_in(
-                &picker,
-                window,
-                |manager, _, event, window, cx| {
-                    let SelectEvent::Confirm(Some(choice)) = event else {
-                        return;
-                    };
-                    let Page::Edit(form) = &mut manager.page else {
-                        return;
-                    };
-                    form.auto_select = false;
-                    match choice {
-                        Choice::Model(_, id) => form
-                            .model
-                            .update(cx, |input, cx| input.set_value(id.clone(), window, cx)),
-                        Choice::Default => form
-                            .model
-                            .update(cx, |input, cx| input.set_value("", window, cx)),
-                        Choice::Manual => {
-                            form.manual = true;
-                            form.model.focus_handle(cx).focus(window, cx);
+        let mut field = |kind: Kind, input| {
+            let picker = kind.supports(provider).then(|| {
+                let picker = model_picker::new(window, cx);
+                subscriptions.push(cx.subscribe_in(
+                    &picker,
+                    window,
+                    move |manager, _, event, window, cx| {
+                        let SelectEvent::Confirm(Some(choice)) = event else {
+                            return;
+                        };
+                        let Page::Edit(form) = &mut manager.page else {
+                            return;
+                        };
+                        if kind == Kind::Text {
+                            form.auto_select = false;
                         }
-                    }
-                    cx.notify();
-                },
-            ));
-            picker
-        });
-        let manual =
-            picker.is_none() || (provider == Provider::OpenAiCompatible && saved.is_none());
+                        let field = form.model_mut(kind);
+                        match choice {
+                            Choice::Model(_, id) => field
+                                .input
+                                .update(cx, |input, cx| input.set_value(id.clone(), window, cx)),
+                            Choice::Default => field
+                                .input
+                                .update(cx, |input, cx| input.set_value("", window, cx)),
+                            Choice::Manual => {
+                                field.manual = true;
+                                field.input.focus_handle(cx).focus(window, cx);
+                            }
+                        }
+                        cx.notify();
+                    },
+                ));
+                picker
+            });
+            let manual =
+                picker.is_none() || (provider == Provider::OpenAiCompatible && saved.is_none());
+            ModelField {
+                input,
+                picker,
+                manual,
+            }
+        };
+        let text = field(Kind::Text, model);
+        let image = field(Kind::Image, image);
         let auto_select = provider.has_local_model_discovery() && saved.is_none();
         let mut form = Self {
             provider,
             original,
             name,
             endpoint,
-            model,
+            text,
+            image,
             key,
-            manual,
             auto_select,
             advanced: false,
-            picker,
             _subscriptions: subscriptions,
             refresh: Refresh::Idle,
         };
@@ -153,6 +190,20 @@ impl Form {
             form.load_models(Load::Cached, window, cx);
         }
         form
+    }
+
+    pub(super) const fn model(&self, kind: Kind) -> &ModelField {
+        match kind {
+            Kind::Text => &self.text,
+            Kind::Image => &self.image,
+        }
+    }
+
+    pub(super) const fn model_mut(&mut self, kind: Kind) -> &mut ModelField {
+        match kind {
+            Kind::Text => &mut self.text,
+            Kind::Image => &mut self.image,
+        }
     }
 
     pub(super) fn can_discover_locally(&self, cx: &App) -> bool {
@@ -184,24 +235,29 @@ impl Form {
     }
 
     fn set_choices(&self, choices: &Choices, window: &mut Window, cx: &mut Context<Manager>) {
-        let Some(picker) = &self.picker else { return };
         if self.auto_select {
             let id = choices.sole_text_model().unwrap_or_default();
-            if self.model.read(cx).value().as_ref() != id {
-                self.model
+            if self.text.input.read(cx).value().as_ref() != id {
+                self.text
+                    .input
                     .update(cx, |input, cx| input.set_value(id.to_owned(), window, cx));
             }
         }
-        let tr = cx.global::<Translations>();
-        let groups = choices.groups(tr.text("editor-ai-no-model"), tr);
-        picker.update(cx, |picker, cx| {
-            picker.set_items(SearchableVec::new(groups), window, cx);
-        });
-        self.select_model(window, cx);
+        for kind in [Kind::Text, Kind::Image] {
+            let Some(picker) = &self.model(kind).picker else {
+                continue;
+            };
+            let tr = cx.global::<Translations>();
+            let groups = choices.groups(kind, tr.text("editor-ai-no-model"), tr);
+            picker.update(cx, |picker, cx| {
+                picker.set_items(SearchableVec::new(groups), window, cx);
+            });
+            self.select_model(kind, window, cx);
+        }
     }
 
     pub(super) fn load_models(&mut self, load: Load, window: &Window, cx: &Context<Manager>) {
-        if self.picker.is_none() {
+        if self.text.picker.is_none() && self.image.picker.is_none() {
             return;
         }
         let Some(token) = self.refresh.start(load) else {
@@ -258,9 +314,10 @@ impl Form {
         }
     }
 
-    pub(super) fn select_model(&self, window: &mut Window, cx: &mut App) {
-        if let Some(picker) = &self.picker {
-            let id = self.model.read(cx).value();
+    pub(super) fn select_model(&self, kind: Kind, window: &mut Window, cx: &mut App) {
+        let field = self.model(kind);
+        if let Some(picker) = &field.picker {
+            let id = field.input.read(cx).value();
             let choice = if id.is_empty() {
                 Choice::Default
             } else {
@@ -286,10 +343,14 @@ impl Form {
                     .and_then(|c| c.endpoint.as_ref())
                     .map_or("", Url::as_str)
             || (!self.auto_select
-                && self.model.read(cx).value().as_ref()
+                && self.text.input.read(cx).value().as_ref()
                     != saved
                         .and_then(|c| c.text_model.as_deref())
                         .unwrap_or_default())
+            || self.image.input.read(cx).value().as_ref()
+                != saved
+                    .and_then(|c| c.image_model.as_deref())
+                    .unwrap_or_default()
             || match &self.key {
                 Key::Keep => false,
                 Key::Remove => true,
@@ -315,8 +376,6 @@ impl Form {
         } else {
             Some(Url::parse(url.trim()).map_err(|_| Error::InvalidEndpoint)?)
         };
-        let model = self.model.read(cx).value().trim().to_owned();
-        let model = (!model.is_empty()).then_some(model);
         let credential = match &self.key {
             Key::Keep => CredentialUpdate::Keep,
             Key::Remove => CredentialUpdate::Remove,
@@ -335,18 +394,14 @@ impl Form {
             }
         };
         if let Some(original) = &self.original {
-            let text_model = if original.text_model == model {
-                TextModelUpdate::Keep
-            } else {
-                model.map_or(TextModelUpdate::Clear, TextModelUpdate::Set)
-            };
             Ok(Operation::Update(
                 original.clone(),
                 UpdateConnection {
                     name,
                     endpoint,
                     credential,
-                    text_model,
+                    text_model: self.text.update(original.text_model.as_deref(), cx),
+                    image_model: self.image.update(original.image_model.as_deref(), cx),
                 },
             ))
         } else {
@@ -354,7 +409,8 @@ impl Form {
                 provider: self.provider,
                 name,
                 endpoint,
-                text_model: model,
+                text_model: self.text.value(cx),
+                image_model: self.image.value(cx),
                 credential: match credential {
                     CredentialUpdate::Replace(key) => Some(key),
                     _ => None,
@@ -421,6 +477,7 @@ mod tests {
             manager.update(cx, |_, cx| {
                 check_new_forms(window, cx);
                 check_saved_key(window, cx);
+                check_image_model(window, cx);
             });
         });
     }
@@ -436,7 +493,7 @@ mod tests {
         let picker = cx.update(|window, cx| {
             manager.update(cx, |manager, cx| {
                 let form = Form::new(provider, None, window, cx);
-                let picker = form.picker.clone().unwrap();
+                let picker = form.text.picker.clone().unwrap();
                 manager.page = Page::Edit(Box::new(form));
                 picker
             })
@@ -451,8 +508,9 @@ mod tests {
                 let Page::Edit(form) = &mut manager.page else {
                     panic!()
                 };
-                assert!(form.manual);
-                form.model
+                assert!(form.text.manual);
+                form.text
+                    .input
                     .update(cx, |input, cx| input.set_value("mine", window, cx));
                 let stale = form.refresh.start(Load::Cached).unwrap();
                 manager.change_key(false, window, cx);
@@ -461,7 +519,7 @@ mod tests {
                 };
                 assert!(stale.is_cancelled());
                 assert!(!form.can_discover_locally(cx));
-                assert_eq!(form.model.read(cx).value(), "mine");
+                assert_eq!(form.text.input.read(cx).value(), "mine");
             });
         });
         cx.update(|window, cx| {
@@ -484,7 +542,7 @@ mod tests {
             let Page::Edit(form) = &manager.read(cx).page else {
                 panic!()
             };
-            assert_eq!(form.model.read(cx).value(), "saved");
+            assert_eq!(form.text.input.read(cx).value(), "saved");
             assert!(!form.dirty(cx));
         });
     }
@@ -492,7 +550,14 @@ mod tests {
     fn check_new_forms(window: &mut Window, cx: &mut Context<Manager>) {
         for provider in Provider::iter() {
             let mut form = Form::new(provider, None, window, cx);
-            assert_eq!(form.picker.is_some(), provider.supports_text_generation());
+            assert_eq!(
+                form.text.picker.is_some(),
+                provider.supports_text_generation()
+            );
+            assert_eq!(
+                form.image.picker.is_some(),
+                provider.supports_image_generation()
+            );
             assert!(matches!(form.operation(window, cx), Err(Error::EmptyName)));
             form.name
                 .update(cx, |input, cx| input.set_value("Work", window, cx));
@@ -519,6 +584,33 @@ mod tests {
         }
     }
 
+    fn check_image_model(window: &mut Window, cx: &mut Context<Manager>) {
+        let account = serde_json::from_value(json!({
+            "provider":"openai", "name":"Work", "text_model":"text", "image_model":"image",
+            "id":"ef06e4c7-f1c7-41e1-8dff-ab648cb080b4",
+            "secret_id":"9d95a2e8-f37f-47ff-9068-984b363cfbb6"
+        }))
+        .unwrap();
+        let mut form = Form::new(Provider::OpenAi, Some(account), window, cx);
+        assert!(!form.dirty(cx));
+        assert_eq!(form.image.input.read(cx).value(), "image");
+        for value in ["new", ""] {
+            form.image
+                .input
+                .update(cx, |input, cx| input.set_value(value, window, cx));
+            assert!(form.dirty(cx));
+            let Operation::Update(_, edit) = form.operation(window, cx).unwrap() else {
+                panic!()
+            };
+            assert!(matches!(edit.text_model, ModelUpdate::Keep));
+            if value.is_empty() {
+                assert!(matches!(edit.image_model, ModelUpdate::Clear));
+            } else {
+                assert!(matches!(edit.image_model,ModelUpdate::Set(id) if id==value));
+            }
+        }
+    }
+
     fn check_saved_key(window: &mut Window, cx: &mut Context<Manager>) {
         let account = serde_json::from_value(json!({
             "provider":"ollama", "name":"Work", "text_model":"example",
@@ -533,7 +625,7 @@ mod tests {
             panic!()
         };
         assert!(matches!(edit.credential, CredentialUpdate::Keep));
-        assert!(matches!(edit.text_model, TextModelUpdate::Keep));
+        assert!(matches!(edit.text_model, ModelUpdate::Keep));
 
         form.key = Key::entry(window, cx);
         let Key::Enter(input) = &form.key else {

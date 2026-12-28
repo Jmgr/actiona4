@@ -31,6 +31,22 @@ assert(memUsage.free >= 0, "free >= 0");
 assert(memUsage.available >= 0, "available >= 0");
 assert(memUsage.used + memUsage.free <= memUsage.total + 1, "used + free <= total");
 
+// An empty path reaches the filesystem check without launching an external viewer.
+for (const openMissing of [
+  () => system.open(""),
+  () => system.open("", undefined),
+  () => system.openPath(""),
+  () => system.openPath("", undefined),
+]) {
+  let failure: unknown;
+  try {
+    openMissing();
+  } catch (error) {
+    failure = error;
+  }
+  assert(failure instanceof Error && !(failure instanceof TypeError), "the opening application is optional");
+}
+
 // Formatting helpers
 const formatted = formatBytes(1048576);
 assert(typeof formatted === "string" && formatted.length > 0, "formatBytes returns non-empty string");

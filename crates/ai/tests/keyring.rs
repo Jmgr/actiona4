@@ -59,6 +59,7 @@ mod tests {
             store
                 .create(CreateConnection {
                     text_model: None,
+                    image_model: None,
                     provider,
                     name: "Work".to_owned(),
                     endpoint: None,

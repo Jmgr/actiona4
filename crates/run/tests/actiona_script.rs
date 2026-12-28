@@ -80,9 +80,130 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
+    async fn open_action_uses_the_default_or_explicit_application() {
+        use std::{env, iter, os::unix::fs::PermissionsExt as _};
+
+        use action_definition::{actions::Open, scriptable::Scriptable};
+
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path();
+        let file = dir.join("preview image.png");
+        fs::write(&file, []).unwrap();
+        let mut script = Script::new();
+        let tree = script.actions_mut();
+        let web = "https://example.com/a%20b?x=1&y=two#section";
+        let mail = "mailto:hello@example.com?subject=Hello%20world";
+        let apps = ["xdg-open", "custom viewer"];
+        for app in apps {
+            let program = dir.join(app);
+            fs::write(
+                &program,
+                r#"#!/bin/sh
+printf '%s\n' "$1" >> "$0.result"
+"#,
+            )
+            .unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let path = env::join_paths(
+            iter::once(dir.to_owned()).chain(env::split_paths(&env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        for action in [
+            Open {
+                path: Scriptable::new_static(file.to_str().unwrap().to_owned()).into(),
+                ..Default::default()
+            },
+            Open {
+                path: Scriptable::new_static(web.to_owned()).into(),
+                ..Default::default()
+            },
+            Open {
+                path: Scriptable::new_script(serde_json::to_string(mail).unwrap()).into(),
+                ..Default::default()
+            },
+            Open {
+                path: Scriptable::new_script(serde_json::to_string(dir).unwrap()).into(),
+                with_app: Scriptable::new_script("'custom viewer'").into(),
+            },
+        ] {
+            tree.append_action_instance(ActionInstance::Open(action.into()), tree.root())
+                .unwrap();
+        }
+        tree.append_action_instance(
+            code(r#"system.open("https://example.org/", "custom viewer");"#),
+            tree.root(),
+        )
+        .unwrap();
+        let script_path = dir.join("open.actiona");
+        save(&script_path, script).await;
+        let output = timeout(
+            WAIT,
+            command()
+                .env("PATH", path)
+                .args(["--no-tray", "--no-stop-hotkey"])
+                .arg(&script_path)
+                .output(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        // Opening is detached. Allow both test viewers to finish recording their arguments.
+        for (app, mut expected) in apps.into_iter().zip([
+            vec![file.to_str().unwrap(), web, mail],
+            vec![dir.to_str().unwrap(), "https://example.org/"],
+        ]) {
+            let record = dir.join(format!("{app}.result"));
+            let output = timeout(WAIT, async {
+                loop {
+                    let contents = fs::read_to_string(&record).unwrap_or_default();
+                    if contents.lines().count() >= expected.len() {
+                        break contents;
+                    }
+                    sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            let mut actual: Vec<_> = output.lines().collect();
+            expected.sort_unstable();
+            actual.sort_unstable();
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn open_action_reports_missing_files() {
+        use action_definition::{actions::Open, scriptable::Scriptable};
+        let directory = tempfile::tempdir().unwrap();
+        let mut script = Script::new();
+        let tree = script.actions_mut();
+        let action = Open {
+            path: Scriptable::new_static("missing.png".to_owned()).into(),
+            ..Default::default()
+        };
+        tree.append_action_instance(ActionInstance::Open(action.into()), tree.root())
+            .unwrap();
+        let path = directory.path().join("missing.actiona");
+        save(&path, script).await;
+        let output = run(directory.path(), &path, false).await;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && stderr.contains("missing.png"),
+            "{stderr}"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
     async fn generation_obeys_the_ai_switch_and_requires_a_model_before_key_access() {
         use action_definition::{
-            actions::{GenerateNumber, GenerateText},
+            actions::{GenerateImage, GenerateJson, GenerateNumber, GenerateText},
             scriptable::Scriptable,
         };
         let home = tempfile::tempdir().unwrap();
@@ -99,7 +220,12 @@ secret_id = "1093abe8-7478-46cd-8307-89b974c84867"
 "#,
         )
         .unwrap();
-        for definition in [&GenerateText::DEFINITION, &GenerateNumber::DEFINITION] {
+        for definition in [
+            &GenerateText::DEFINITION,
+            &GenerateNumber::DEFINITION,
+            &GenerateJson::DEFINITION,
+            &GenerateImage::DEFINITION,
+        ] {
             let path = home.path().join(format!("{}.actiona", definition.id));
             let mut script = Script::new();
             let tree = script.actions_mut();
@@ -194,6 +320,108 @@ secret_id = "1093abe8-7478-46cd-8307-89b974c84867"
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
+    async fn json_action_and_typescript_use_the_same_saved_model_and_validation() {
+        use action_definition::{actions::GenerateJson, scriptable::Scriptable};
+        use serde_json::{Value, json};
+        use wiremock::{
+            Mock, MockServer, ResponseTemplate,
+            matchers::{method, path},
+        };
+
+        let server = MockServer::start().await;
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join("actiona");
+        fs::create_dir(&config).unwrap();
+        fs::write(
+            config.join("ai-connections.toml"),
+            format!(
+                r#"
+[[connections]]
+provider = "ollama"
+name = "Local"
+id = "1093abe8-7478-46cd-8307-89b974c84866"
+endpoint = "{}"
+text_model = "fixture"
+"#,
+                server.uri()
+            ),
+        )
+        .unwrap();
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "model":"fixture","done":true,"done_reason":"stop",
+                "message":{"role":"assistant","content":r#"{"price":42}"#},
+                "prompt_eval_count":10,"eval_count":5
+            })))
+            .expect(3)
+            .mount(&server)
+            .await;
+        let mut script = Script::new();
+        let tree = script.actions_mut();
+        let action = GenerateJson {
+            prompt: Scriptable::new_static("Price").into(),
+            schema: Scriptable::new_script(r#"JSON.stringify({type:"object",required:["price"]})"#)
+                .into(),
+            ..Default::default()
+        };
+        tree.append_action_instance(ActionInstance::GenerateJson(action.into()), tree.root())
+            .unwrap();
+        tree.append_action_instance(code(r#"
+            if (vars.json.price !== 42) throw Error("missing action result");
+            const result = await ai.json("Price", {
+                scope: AiScope.Local, schema: {type:"object", required:["price"]}, nativeSchema:true
+            });
+            if (result.value.price !== 42 || result.usage.totalTokens !== 15) throw Error("invalid TS result");
+            try {
+                await ai.json("Price", { schema: {type:"array"}, nativeSchema:true });
+                throw Error("unchecked native result");
+            } catch (error) {
+                if (!String(error).includes("does not match")) throw error;
+            }
+        "#), tree.root()).unwrap();
+        let file = home.path().join("json.actiona");
+        save(&file, script).await;
+        let output = timeout(
+            WAIT,
+            command()
+                .env("XDG_CONFIG_HOME", home.path())
+                .args(["--no-tray", "--no-stop-hotkey"])
+                .arg(file)
+                .output(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 3);
+        let bodies = requests
+            .iter()
+            .map(|r| r.body_json::<Value>().unwrap())
+            .collect::<Vec<_>>();
+        assert!(
+            bodies
+                .iter()
+                .all(|body| body["model"] == "fixture" && body["stream"] == false)
+        );
+        assert!(bodies[0].get("format").is_none());
+        assert!(
+            bodies[0]["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("required")
+        );
+        assert_eq!(bodies[1]["format"]["required"], json!(["price"]));
+        assert_eq!(bodies[2]["format"]["type"], "array");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
     async fn typescript_ai_checks_disabled_setting_before_loading_connections() {
         let home = tempfile::tempdir().unwrap();
         let config = home.path().join("actiona");
@@ -202,7 +430,7 @@ secret_id = "1093abe8-7478-46cd-8307-89b974c84867"
         fs::write(config.join("ai-connections.toml"), "invalid = [").unwrap();
         let path = home.path().join("disabled.ts");
         fs::write(&path, r#"
-            for (const invoke of [() => ai.text("private prompt"), () => ai.number("private prompt")]) {
+            for (const invoke of [() => ai.text("private prompt"), () => ai.number("private prompt"), () => ai.json("private prompt"), () => ai.image("private prompt")]) {
                 const task = invoke();
                 try {
                     await task;

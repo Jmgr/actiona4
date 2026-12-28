@@ -35,6 +35,7 @@ struct State {
 }
 
 struct Binding {
+    kind: model_picker::Kind,
     target: ConnectionTarget,
     picker: model_picker::Picker,
     input: LineInput,
@@ -47,6 +48,7 @@ pub(super) struct ModelEditor(Rc<Binding>);
 impl ModelEditor {
     pub fn new(
         target: ConnectionTarget,
+        kind: model_picker::Kind,
         input: LineInput,
         window: &mut Window,
         cx: &mut Context<Field>,
@@ -54,6 +56,7 @@ impl ModelEditor {
         let picker = model_picker::new(window, cx);
         let binding = Rc::new(Binding {
             target,
+            kind,
             picker,
             input,
             manual: Cell::new(false),
@@ -154,8 +157,10 @@ impl Binding {
         let current = token.clone();
         let view = Rc::downgrade(self);
         let target = self.target.clone();
+        let kind = self.kind;
         let task = cx.background_spawn(async move {
-            Compat::new(token.run_until_cancelled(Box::pin(Choices::load(&target, load)))).await
+            Compat::new(token.run_until_cancelled(Box::pin(Choices::load(kind, &target, load))))
+                .await
         });
         cx.spawn_in(window, async move |field, cx| {
             let Some(result) = task.await else { return };
@@ -193,7 +198,9 @@ impl Binding {
 
     fn select(&self, value: Option<&Value>, window: &mut Window, cx: &mut App) {
         let state = self.state.borrow();
-        let groups = state.choices.action_groups(cx.global::<Translations>());
+        let groups = state
+            .choices
+            .action_groups(self.kind, cx.global::<Translations>());
         let view_provider = state.choices.server_provider();
         drop(state);
         let choice = value.and_then(|v| {

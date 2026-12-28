@@ -1,8 +1,12 @@
 use crate::{actions::SummaryFormatter, parameters::ParameterSummary};
 
+pub mod generate_image;
+pub mod generate_json;
 pub mod generate_number;
 pub mod generate_text;
 
+pub use generate_image::GenerateImage;
+pub use generate_json::GenerateJson;
 pub use generate_number::GenerateNumber;
 pub use generate_text::GenerateText;
 

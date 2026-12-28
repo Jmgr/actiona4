@@ -23,6 +23,8 @@ mod tests {
         for id in [
             "generate_text",
             "generate_number",
+            "generate_json",
+            "generate_image",
             "and",
             "or",
             "wait",

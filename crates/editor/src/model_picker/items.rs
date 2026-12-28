@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use unit_prefix::NumberPrefix;
 
-use super::Choices;
+use super::{Choices, Kind};
 use crate::translations::Translations;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -50,28 +50,30 @@ impl Item {
         }
     }
 
-    fn model(provider: Provider, model: &ModelSpec, tr: &Translations) -> Self {
+    fn model(kind: Kind, provider: Provider, model: &ModelSpec, tr: &Translations) -> Self {
         let mut facts = vec![provider.display_name().to_owned()];
         let mut lines = vec![model.id.clone()];
         if let Some(description) = &model.details.description {
             lines.push(description.clone());
         }
-        if let Some(context) = model.context_window {
-            let context = compact_tokens(context);
-            facts.push(format!("{context} {}", tr.text("editor-ai-context-short")));
-            lines.push(format!("{context} {}", tr.text("editor-ai-context")));
-        }
-        if let Some(output) = model.max_output_tokens {
-            lines.push(format!(
-                "{} {}",
-                compact_tokens(output),
-                tr.text("editor-ai-output")
-            ));
-        }
-        if let Some(price) = token_pricing(model) {
-            let rates = format!("${} / ${}", price.input, price.output);
-            lines.push(format!("{}  {rates}", tr.text("editor-ai-rates")));
-            facts.push(rates);
+        if kind == Kind::Text {
+            if let Some(context) = model.context_window {
+                let context = compact_tokens(context);
+                facts.push(format!("{context} {}", tr.text("editor-ai-context-short")));
+                lines.push(format!("{context} {}", tr.text("editor-ai-context")));
+            }
+            if let Some(output) = model.max_output_tokens {
+                lines.push(format!(
+                    "{} {}",
+                    compact_tokens(output),
+                    tr.text("editor-ai-output")
+                ));
+            }
+            if let Some(price) = token_pricing(model) {
+                let rates = format!("${} / ${}", price.input, price.output);
+                lines.push(format!("{}  {rates}", tr.text("editor-ai-rates")));
+                facts.push(rates);
+            }
         }
         let title = if is_dated_model(&model.id) {
             &model.id
@@ -127,13 +129,18 @@ impl SearchableListItem for Item {
 }
 
 impl Choices {
-    pub fn action_groups(&self, tr: &Translations) -> Vec<SearchableGroup<Item>> {
-        self.groups(default_label(self.default_id.as_deref(), tr), tr)
+    pub fn action_groups(&self, kind: Kind, tr: &Translations) -> Vec<SearchableGroup<Item>> {
+        self.groups(kind, default_label(self.default_id.as_deref(), tr), tr)
     }
 
-    pub fn groups(&self, label: SharedString, tr: &Translations) -> Vec<SearchableGroup<Item>> {
+    pub fn groups(
+        &self,
+        kind: Kind,
+        label: SharedString,
+        tr: &Translations,
+    ) -> Vec<SearchableGroup<Item>> {
         let Some((provider, models)) = &self.server else {
-            return model_groups(label, self.models(), tr);
+            return model_groups(kind, label, self.models(), tr);
         };
         let mut rows = models
             .iter()
@@ -184,6 +191,7 @@ fn default_label(id: Option<&str>, tr: &Translations) -> SharedString {
 }
 
 fn model_groups<'a>(
+    kind: Kind,
     default_label: SharedString,
     models: impl Iterator<Item = (Provider, &'a ModelSpec)>,
     tr: &Translations,
@@ -192,10 +200,20 @@ fn model_groups<'a>(
     let mut regular = Vec::new();
     let mut snapshots = SearchableGroup::new(tr.text("editor-ai-snapshots"));
     for (provider, model) in models {
-        if model.deprecated || !text_generation_support(model).is_supported() {
+        let supported = match kind {
+            Kind::Text => text_generation_support(model).is_supported(),
+            // Mixed output modalities alone can also describe research agents.
+            Kind::Image => {
+                model.details.kind.as_deref() == Some("image")
+                    || (model.details.kind.is_none()
+                        && model.input.text
+                        && model.details.output.is_some_and(|o| o.image && !o.text))
+            }
+        };
+        if model.deprecated || !kind.supports(provider) || !supported {
             continue;
         }
-        let item = Item::model(provider, model, tr);
+        let item = Item::model(kind, provider, model, tr);
         if is_dated_model(&model.id) {
             snapshots.items.push(item);
         } else {
@@ -203,7 +221,11 @@ fn model_groups<'a>(
         }
     }
     if regular.is_empty() && snapshots.items.is_empty() {
-        main.title = tr.text("editor-ai-empty");
+        main.title = tr.text(if kind == Kind::Image {
+            "editor-ai-empty-images"
+        } else {
+            "editor-ai-empty"
+        });
     }
     regular.sort_by_cached_key(|i| i.title.to_lowercase());
     let mut groups = vec![main.items(regular)];
@@ -219,6 +241,35 @@ fn model_groups<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_suggestions_exclude_text_models_and_token_rates() {
+        let tr = Translations::load(Some("en-US")).unwrap();
+        let catalogue = ai::CloudCatalogue::bundled();
+        for provider in [Provider::OpenAi, Provider::Gemini, Provider::XAi] {
+            let groups = model_groups(
+                Kind::Image,
+                default_label(None, &tr),
+                catalogue.models(provider).map(|spec| (provider, spec)),
+                &tr,
+            );
+            let mut found = false;
+            for item in groups.iter().flat_map(|group| &group.items) {
+                if let Choice::Model(_, id) = &item.value {
+                    let spec = catalogue.models(provider).find(|m| &m.id == id).unwrap();
+                    assert!(
+                        !spec.deprecated
+                            && (spec.details.kind.as_deref() == Some("image")
+                                || spec.details.output.is_some_and(|o| o.image && !o.text))
+                    );
+                    assert_eq!(item.detail, provider.display_name());
+                    assert!(!item.tooltip.contains("context tokens"));
+                    found = true;
+                }
+            }
+            assert!(found, "empty image picker for {provider:?}");
+        }
+    }
 
     #[test]
     fn token_counts_use_compact_decimal_units() {
@@ -251,7 +302,7 @@ mod tests {
         model.pricing = None;
         model.context_window = Some(1_048_576);
         model.max_output_tokens = Some(16_384);
-        let item = Item::model(Provider::OpenAi, &model, &tr);
+        let item = Item::model(Kind::Text, Provider::OpenAi, &model, &tr);
         assert_eq!(
             item.tooltip,
             format!(
@@ -274,6 +325,7 @@ mod tests {
         price.input = 0.0;
         price.output = 0.0;
         let rows = model_groups(
+            Kind::Text,
             default_label(None, &tr),
             [(Provider::OpenAi, &model)].into_iter(),
             &tr,
@@ -283,7 +335,7 @@ mod tests {
         assert!(!item.tooltip.contains("USD"));
 
         model.pricing.as_mut().unwrap().output = 2.5;
-        let item = Item::model(Provider::OpenAi, &model, &tr);
+        let item = Item::model(Kind::Text, Provider::OpenAi, &model, &tr);
         assert!(item.detail.contains("$0 / $2.5"));
         assert!(item.tooltip.contains("$0 / $2.5"));
     }
@@ -322,6 +374,7 @@ mod tests {
             base,
         ];
         let rows = model_groups(
+            Kind::Text,
             default_label(Some("gpt-4o-mini"), &tr),
             models.into_iter().map(|model| (Provider::OpenAi, model)),
             &tr,
@@ -353,6 +406,7 @@ mod tests {
         );
 
         let filtered = model_groups(
+            Kind::Text,
             default_label(Some(&deprecated.id), &tr),
             [&unknown, &deprecated]
                 .into_iter()

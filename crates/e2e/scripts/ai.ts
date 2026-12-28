@@ -1,4 +1,6 @@
 assertEq(typeof ai.text, "function", "ai.text should be registered");
+assertEq(typeof ai.image, "function", "ai.image should be registered");
+assertEq(typeof ai.json, "function", "ai.json should be registered");
 assertEq(typeof ai.number, "function", "ai.number should be registered");
 assertEq(String(AiProvider.OpenAI), "OpenAI", "OpenAI provider spelling");
 assertEq(String(AiProvider.Anthropic), "Anthropic", "Anthropic provider spelling");
@@ -23,6 +25,25 @@ const options: AiOptions = { signal: controller.signal, timeout: "5s" };
 const answer: ProgressTask<AiResult<string>, AiProgress> = ai.text("Cancelled", { ...options, scope: AiScope.Cloud });
 assertEq(typeof answer[Symbol.asyncIterator], "function", "text supports progress iteration");
 await assertRejectsContains(() => answer, "Cancelled", "text respects an aborted signal");
+const imageOptions: AiImageOptions = {
+    ...options,
+    provider: AiProvider.XAI,
+    aspectRatio: AiImageAspectRatio.Portrait,
+    size: "2K",
+    quality: "medium",
+};
+const imageTask: Task<AiResult<Image>> = ai.image("Cancelled", imageOptions);
+assertEq(Symbol.asyncIterator in imageTask, false, "image generation does not stream");
+await assertRejectsContains(() => imageTask, "Cancelled", "image respects an aborted signal");
+const jsonOptions: AiJsonOptions = {
+    ...options,
+    schema: { type: "object", properties: { title: { type: "string" } } },
+    nativeSchema: true,
+};
+const structured: Task<AiResult<Record<string, unknown> | unknown[] | string | number | boolean | null>> =
+    ai.json("Cancelled", jsonOptions);
+assertEq(Symbol.asyncIterator in structured, false, "JSON does not stream");
+await assertRejectsContains(() => structured, "Cancelled", "JSON respects an aborted signal");
 const amount: Task<AiResult<number>> = ai.number("Cancelled", {
     ...options,
     provider: AiProvider.OpenAI,

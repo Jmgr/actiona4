@@ -47,7 +47,10 @@ impl Settings {
         let mut names = HashSet::new();
         for connection in &mut self.connections {
             connection.name = connection.name.trim().to_owned();
-            if let Some(model) = &mut connection.text_model {
+            for model in [&mut connection.text_model, &mut connection.image_model]
+                .into_iter()
+                .flatten()
+            {
                 *model = model.trim().to_owned();
                 if model.is_empty() || model.chars().any(char::is_control) {
                     return Err(Error::InvalidModel);
@@ -198,6 +201,29 @@ impl ConnectionStore {
         target: &ConnectionTarget,
         capability: Capability,
     ) -> Result<&Connection> {
+        self.resolve_matching(target, capability, |_| true)
+    }
+
+    /// Keep discovery-only connections out of automatic image generation.
+    /// An explicit default must never silently switch to another account.
+    pub fn resolve_image(&self, target: &ConnectionTarget) -> Result<&Connection> {
+        let connection = self.resolve_matching(
+            target,
+            Capability::ImageGeneration,
+            Provider::supports_image_generation,
+        )?;
+        if !connection.provider.supports_image_generation() {
+            return Err(Error::UnsupportedImageProvider);
+        }
+        Ok(connection)
+    }
+
+    fn resolve_matching(
+        &self,
+        target: &ConnectionTarget,
+        capability: Capability,
+        eligible: impl Fn(Provider) -> bool,
+    ) -> Result<&Connection> {
         let scope = match target {
             ConnectionTarget::Provider(reference) => {
                 let connection = self.resolve(reference)?;
@@ -215,7 +241,8 @@ impl ConnectionStore {
         // A sole match may be a non-default account when the provider's
         // default points outside the requested scope. Never widen the scope.
         let mut matches = self.list().iter().filter(|connection| {
-            connection.provider.capability(capability).is_supported()
+            eligible(connection.provider)
+                && connection.provider.capability(capability).is_supported()
                 && connection
                     .locality()
                     .is_ok_and(|locality| scope.matches(locality))
@@ -330,6 +357,7 @@ impl ConnectionStore {
             provider: request.provider,
             endpoint: request.endpoint,
             text_model: request.text_model,
+            image_model: request.image_model,
             secret_id: request.credential.as_ref().map(|_| SecretId::new()),
         };
         let mut next = self.settings.clone();
@@ -373,11 +401,16 @@ impl ConnectionStore {
         // Preferences describe a particular server's capabilities. Renames
         // and key rotations preserve them, changing the server clears them.
         let changed = connection.effective_endpoint()? != previous;
-        match request.text_model {
-            crate::TextModelUpdate::Keep if !changed => {}
-            crate::TextModelUpdate::Set(model) => connection.text_model = Some(model),
-            crate::TextModelUpdate::Keep | crate::TextModelUpdate::Clear => {
-                connection.text_model = None;
+        for (model, update) in [
+            (&mut connection.text_model, request.text_model),
+            (&mut connection.image_model, request.image_model),
+        ] {
+            match update {
+                crate::ModelUpdate::Keep if !changed => {}
+                crate::ModelUpdate::Set(id) => *model = Some(id),
+                crate::ModelUpdate::Keep | crate::ModelUpdate::Clear => {
+                    *model = None;
+                }
             }
         }
         if changed {

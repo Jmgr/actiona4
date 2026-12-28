@@ -408,6 +408,7 @@ mod tests {
     impl ParamSpec for TitleParam {
         const KIND: ParameterKind = ParameterKind::Text(TextParameter {
             max_length: Some(5),
+            picker: None,
         });
     }
 

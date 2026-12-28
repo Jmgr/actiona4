@@ -10,6 +10,7 @@ use action_definition::{
 use serde_json::Value;
 
 use super::{ActionRows, HistoryEdit};
+use crate::model_picker::Kind;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Targets {
@@ -34,7 +35,8 @@ pub struct FieldValue {
     pub modified: bool,
     pub disabled: bool,
     pub all_script: bool,
-    /// Only shared model fields can offer suggestions for a specific connection.
+    pub generation_kind: Kind,
+    /// Only fields with a shared target can offer connection-specific suggestions.
     pub model_connection: Option<ai::ConnectionTarget>,
 }
 
@@ -82,6 +84,7 @@ impl FieldValue {
                 modified: false,
                 disabled: false,
                 all_script: parameter.scriptable,
+                generation_kind: Kind::Text,
                 model_connection: None,
             })
             .collect();
@@ -92,6 +95,8 @@ impl FieldValue {
         let disabled = action.disabled_parameters();
         let model_connection = match action {
             ActionInstance::GenerateText(text) => Some(text.connection.value()),
+            ActionInstance::GenerateImage(image) => Some(image.connection.value()),
+            ActionInstance::GenerateJson(json) => Some(json.connection.value()),
             ActionInstance::GenerateNumber(number) => Some(number.connection.value()),
             _ => None,
         };
@@ -99,8 +104,12 @@ impl FieldValue {
         let values = serde_json::to_value(action).ok()?;
         for field in fields {
             let key = field.parameter.id;
+            if matches!(action, ActionInstance::GenerateImage(_)) {
+                field.generation_kind = Kind::Image;
+            }
             if let Some(target) = model_connection
-                && key == "model"
+                && (key == "model"
+                    || (field.generation_kind == Kind::Image && matches!(key, "size" | "quality")))
             {
                 if first {
                     field.model_connection = Some(target.clone());
@@ -315,7 +324,8 @@ impl ActionRows {
 #[cfg(test)]
 mod tests {
     use action_definition::actions::{
-        Click, ForEach, GenerateNumber, GenerateText, RandomBranch, Switch, Wait,
+        Click, ForEach, GenerateImage, GenerateJson, GenerateNumber, GenerateText, RandomBranch,
+        Switch, Wait,
     };
     use serde_json::json;
 
@@ -363,11 +373,101 @@ mod tests {
     }
 
     #[test]
-    fn generate_number_uses_the_same_model_picker_for_wait_inputs() {
-        let action = ActionInstance::GenerateNumber(GenerateNumber::default().into());
-        let fields = FieldValue::for_input(&action);
-        let model = fields.iter().find(|f| f.parameter.id == "model").unwrap();
-        assert_eq!(json!(model.model_connection), json!({"connection":"any"}));
+    fn generation_actions_use_the_same_model_picker_for_wait_inputs() {
+        for action in [
+            ActionInstance::GenerateNumber(GenerateNumber::default().into()),
+            ActionInstance::GenerateJson(GenerateJson::default().into()),
+            ActionInstance::GenerateImage(GenerateImage::default().into()),
+        ] {
+            let fields = FieldValue::for_input(&action);
+            let model = fields.iter().find(|f| f.parameter.id == "model").unwrap();
+            assert_eq!(
+                model.generation_kind == Kind::Image,
+                matches!(action, ActionInstance::GenerateImage(_))
+            );
+            assert_eq!(json!(model.model_connection), json!({"connection":"any"}));
+        }
+    }
+
+    #[test]
+    fn image_controls_follow_provider_and_explicit_size() {
+        let mut tree = ActionTree::default();
+        let id = tree
+            .append_new_action(&GenerateImage::DEFINITION, tree.root())
+            .unwrap();
+        let mut rows = ActionRows::new(tree, &[]);
+        rows.selected = HashSet::from([id]);
+        let targets = rows.parameters().unwrap().targets;
+        let field = |rows: &ActionRows, name: &str| {
+            rows.parameters()
+                .unwrap()
+                .fields
+                .into_iter()
+                .find(|f| f.parameter.id == name)
+                .unwrap()
+        };
+        let openai = json!({"provider":"openai","connection":{"named":"Work"}});
+        rows.edit_parameter(&targets, "connection", &openai, None)
+            .unwrap();
+        assert_eq!(json!(field(&rows, "size").model_connection), openai);
+        assert!(!field(&rows, "aspect_ratio").disabled);
+        rows.edit_parameter(
+            &targets,
+            "size",
+            &json!({"mode":"static","value":"1536x1024"}),
+            None,
+        )
+        .unwrap();
+        assert!(field(&rows, "aspect_ratio").disabled);
+        assert!(!field(&rows, "quality").disabled);
+        let gemini = json!({"provider":"gemini","connection":{"named":"Work"}});
+        rows.edit_parameter(&targets, "connection", &gemini, None)
+            .unwrap();
+        assert_eq!(json!(field(&rows, "quality").model_connection), gemini);
+        assert!(field(&rows, "quality").disabled);
+        assert!(!field(&rows, "aspect_ratio").disabled);
+    }
+
+    #[test]
+    fn native_output_requires_a_schema_and_can_be_turned_off_after_clearing_it() {
+        let mut tree = ActionTree::default();
+        let id = tree
+            .append_new_action(&GenerateJson::DEFINITION, tree.root())
+            .unwrap();
+        let mut rows = ActionRows::new(tree, &[]);
+        rows.selected = HashSet::from([id]);
+        let disabled = |rows: &ActionRows| {
+            rows.parameters()
+                .unwrap()
+                .fields
+                .into_iter()
+                .find(|f| f.parameter.id == "native_schema")
+                .unwrap()
+                .disabled
+        };
+        let targets = rows.parameters().unwrap().targets;
+        assert!(disabled(&rows));
+        let schema = json!({"mode":"static","value":"{}"});
+        rows.edit_parameter(&targets, "schema", &schema, None)
+            .unwrap();
+        assert!(!disabled(&rows));
+        rows.edit_parameter(&targets, "native_schema", &json!(true), None)
+            .unwrap();
+        let empty = json!({"mode":"static","value":null});
+        rows.edit_parameter(&targets, "schema", &empty, None)
+            .unwrap();
+        assert!(!disabled(&rows));
+        rows.edit_parameter(&targets, "native_schema", &json!(false), None)
+            .unwrap();
+        assert!(disabled(&rows));
+        rows.edit_parameter(
+            &targets,
+            "schema",
+            &json!({"mode":"script","source":"vars.schema"}),
+            None,
+        )
+        .unwrap();
+        assert!(!disabled(&rows));
     }
 
     #[test]

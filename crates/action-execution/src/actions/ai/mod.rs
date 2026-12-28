@@ -7,6 +7,8 @@ use rquickjs::IntoJs;
 
 use crate::{ExecutionContext, ResolveParam, RunError, RunErrorKind, waitable::WaitOutput};
 
+mod generate_image;
+mod generate_json;
 mod generate_number;
 mod generate_text;
 #[cfg(test)]
@@ -73,11 +75,12 @@ async fn resolve_request(
     temperature: &impl ResolveParam<Option<f64>>,
     max_output_tokens: &impl ResolveParam<Option<u32>>,
 ) -> Result<TextGenerationRequest, RunError> {
-    Ok(TextGenerationRequest {
-        model: model.resolve(context).await?.unwrap_or_default(),
-        prompt: prompt.resolve(context).await?,
-        system_instructions: system_instructions.resolve(context).await?,
-        temperature: temperature.resolve(context).await?,
-        max_output_tokens: max_output_tokens.resolve(context).await?,
-    })
+    let mut request = TextGenerationRequest::new(
+        model.resolve(context).await?.unwrap_or_default(),
+        prompt.resolve(context).await?,
+    );
+    request.system_instructions = system_instructions.resolve(context).await?;
+    request.temperature = temperature.resolve(context).await?;
+    request.max_output_tokens = max_output_tokens.resolve(context).await?;
+    Ok(request)
 }

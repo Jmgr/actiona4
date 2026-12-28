@@ -14,4 +14,11 @@ impl ParameterSummary for String {
 #[parameter(storage = String)]
 pub struct TextParameter {
     pub max_length: Option<u64>,
+    pub picker: Option<PathPicker>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum PathPicker {
+    File,
+    FileOrFolder,
 }

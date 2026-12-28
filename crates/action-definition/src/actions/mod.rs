@@ -362,6 +362,7 @@ pub enum ActionInstance {
 
     // System
     Code(WithCommon<Code>),
+    Open(WithCommon<Open>),
 
     // Window
     MessageBox(WithCommon<MessageBox>),
@@ -369,6 +370,8 @@ pub enum ActionInstance {
     // AI
     GenerateText(WithCommon<GenerateText>),
     GenerateNumber(WithCommon<GenerateNumber>),
+    GenerateJson(WithCommon<GenerateJson>),
+    GenerateImage(WithCommon<GenerateImage>),
 }
 
 static_dispatch::implementation!(WithDefinition for ActionInstance);

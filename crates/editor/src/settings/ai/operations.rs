@@ -14,7 +14,7 @@ pub(super) enum Operation {
     Update(Connection, UpdateConnection),
     Delete(Connection, Option<ConnectionId>),
     Default(ConnectionId),
-    Automatic(ConnectionScope, Option<ConnectionId>),
+    Automatic(ConnectionScope, Capability, Option<ConnectionId>),
 }
 
 impl Operation {
@@ -36,10 +36,8 @@ impl Operation {
                 store.set_default(id).await?;
                 Ok(Destination::Account(id))
             }
-            Self::Automatic(scope, id) => {
-                store
-                    .set_capability_default(scope, Capability::TextGeneration, id)
-                    .await?;
+            Self::Automatic(scope, capability, id) => {
+                store.set_capability_default(scope, capability, id).await?;
                 Ok(Destination::Defaults)
             }
         }

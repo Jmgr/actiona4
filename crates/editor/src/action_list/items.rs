@@ -90,7 +90,12 @@ mod tests {
     #[test]
     fn disabled_ai_is_hidden_even_when_searched_by_id() {
         let translations = Translations::load(Some("en-US")).unwrap();
-        for id in ["generate_text", "generate_number"] {
+        for id in [
+            "generate_text",
+            "generate_number",
+            "generate_json",
+            "generate_image",
+        ] {
             assert!(action_items(Some(id), &translations, false).is_empty());
             assert_eq!(action_items(Some(id), &translations, true).len(), 1);
         }

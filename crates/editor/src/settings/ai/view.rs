@@ -20,7 +20,10 @@ use super::{
     form::{Form, Key},
     operations::Operation,
 };
-use crate::{model_picker, translations::Translations};
+use crate::{
+    model_picker::{self, Kind},
+    translations::Translations,
+};
 
 fn hint(text: SharedString, cx: &App) -> Div {
     div()
@@ -227,13 +230,26 @@ impl Manager {
         )
     }
 
-    fn model(&self, form: &Form, cx: &Context<Self>) -> Div {
+    fn model(&self, form: &Form, kind: Kind, cx: &Context<Self>) -> Div {
         let tr = cx.global::<Translations>();
-        let label = tr.text("editor-ai-text-model");
-        let value = form.model.read(cx).value();
+        let field = form.model(kind);
+        let (key, refresh_id, browse_id) = match kind {
+            Kind::Text => (
+                "editor-ai-text-model",
+                "ai-refresh-models",
+                "ai-browse-models",
+            ),
+            Kind::Image => (
+                "editor-ai-image-model",
+                "ai-refresh-image-models",
+                "ai-browse-image-models",
+            ),
+        };
+        let label = tr.text(key);
+        let value = field.input.read(cx).value();
         let mut controls = div().h_flex().gap_1();
-        if let Some(picker) = &form.picker
-            && !form.manual
+        if let Some(picker) = &field.picker
+            && !field.manual
         {
             let placeholder = if value.is_empty() {
                 tr.text("editor-ai-no-model")
@@ -250,7 +266,7 @@ impl Manager {
             controls = controls
                 .child(div().flex_1().min_w_0().child(select))
                 .child(
-                    Button::new("ai-refresh-models")
+                    Button::new(refresh_id)
                         .small()
                         .ghost()
                         .label(icon)
@@ -283,24 +299,24 @@ impl Manager {
             controls = controls
                 .child(
                     div().flex_1().min_w_0().child(
-                        Input::new(&form.model)
+                        Input::new(&field.input)
                             .aria_label(label.clone())
                             .disabled(self.busy()),
                     ),
                 )
-                .when(form.picker.is_some(), |line| {
+                .when(field.picker.is_some(), |line| {
                     line.child(
-                        Button::new("ai-browse-models")
+                        Button::new(browse_id)
                             .ghost()
                             .small()
                             .label("▾")
                             .tooltip(tr.text("editor-ai-browse"))
                             .accessibility_label(tr.text("editor-ai-browse"))
                             .disabled(self.busy())
-                            .on_click(cx.listener(|view, _, window, cx| {
+                            .on_click(cx.listener(move |view, _, window, cx| {
                                 if let Page::Edit(form) = &mut view.page {
-                                    form.manual = false;
-                                    form.select_model(window, cx);
+                                    form.model_mut(kind).manual = false;
+                                    form.select_model(kind, window, cx);
                                     cx.notify();
                                 }
                             })),
@@ -333,7 +349,7 @@ impl Manager {
                     .disabled(self.busy()),
             ));
         if provider.has_local_model_discovery() {
-            body = body.child(self.model(form, cx)).child(
+            body = body.child(self.model(form, Kind::Text, cx)).child(
                 Button::new("ai-advanced")
                     .small()
                     .ghost()
@@ -389,7 +405,10 @@ impl Manager {
             body = body.child(self.credentials(form, cx));
         }
         if provider.supports_text_generation() && !provider.has_local_model_discovery() {
-            body = body.child(self.model(form, cx));
+            body = body.child(self.model(form, Kind::Text, cx));
+        }
+        if provider.supports_image_generation() {
+            body = body.child(self.model(form, Kind::Image, cx));
         }
         let mut buttons = div().h_flex().gap_2().justify_end();
         if let Some(c) = &form.original {

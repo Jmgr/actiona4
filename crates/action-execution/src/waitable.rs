@@ -137,6 +137,8 @@ impl Waitable for ActionInstance {
             Self::And(action) => Box::pin(action.prepare(context)).await,
             Self::Or(action) => Box::pin(action.prepare(context)).await,
             Self::GenerateText(action) => action.prepare(context).await,
+            Self::GenerateImage(action) => action.prepare(context).await,
+            Self::GenerateJson(action) => action.prepare(context).await,
             Self::GenerateNumber(action) => action.prepare(context).await,
             Self::Wait(action) => action.prepare(context).await,
             Self::WaitUntil(action) => action.prepare(context).await,

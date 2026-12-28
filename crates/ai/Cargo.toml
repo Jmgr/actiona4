@@ -19,6 +19,7 @@ config = { path = "../config" }
 secrets = { path = "../secrets" }
 
 futures-util.workspace = true
+jsonschema.workspace = true
 reqwest = { workspace = true, features = ["json", "native-tls"] }
 rig-core.workspace = true
 rig-reqwest.workspace = true

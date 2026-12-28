@@ -2,8 +2,8 @@ use std::{future::pending, time::Duration};
 
 use action_definition::{
     actions::{
-        ActionInstance, And, GenerateNumber, GenerateText, MessageBox, Or,
-        WithCommonParameters as _,
+        ActionInstance, And, GenerateImage, GenerateJson, GenerateNumber, GenerateText, MessageBox,
+        Or, WithCommonParameters as _,
     },
     parameters::variable::Variable,
     post_run::PostRun,
@@ -36,6 +36,13 @@ async fn reply(request: TextGenerationRequest) -> ai::Result<ai::Generation<Stri
 }
 
 async fn answer(request: TextGenerationRequest) -> ai::Result<String> {
+    if request.model == "json-model" {
+        assert!(request.system_instructions.unwrap().contains("JSON value"));
+        if request.prompt == "pending" {
+            return pending().await;
+        }
+        return Ok(request.prompt);
+    }
     if request.model == "numeric-model" {
         assert!(
             request
@@ -92,6 +99,34 @@ fn number(expression: &str) -> ActionInstance {
     )
 }
 
+fn image(prompt: &str, result: &str) -> ActionInstance {
+    ActionInstance::GenerateImage(
+        GenerateImage {
+            prompt: Scriptable::new_static(prompt.to_owned()).into(),
+            aspect_ratio: Scriptable::new_script("AiImageAspectRatio.Portrait").into(),
+            size: Scriptable::new_script("'1024x1536'").into(),
+            quality: Scriptable::new_static(Some("high".to_owned())).into(),
+            result: Variable::new(result).into(),
+            metadata: Variable::new(format!("{result}Info")).into(),
+            ..Default::default()
+        }
+        .into(),
+    )
+}
+
+fn json(prompt: &str, schema: Option<&str>) -> ActionInstance {
+    ActionInstance::GenerateJson(
+        GenerateJson {
+            model: Scriptable::new_static(Some("json-model".to_owned())).into(),
+            prompt: Scriptable::new_static(prompt.to_owned()).into(),
+            schema: Scriptable::new_static(schema.map(str::to_owned)).into(),
+            metadata: Variable::new("jsonInfo").into(),
+            ..Default::default()
+        }
+        .into(),
+    )
+}
+
 fn either(inputs: Vec<ActionInstance>) -> ActionInstance {
     ActionInstance::Or(
         Or {
@@ -110,6 +145,57 @@ fn both(inputs: Vec<ActionInstance>) -> ActionInstance {
     )
 }
 
+async fn image_reply(request: ai::ImageGenerationRequest) -> ai::Result<ai::Generation<Vec<u8>>> {
+    assert_eq!(request.aspect_ratio, ai::ImageAspectRatio::Portrait);
+    assert_eq!(request.size.as_deref(), Some("1024x1536"));
+    assert_eq!(request.quality.as_deref(), Some("high"));
+    let value = match request.prompt.as_str() {
+        "pending" => return pending().await,
+        "invalid" => vec![],
+        _ => include_bytes!("../../../../core/test-data/fill_color_green.png").to_vec(),
+    };
+    Ok(ai::Generation {
+        value,
+        metadata: ai::GenerationMetadata {
+            provider: ai::Provider::OpenAi,
+            model: request.prompt,
+            response_model: None,
+            response_id: None,
+            duration: Duration::ZERO,
+            usage: ai::Usage::default(),
+        },
+    })
+}
+
+async fn image_waits(context: &mut ExecutionContext) {
+    let engine = context.script_engine.clone();
+
+    either(vec![image("pending", "loser"), image("winner", "image")])
+        .run(context)
+        .await
+        .unwrap();
+    assert!(engine.eval_async::<bool>("vars.image instanceof Image && vars.image.width === 495 && vars.imageInfo.model === 'winner' && vars.loser === undefined").await.unwrap());
+    assert!(image("invalid", "image").run(context).await.is_err());
+    assert!(
+        both(vec![image("new", "image"), image("invalid", "other")])
+            .run(context)
+            .await
+            .is_err()
+    );
+    let mut slow = image("pending", "image");
+    slow.set_timeout(Some(Duration::from_millis(5).into()));
+    assert!(matches!(
+        both(vec![slow]).run(context).await.unwrap_err().kind,
+        RunErrorKind::InputTimeout
+    ));
+    assert!(
+        engine
+            .eval_async::<bool>("vars.image instanceof Image && vars.imageInfo.model === 'winner'")
+            .await
+            .unwrap()
+    );
+}
+
 #[tokio::test]
 async fn only_successful_wait_groups_publish_their_answers() {
     Runtime::run(
@@ -117,8 +203,22 @@ async fn only_successful_wait_groups_publish_their_answers() {
         move |runtime, engine| async move {
             let token = CancellationToken::new();
             let mut context = ExecutionContext::new(token.clone(), runtime, engine.clone());
+            ai::MOCK_IMAGE_GENERATION.scope(|_, request| Box::pin(image_reply(request)), image_waits(&mut context)).await;
             ai::MOCK_GENERATION
                 .scope(|_, request, progress| { assert!(progress.is_none()); Box::pin(reply(request)) }, async {
+                    json("null", None).run(&mut context).await.unwrap();
+                    assert!(engine.eval_async::<bool>("vars.json === null && vars.jsonInfo.usage.totalTokens === 12").await.unwrap());
+                    let products = json(r#"[{"price":2.5,"__proto__":42}]"#, Some(r#"{"type":"array"}"#));
+                    either(vec![json("pending", None), products]).run(&mut context).await.unwrap();
+                    for (invalid, schema) in [("invalid", None), ("true", Some(r#"{"type":"array"}"#)), ("42", Some("{"))] {
+                        assert!(json(invalid, schema).run(&mut context).await.is_err());
+                    }
+                    let failed = both(vec![json("false", None), text("other", "'error'")]);
+                    assert!(failed.run(&mut context).await.is_err());
+                    let mut slow_json = json("pending", None);
+                    slow_json.set_timeout(Some(Duration::from_millis(2).into()));
+                    assert!(matches!(both(vec![slow_json]).run(&mut context).await.unwrap_err().kind, RunErrorKind::InputTimeout));
+                    assert!(engine.eval_async::<bool>("Array.isArray(vars.json) && vars.json[0].price === 2.5 && vars.json[0].__proto__ === 42").await.unwrap());
                     context.set_variable("task", "hello").await.unwrap();
                     text_with_metadata("answer", "vars.task", "info").run(&mut context).await.unwrap();
                     assert_eq!(

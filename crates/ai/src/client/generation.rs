@@ -15,6 +15,7 @@ use rig_core::{
             wire::{Chat, OpenAIConfig, Route},
         },
     },
+    schemars,
 };
 use rig_reqwest::ReqwestClient;
 use serde_json::Value;
@@ -37,6 +38,23 @@ pub struct TextGenerationRequest {
     pub temperature: Option<f64>,
     /// Omit for provider defaults. Claude requires a value and receives 4,096 when unset.
     pub max_output_tokens: Option<u32>,
+    pub(crate) output_schema: Option<schemars::Schema>,
+}
+
+pub(super) fn validate_prompt(provider: Provider, model: &str, prompt: &str) -> Result<()> {
+    // Gemini embeds the model ID in a single URL path segment.
+    if model.trim().is_empty()
+        || (provider == Provider::Gemini
+            && !model
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b)))
+    {
+        return Err(Error::InvalidModel);
+    }
+    if prompt.trim().is_empty() {
+        return Err(Error::EmptyPrompt);
+    }
+    Ok(())
 }
 
 impl TextGenerationRequest {
@@ -47,23 +65,29 @@ impl TextGenerationRequest {
             system_instructions: None,
             temperature: None,
             max_output_tokens: None,
+            output_schema: None,
         }
     }
 
+    pub(crate) fn append_instructions(&mut self, suffix: &str) {
+        let instructions = self.system_instructions.get_or_insert_default();
+        if !instructions.is_empty() {
+            instructions.push_str("\n\n");
+        }
+        instructions.push_str(suffix);
+    }
+
     fn validate(&self, provider: Provider) -> Result<()> {
-        // Gemini embeds the model ID in a single URL path segment.
-        if self.model.trim().is_empty()
-            || (provider == Provider::Gemini
-                && !self
-                    .model
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b)))
+        // Rig ignores output_schema for incompatible Chat dialects.
+        if self.output_schema.is_some()
+            && provider.dialect().is_some_and(|dialect| {
+                dialect.quirks.completion_route == Route::Chat
+                    && !dialect.quirks.supports_response_format
+            })
         {
-            return Err(Error::InvalidModel);
+            return Err(Error::NativeSchemaUnsupported);
         }
-        if self.prompt.trim().is_empty() {
-            return Err(Error::EmptyPrompt);
-        }
+        validate_prompt(provider, &self.model, &self.prompt)?;
         if self.temperature.is_some_and(|t| !t.is_finite() || t < 0.0) {
             return Err(Error::InvalidTemperature);
         }
@@ -78,6 +102,7 @@ impl TextGenerationRequest {
             .max_output_tokens
             .or_else(|| (provider == Provider::Anthropic).then_some(4096));
         let mut request = CompletionRequest::new(self.prompt.as_str())
+            .output_schema(self.output_schema.clone())
             .temperature(self.temperature)
             .max_tokens(tokens.map(u64::from));
         if let Some(instructions) = &self.system_instructions
@@ -253,7 +278,7 @@ impl Session<'_> {
 }
 
 // Only forward classifications. Rig errors may contain the request URL, headers or body.
-fn generation_error(error: &ProviderError) -> Error {
+pub(super) fn generation_error(error: &ProviderError) -> Error {
     if let Some(status) = error.provider_response_status()
         && !status.is_success()
     {

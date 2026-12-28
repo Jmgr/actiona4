@@ -10,6 +10,7 @@ use crate::{Capability::*, CapabilitySupport::*, Client, Url};
 
 mod discovery;
 mod generation;
+mod image;
 mod streaming;
 
 fn response(body: serde_json::Value) -> ResponseTemplate {
@@ -108,6 +109,7 @@ impl Fixture {
 fn create(provider: Provider, name: &str) -> CreateConnection {
     CreateConnection {
         text_model: None,
+        image_model: None,
         name: name.to_owned(),
         provider,
         endpoint: None,
@@ -121,7 +123,8 @@ fn key(value: &str) -> Secret {
 
 fn update(name: &str, credential: CredentialUpdate) -> UpdateConnection {
     UpdateConnection {
-        text_model: crate::TextModelUpdate::Keep,
+        text_model: crate::ModelUpdate::Keep,
+        image_model: crate::ModelUpdate::Keep,
         name: name.to_owned(),
         endpoint: None,
         credential,
@@ -169,7 +172,7 @@ fn providers_and_portable_references() {
         (
             Provider::XAi,
             "xai",
-            [Supported, Unknown, Unknown, Unknown, Unknown, Unknown],
+            [Supported, Supported, Unknown, Unknown, Unknown, Unknown],
         ),
         (
             Provider::Mistral,
@@ -741,6 +744,7 @@ fn locality_uses_the_configured_endpoint() {
     ] {
         let connection = Connection {
             text_model: None,
+            image_model: None,
             id: ConnectionId(Uuid::new_v4()),
             provider: Provider::OpenAiCompatible,
             name: "Compatible".to_owned(),

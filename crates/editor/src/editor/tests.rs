@@ -1,6 +1,9 @@
 use std::{fs, path::Path};
 
-use action_definition::{actions::ActionCategory, tree::ActionTree};
+use action_definition::{
+    actions::{ActionCategory, ActionDefinition},
+    tree::ActionTree,
+};
 use async_compat::Compat;
 use config::Store;
 use file_format::Script;
@@ -1362,6 +1365,8 @@ fn settings_disable_ai_round_trips_without_editing_the_script(cx: &TestAppContex
             assert_eq!(window.try_find("models-refresh").is_some(), enabled);
             assert_eq!(window.try_find("generate_text").is_some(), enabled);
             assert_eq!(window.try_find("generate_number").is_some(), enabled);
+            assert_eq!(window.try_find("generate_json").is_some(), enabled);
+            assert_eq!(window.try_find("generate_image").is_some(), enabled);
             assert_eq!(editor.read(cx).script_panel.read(cx).revision(cx), 0);
         });
     }
@@ -1434,12 +1439,57 @@ fn generate_text_model_selects_provider_and_model_in_one_edit_without_an_account
     cx: &TestAppContext,
 ) {
     use action_definition::actions::GenerateText;
+    check_generation_model_selection(cx, &GenerateText::DEFINITION);
+}
+
+#[gpui_kit::test]
+fn open_action_can_pick_a_file_or_folder_and_keeps_the_path_on_cancel(cx: &TestAppContext) {
+    use action_definition::actions::Open;
     let dir = tempdir().unwrap();
     let mut script = Script::new();
     let tree = script.actions_mut();
     let id = tree
-        .append_new_action(&GenerateText::DEFINITION, tree.root())
+        .append_new_action(&Open::DEFINITION, tree.root())
         .unwrap();
+    let (editor, mut cx) = fixture(cx, dir.path(), script);
+    cx.update(|window, cx| window.click(("script-row", 0_usize), cx));
+    cx.run_until_parked();
+    for (button, folder, selection) in [
+        ("pick-file", false, Some(dir.path().join("my image.png"))),
+        ("pick-folder", true, Some(dir.path().to_owned())),
+        ("pick-file", false, None),
+    ] {
+        cx.update(|window, cx| window.within("path").click(button, cx));
+        cx.run_until_parked();
+        cx.cx.simulate_path_prompt_response(|options| {
+            assert_eq!(options.directories, folder);
+            assert_eq!(options.files, !folder);
+            assert!(!options.multiple);
+            selection.clone().map(|path| vec![path])
+        });
+        cx.run_until_parked();
+        cx.cx.read(|cx| {
+            let tree = editor.read(cx).script_panel.read(cx).snapshot(cx);
+            let path = tree.action_parameter(id, "path").unwrap();
+            assert_eq!(
+                path["value"],
+                selection.as_deref().unwrap_or(dir.path()).to_str().unwrap()
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn image_model_selects_provider_and_model_in_one_edit_without_an_account(cx: &TestAppContext) {
+    use action_definition::actions::GenerateImage;
+    check_generation_model_selection(cx, &GenerateImage::DEFINITION);
+}
+
+fn check_generation_model_selection(cx: &TestAppContext, definition: &'static ActionDefinition) {
+    let dir = tempdir().unwrap();
+    let mut script = Script::new();
+    let tree = script.actions_mut();
+    let id = tree.append_new_action(definition, tree.root()).unwrap();
     let (editor, mut cx) = fixture(cx, dir.path(), script);
     cx.update(|window, cx| window.click(("script-row", 0_usize), cx));
     cx.run_until_parked();

@@ -23,11 +23,13 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Field, editor::ParameterEditor};
 use crate::{
+    model_picker::Kind,
     settings::{ai as manager, ai_enabled},
     translations::Translations,
 };
 
 fn items(
+    kind: Kind,
     accounts: &[Connection],
     selection: Option<&ConnectionTarget>,
     tr: &Translations,
@@ -47,9 +49,19 @@ fn items(
             connection: ConnectionScope::Local,
         },
     ];
+    if kind == Kind::Image {
+        targets.retain(|t| {
+            !matches!(
+                t,
+                ConnectionTarget::Automatic {
+                    connection: ConnectionScope::Local
+                }
+            )
+        });
+    }
     targets.extend(
         Provider::iter()
-            .filter(|p| p.supports_text_generation())
+            .filter(|p| kind.supports(*p))
             .map(|provider| {
                 ConnectionTarget::Provider(ConnectionRef {
                     provider,
@@ -103,17 +115,19 @@ impl SearchableListItem for Item {
 pub(super) struct ConnectionEditor(Rc<Binding>);
 
 struct Binding {
+    kind: Kind,
     picker: Entity<SelectState<SearchableVec<Item>>>,
     accounts: RefCell<Vec<Connection>>,
     loading: RefCell<CancellationToken>,
 }
 
 impl ConnectionEditor {
-    pub fn new(window: &mut Window, cx: &mut Context<Field>) -> Self {
+    pub fn new(kind: Kind, window: &mut Window, cx: &mut Context<Field>) -> Self {
         let picker = cx.new(|cx| {
             SelectState::new(SearchableVec::<Item>::new(vec![]), None, window, cx).searchable(true)
         });
         let editor = Rc::new(Binding {
+            kind,
             picker,
             accounts: RefCell::default(),
             loading: RefCell::default(),
@@ -175,7 +189,7 @@ impl Binding {
             *view.accounts.borrow_mut() = store
                 .list()
                 .iter()
-                .filter(|c| c.provider.supports_text_generation())
+                .filter(|c| view.kind.supports(c.provider))
                 .cloned()
                 .collect();
             let _ = field.update_in(cx, |field, window, cx| {
@@ -187,6 +201,7 @@ impl Binding {
     fn reset(&self, value: Option<&Value>, window: &mut Window, cx: &mut App) {
         let target = value.and_then(|v| serde_json::from_value::<ConnectionTarget>(v.clone()).ok());
         let items = items(
+            self.kind,
             &self.accounts.borrow(),
             target.as_ref(),
             cx.global::<Translations>(),
@@ -237,13 +252,39 @@ impl ParameterEditor for ConnectionEditor {
 mod tests {
     use super::*;
     #[test]
+    fn image_connections_exclude_local_and_discovery_only_providers() {
+        let tr = Translations::load(Some("en-US")).unwrap();
+        let options = items(Kind::Image, &[], None, &tr);
+        let providers = options
+            .iter()
+            .filter_map(|row| match &row.value {
+                Some(ConnectionTarget::Provider(account)) => Some(account.provider),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            providers,
+            [Provider::OpenAi, Provider::Gemini, Provider::XAi]
+        );
+        let local = ConnectionTarget::Automatic {
+            connection: ConnectionScope::Local,
+        };
+        assert!(!options.iter().any(|row| row.value.as_ref() == Some(&local)));
+        assert!(
+            items(Kind::Image, &[], Some(&local), &tr)
+                .iter()
+                .any(|row| row.value.as_ref() == Some(&local))
+        );
+    }
+
+    #[test]
     fn selector_retains_missing_accounts_and_offers_text_providers() {
         let tr = Translations::load(Some("en-US")).unwrap();
         let target = ConnectionTarget::Provider(ConnectionRef {
             provider: Provider::OpenAi,
             selection: ConnectionSelection::Named("Work".into()),
         });
-        let choices = items(&[], Some(&target), &tr);
+        let choices = items(Kind::Text, &[], Some(&target), &tr);
         assert!(choices.iter().any(|i| i.value.as_ref() == Some(&target)));
         assert!(
             choices

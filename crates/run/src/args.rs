@@ -321,9 +321,12 @@ pub enum AiConnectionCommands {
         /// Server URL for configurable providers
         #[arg(long)]
         endpoint: Option<String>,
-        /// Default model ID for Generate text and Generate number
+        /// Default model ID for Generate text, Generate number and Generate JSON
         #[arg(long)]
         text_model: Option<String>,
+        /// Default model ID for Generate Image
+        #[arg(long)]
+        image_model: Option<String>,
         #[command(flatten)]
         key: AiKeyArgs,
     },
@@ -341,12 +344,18 @@ pub enum AiConnectionCommands {
         /// Restore the provider's default endpoint
         #[arg(long)]
         reset_endpoint: bool,
-        /// Default model ID for Generate text and Generate number
+        /// Default model ID for Generate text, Generate number and Generate JSON
         #[arg(long, conflicts_with = "clear_text_model")]
         text_model: Option<String>,
-        /// Require Generate text and Generate number to specify a model
+        /// Require Generate text, Generate number and Generate JSON to specify a model
         #[arg(long)]
         clear_text_model: bool,
+        /// Default model ID for Generate Image
+        #[arg(long, conflicts_with = "clear_image_model")]
+        image_model: Option<String>,
+        /// Require Generate Image to specify a model
+        #[arg(long)]
+        clear_image_model: bool,
         #[command(flatten)]
         key: AiKeyArgs,
         /// Delete the optional API key

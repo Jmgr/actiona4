@@ -655,3 +655,49 @@ async fn trace_logging_and_errors_never_reveal_content() {
         assert!(!log.contains(secret), "private content in trace");
     }
 }
+
+#[tokio::test]
+async fn native_json_schema_uses_rig_routes_and_never_retries() {
+    for (provider, pointer) in [
+        (OpenAi, "/text/format/schema"),
+        (Anthropic, "/output_config/format/schema"),
+        (Gemini, "/generationConfig/responseJsonSchema"),
+        (Provider::LlamaCpp, "/response_format/json_schema/schema"),
+        (Provider::Ollama, "/format"),
+        (Provider::DeepSeek, ""),
+    ] {
+        let server = MockServer::start().await;
+        let fixture = Fixture::new();
+        let (store, id, client) = setup(&fixture, &server, provider).await;
+        let mut request = request();
+        request.output_schema = Some(
+            json!({
+                "type":"object","properties":{"answer":{"type":"integer"}},
+                "required":["answer"],"additionalProperties":false
+            })
+            .try_into()
+            .unwrap(),
+        );
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(400))
+            .mount(&server)
+            .await;
+        let error = client
+            .generate_text(&store, id, &request, &CancellationToken::new())
+            .await
+            .unwrap_err();
+        let requests = server.received_requests().await.unwrap();
+        if provider == Provider::DeepSeek {
+            assert!(matches!(error, Error::NativeSchemaUnsupported));
+            assert!(requests.is_empty());
+            continue;
+        }
+        assert_eq!(requests.len(), 1, "{provider:?} {error}");
+        let body = requests[0].body_json::<Value>().unwrap();
+        assert_eq!(
+            body.pointer(pointer)
+                .unwrap_or_else(|| panic!("{provider:?} {body}"))["properties"]["answer"]["type"],
+            "integer"
+        );
+    }
+}

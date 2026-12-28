@@ -1,4 +1,4 @@
-//! AI connections, model discovery and text generation for the editor and runner.
+//! AI connections, model discovery and generation for the editor and runner.
 //! Only [`Client`] performs provider requests. Discovery never runs inference.
 //!
 //! Persist only [`ConnectionTarget`] in scripts. [`Connection`] belongs in local
@@ -24,6 +24,7 @@ mod client;
 mod connection;
 mod error;
 mod generation;
+mod json;
 mod locality;
 mod model;
 mod provider;
@@ -31,10 +32,14 @@ mod store;
 
 pub use capability::{Capability, CapabilitySupport};
 pub use catalogue::{CloudCatalogue, is_dated_model, text_generation_support, token_pricing};
-pub use client::{Client, TextGenerationRequest};
+#[cfg(feature = "mock-generation")]
+pub use client::MOCK_IMAGE_GENERATION;
+pub use client::{
+    Client, ImageAspectRatio, ImageGenerationRequest, TextGenerationRequest, generate_image,
+};
 pub use connection::{
     Connection, ConnectionId, ConnectionRef, ConnectionSelection, CreateConnection,
-    CredentialUpdate, TextModelUpdate, UpdateConnection,
+    CredentialUpdate, ModelUpdate, UpdateConnection,
 };
 pub use error::{Error, Result};
 #[cfg(feature = "mock-generation")]
@@ -43,6 +48,7 @@ pub use generation::{
     Generation, GenerationMetadata, TextProgress, TextProgressHandler, generate_number,
     generate_text, stream_text,
 };
+pub use json::{JsonOptions, generate_json};
 pub use locality::{ConnectionScope, ConnectionTarget, Locality};
 pub use model::{Discovery, DiscoveryWarning, ModelInfo, ModelKind};
 pub use provider::Provider;

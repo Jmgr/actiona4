@@ -171,6 +171,7 @@ ipc-rpc = { version = "3.0.1", default-features = false }
 ipnet = "2.12.2"
 itertools = "0.15.0"
 jiff = "0.2.46"
+jsonschema = { version = "0.68.0", default-features = false }
 libc = { version = "0.2.191", default-features = false }
 log = "0.4.35"
 mime = "0.3.18"

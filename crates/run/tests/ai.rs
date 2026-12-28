@@ -43,6 +43,53 @@ mod tests {
     }
 
     #[test]
+    fn image_model_is_independent_of_the_text_model() {
+        let home = tempfile::tempdir().unwrap();
+        let directory = home.path().join("config/actiona");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join("ai-connections.toml"),
+            r#"
+[[connections]]
+provider = "openai"
+name = "Work"
+id = "1093abe8-7478-46cd-8307-89b974c84866"
+secret_id = "1093abe8-7478-46cd-8307-89b974c84867"
+text_model = "text"
+"#,
+        )
+        .unwrap();
+        let run =
+            |args: &[&str], success| output(runner(home.path()).arg("ai").args(args), success);
+        let list = || serde_json::from_str::<Value>(&run(&["list", "--json"], true)).unwrap();
+        assert!(list()[0].get("image_model").is_none());
+        run(
+            &["edit", "openai", "Work", "--image-model", "picture"],
+            true,
+        );
+        assert!(run(&["list"], true).contains("picture"));
+        assert_eq!(list()[0]["image_model"], "picture");
+        run(
+            &[
+                "edit",
+                "openai",
+                "Work",
+                "--image-model",
+                "other",
+                "--clear-image-model",
+            ],
+            false,
+        );
+        run(&["edit", "openai", "Work", "--clear-image-model"], true);
+        assert!(list()[0].get("image_model").is_none());
+        assert_eq!(list()[0]["text_model"], "text");
+        run(
+            &["add", "ollama", "Local", "--image-model", "invalid"],
+            false,
+        );
+    }
+
+    #[test]
     fn headless_connection_management() {
         let directory = tempfile::tempdir().expect("home");
         let run =

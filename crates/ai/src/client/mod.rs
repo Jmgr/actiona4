@@ -7,9 +7,13 @@ use crate::{ConnectionId, ConnectionStore, Error, Provider, Result, Secret, Url}
 
 mod discovery;
 mod generation;
+mod image;
 mod streaming;
 
 pub use generation::TextGenerationRequest;
+#[cfg(feature = "mock-generation")]
+pub use image::MOCK_IMAGE_GENERATION;
+pub use image::{ImageAspectRatio, ImageGenerationRequest, generate_image};
 
 const MAX_DISCOVERY_BYTES: usize = 8 * 1024 * 1024;
 

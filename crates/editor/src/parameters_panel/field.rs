@@ -145,7 +145,8 @@ impl Field {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let connection_changed = self.data.model_connection != data.model_connection;
+        let connection_changed = self.data.model_connection != data.model_connection
+            || self.data.generation_kind != data.generation_kind;
         if connection_changed {
             self.editor = <dyn ParameterEditor>::new(&data, labels.clone(), window, cx);
         }

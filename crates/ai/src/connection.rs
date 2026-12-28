@@ -103,6 +103,8 @@ pub struct Connection {
     pub endpoint: Option<Url>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_model: Option<String>,
     pub secret_id: Option<SecretId>,
 }
 
@@ -111,6 +113,7 @@ pub struct CreateConnection {
     pub provider: Provider,
     pub endpoint: Option<Url>,
     pub text_model: Option<String>,
+    pub image_model: Option<String>,
     pub credential: Option<Secret>,
 }
 
@@ -119,11 +122,12 @@ pub struct UpdateConnection {
     pub name: String,
     pub endpoint: Option<Url>,
     pub credential: CredentialUpdate,
-    pub text_model: TextModelUpdate,
+    pub text_model: ModelUpdate,
+    pub image_model: ModelUpdate,
 }
 
 #[derive(Default)]
-pub enum TextModelUpdate {
+pub enum ModelUpdate {
     #[default]
     Keep,
     Set(String),
@@ -174,6 +178,9 @@ impl Connection {
     pub(crate) fn validate(&self) -> Result<()> {
         if self.name.is_empty() {
             return Err(Error::EmptyName);
+        }
+        if self.image_model.is_some() && !self.provider.supports_image_generation() {
+            return Err(Error::UnsupportedImageProvider);
         }
         if self.provider.requires_api_key() && self.secret_id.is_none() {
             return Err(Error::KeyRequired);

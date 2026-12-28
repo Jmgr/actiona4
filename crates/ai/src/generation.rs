@@ -25,6 +25,15 @@ pub struct Generation<T> {
     pub metadata: GenerationMetadata,
 }
 
+impl<T> Generation<T> {
+    pub fn map<U>(self, convert: impl FnOnce(T) -> U) -> Generation<U> {
+        Generation {
+            value: convert(self.value),
+            metadata: self.metadata,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct GenerationMetadata {
     pub provider: Provider,
@@ -140,11 +149,7 @@ pub async fn generate_number(
     mut request: TextGenerationRequest,
     token: &CancellationToken,
 ) -> Result<Generation<f64>> {
-    let instructions = request.system_instructions.get_or_insert_default();
-    if !instructions.is_empty() {
-        instructions.push_str("\n\n");
-    }
-    instructions.push_str(NUMBER_INSTRUCTIONS);
+    request.append_instructions(NUMBER_INSTRUCTIONS);
     let Generation { value, metadata } = generate_text(target, request, token).await?;
     Ok(Generation {
         value: parse_number(&value)?,

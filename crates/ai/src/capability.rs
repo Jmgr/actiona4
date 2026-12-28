@@ -49,6 +49,7 @@ impl Provider {
                 TextGeneration | ImageUnderstanding => Supported,
                 _ => Unsupported,
             },
+            Self::XAi if matches!(capability, ImageGeneration) => Supported,
             Self::Groq
             | Self::DeepSeek
             | Self::XAi

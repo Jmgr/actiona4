@@ -12,7 +12,7 @@ use arc_swap::ArcSwapOption;
 use color_eyre::{Result, eyre::eyre};
 use derive_more::Deref;
 use image::{
-    DynamicImage, GrayImage, ImageFormat, ImageReader, RgbImage, RgbaImage,
+    DynamicImage, GrayImage, ImageFormat, ImageReader, Limits, RgbImage, RgbaImage,
     imageops::{self, FilterType},
 };
 use imageproc::{
@@ -342,10 +342,13 @@ impl Image {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        let image = ImageReader::new(Cursor::new(bytes))
-            .with_guessed_format()?
-            .decode()?;
-        Ok(Self::from_dynamic_image(image))
+        Self::from_bytes_with_limits(bytes, Limits::default())
+    }
+
+    pub(crate) fn from_bytes_with_limits(bytes: &[u8], limits: Limits) -> Result<Self> {
+        let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+        reader.limits(limits);
+        Ok(Self::from_dynamic_image(reader.decode()?))
     }
 
     #[must_use]
