@@ -139,9 +139,51 @@ Expose `dialogs.pickFile()`, `pickFiles()`, `pickFolder()`, `pickFolders()` and 
 
 ## 11. Progress dialogs
 
-Build on `dialogs.progress()`, which already supports a busy indicator, a progress value, changing text and optional cancellation. Provide simple actions to open, update and close a progress dialog while work continues.
+Use GPUI Kit to display progress while a script works. A single dialog can cover a download, a loop or several steps. Close it automatically when the work ends, even if execution leaves early.
 
-Connect existing `ProgressTask` operations to the dialog so scripts can display updates and handle cancellation without polling. Close outstanding progress windows when the script ends.
+### TypeScript API
+
+Keep `dialogs.progress()` for scripts that manage the window explicitly. The handle exposes `text`, `value` (0–1 or `undefined` for a busy indicator), `cancelled`, `waitForCancel()` and `close()`. Add a read-only `progress.signal` so scripts can pass cancellation to ongoing operations.
+
+Add `dialogs.withProgress<T>(text, callback, options?)` returning `Task<T>`. Pass the handle to the callback, return its result and close the dialog on success, error or cancellation. User cancellation aborts `progress.signal` and rejects the task. Closing the dialog after success leaves the result intact.
+
+```ts
+const data = await dialogs.withProgress(
+    "Downloading…",
+    progress => progress.track(web.download(url)),
+    { cancellable: true },
+);
+```
+
+`progress.track(task, map?)` consumes the single progress iterator of a `ProgressTask`, forwards cancellation to the task and returns its result. Allow several sequential tasks in one dialog. Map downloads to bytes transferred, image searches to overall progress and the current step, and macro playback to its completion ratio. Show a busy indicator for unknown totals, including AI generation, with optional elapsed time or token counts.
+
+A custom mapping can update both the text and the bar.
+
+```ts
+await progress.track(web.download(url), p => ({
+    text: `Downloaded ${formatBytes(p.current)}`,
+    value: p.total > 0 ? p.current / p.total : undefined,
+}));
+```
+
+### Visual actions
+
+**UI → Progress Dialog** owns a **Body** branch and an optional **Cancel** branch. Open the dialog on entry to **Body** and close it on exit. Allow optional **Text** and **Title**. Keep **Cancellable** off by default. When enabled, Cancel, Escape and window close cancel the active work, skip the rest of **Body**, close the dialog and run **Cancel** once. Stopping the script closes the window without running **Cancel**.
+
+| Mode | Behaviour |
+| --- | --- |
+| Indeterminate (default) | Show a busy indicator. |
+| Manual | Set **Initial value** (default 0) and **Maximum** (default 100). Accept expressions such as `vars.files.length` for the maximum. |
+| Follow loop | Advance after each completed iteration of a **For** or **For Each** loop. |
+| Follow operation | Display updates from a compatible action using the same mappings as `progress.track()`. |
+
+**UI → Update Progress** targets the nearest enclosing Progress Dialog. Allow a text change on its own or together with **Set value**, **Advance by** or **Indeterminate**. For example, in Manual mode, set the maximum to the number of files, update the text before each copy and advance by one after it succeeds. In Follow loop mode, the loop handles the increment.
+
+### Runtime and window lifecycle
+
+Keep the handle in the action's runtime frame. Give **Body** a child cancellation token so cancelling the dialog leaves the surrounding script and **Cancel** branch runnable. Release the window whenever execution leaves the scope, including jumps, errors and script shutdown. Test nested dialogs and cancellation during an operation.
+
+Extend the UI protocol with updates keyed by window ID. Coalesce frequent updates before sending them over IPC. Consider an optional **Show delay** of 300–500 ms so brief operations can finish without flashing a window.
 
 ## 12. Dialog refinements
 
