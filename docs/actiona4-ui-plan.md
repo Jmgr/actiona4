@@ -47,6 +47,8 @@ The runner starts `extension-ui` on the first request. The extension runs GPUI K
 
 Each request owns a window. Cancellation and timeouts close that window. If the extension disconnects, pending tasks reject and the next request can start a fresh extension.
 
+The [UI packaging milestones](actiona4-ui-packaging-plan.md) cover sharing GPUI with the editor while keeping script windows in a separate process.
+
 ## 2. Show action and `ui.show()`
 
 **Show** under **UI** evaluates its **Value** parameter (`SourceCode`) once. **Title** is optional. The action waits for dismissal and supports the common Timeout branch. It works in **Wait for all** and **Wait for any**. Losing a race closes the viewer.

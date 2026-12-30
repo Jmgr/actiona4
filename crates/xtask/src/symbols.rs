@@ -64,10 +64,44 @@ pub fn generate_symbols(workspace_root: &Path) -> Result<()> {
         run_dump_syms(&binary_path, &sym_path)?;
 
         #[cfg(unix)]
-        run_strip(&binary_path)?;
+        run_strip(&binary_path, None)?;
     }
 
     Ok(())
+}
+
+#[cfg(unix)]
+pub fn report_release_sizes(workspace_root: &Path) -> Result<()> {
+    let release_dir = workspace_root.join("target").join("release");
+    let temp_dir = TempDir::new_in(&release_dir)?;
+    let stripped_path = temp_dir.path().join("stripped");
+    let mut total_original = 0;
+    let mut total_stripped = 0;
+
+    println!(
+        "{:<20} {:>16} {:>14} {:>10}",
+        "Binary", "Original (MiB)", "Stripped (MiB)", "Reduction"
+    );
+    for binary_name in BINARY_NAMES {
+        let path = binary_path(&release_dir, binary_name);
+        run_strip(&path, Some(&stripped_path))?;
+        let original = fs::metadata(&path)?.len();
+        let stripped = fs::metadata(&stripped_path)?.len();
+        total_original += original;
+        total_stripped += stripped;
+        print_size_row(binary_name, original, stripped);
+    }
+    print_size_row("Total", total_original, total_stripped);
+    Ok(())
+}
+
+#[cfg(unix)]
+fn print_size_row(name: &str, original: u64, stripped: u64) {
+    const MIB: f64 = 1_048_576.0;
+    let original_mib = original as f64 / MIB;
+    let stripped_mib = stripped as f64 / MIB;
+    let reduction = (1.0 - stripped_mib / original_mib) * 100.0;
+    println!("{name:<20} {original_mib:>16.2} {stripped_mib:>14.2} {reduction:>9.1}%");
 }
 
 pub fn symbolicate(workspace_root: &Path, dump_path: &Path) -> Result<()> {
@@ -361,8 +395,12 @@ fn run_dump_syms(binary_path: &Path, sym_path: &Path) -> Result<()> {
 }
 
 #[cfg(unix)]
-fn run_strip(binary_path: &Path) -> Result<()> {
-    let status = Command::new("strip")
+fn run_strip(binary_path: &Path, output_path: Option<&Path>) -> Result<()> {
+    let mut command = Command::new("strip");
+    if let Some(path) = output_path {
+        command.arg("-o").arg(path);
+    }
+    let status = command
         .arg(binary_path)
         .status()
         .map_err(|error| eyre!("Failed to run strip: {error}"))?;

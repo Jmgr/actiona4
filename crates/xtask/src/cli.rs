@@ -27,6 +27,9 @@ pub enum Commands {
     /// Cross-compile the workspace for Windows and run clippy on it (Linux only).
     #[cfg(unix)]
     LintWindows,
+    /// Report release binary sizes before and after stripping temporary copies.
+    #[cfg(unix)]
+    ReleaseSize,
     /// Generate Breakpad symbol files (.sym) and strip release binaries.
     Symbols,
     /// Symbolicate a crash dump archive or loose minidump using the release symbol files.

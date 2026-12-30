@@ -271,6 +271,13 @@ args = [
     "--release",
 ]
 
+[tasks.release-size]
+condition = { platforms = ["linux"] }
+description = "Build release binaries and measure their stripped sizes without modifying them (Linux only)."
+dependencies = ["release"]
+command = "cargo"
+args = ["run", "-p", "xtask", "--", "release-size"]
+
 [tasks.symbols]
 description = "Generate Breakpad symbol files (.sym) and strip release binaries."
 command = "cargo"

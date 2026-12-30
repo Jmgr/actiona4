@@ -58,6 +58,8 @@ async fn main() -> Result<()> {
         Commands::LintTs => lint_e2e_typescript(&workspace_root)?,
         #[cfg(unix)]
         Commands::LintWindows => windows_lint::lint_windows(&workspace_root).await?,
+        #[cfg(unix)]
+        Commands::ReleaseSize => symbols::report_release_sizes(&workspace_root)?,
         Commands::Symbols => generate_symbols(&workspace_root)?,
         Commands::Symbolicate { dump } => symbolicate(&workspace_root, &dump)?,
         #[cfg(windows)]

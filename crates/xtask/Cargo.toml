@@ -22,7 +22,7 @@ versions.workspace = true
 clap = { workspace = true, features = ["derive"] }
 color-eyre.workspace = true
 installer-tools = { path = "../installer-tools" }
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["native-tls"] }
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["fs", "rt-multi-thread", "macros"] }

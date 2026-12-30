@@ -1,5 +1,5 @@
 name: Setup vcpkg with OpenCV
-description: Restore vcpkg cache, install OpenCV4 for Windows, and save cache
+description: Set up OpenCV4 and Clang for generating Windows bindings
 
 inputs:
   vcpkg-commit:
@@ -66,3 +66,37 @@ runs:
           ${{ github.workspace }}\vcpkg-downloads
           ${{ github.workspace }}\vcpkg-bincache
         key: ${{ steps.cache-vcpkg.outputs.cache-primary-key }}
+
+    # The MSVC 14.52 STL requires Clang 22 or newer when libclang parses OpenCV headers.
+    - name: Cache Clang for OpenCV
+      id: cache-clang
+      uses: actions/cache@v5
+      with:
+        path: ${{ runner.temp }}\clang-opencv
+        key: clang-opencv-win64-22.1.8
+
+    - name: Extract Clang and its builtin headers
+      if: steps.cache-clang.outputs.cache-hit != 'true'
+      shell: pwsh
+      run: |
+        $installer = Join-Path $env:RUNNER_TEMP LLVM-22.1.8-win64.exe
+        $url = 'https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/LLVM-22.1.8-win64.exe'
+        curl.exe --fail --location --retry 3 --silent --show-error --output $installer $url
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $sha256 = '16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c'
+        if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $sha256) {
+          throw 'LLVM installer checksum mismatch'
+        }
+        7z x -y "-o$env:RUNNER_TEMP\clang-opencv" $installer bin\clang.exe bin\libclang.dll lib\clang\22\include
+
+    - name: Select matching clang and libclang for OpenCV
+      shell: pwsh
+      run: |
+        $bin = Join-Path $env:RUNNER_TEMP clang-opencv\bin
+        $clang = Join-Path $bin clang.exe
+        if (-not (Test-Path (Join-Path $bin libclang.dll))) {
+          throw "Missing libclang.dll in $bin"
+        }
+        "CLANG_PATH=$clang" >> $env:GITHUB_ENV
+        "LIBCLANG_PATH=$bin" >> $env:GITHUB_ENV
+        & $clang --version
