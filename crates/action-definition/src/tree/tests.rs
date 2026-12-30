@@ -5,7 +5,7 @@ use crate::{
     actions::{
         misc::test::Test,
         mouse::{click::Click, scroll::Scroll},
-        window::message_box::{MessageBox, MessageBoxButtons},
+        ui::message_box::{MessageBox, MessageBoxButtons},
     },
     parameters::duration::DurationValue,
 };

@@ -104,6 +104,17 @@ pub fn token_pricing(spec: &ModelSpec) -> Option<Pricing> {
         .filter(|price| price.input > 0.0 || price.output > 0.0)
 }
 
+/// The image picker needs a dedicated generator. Mixed text and image
+/// output can also describe research agents.
+#[must_use]
+pub fn is_image_suggestion(spec: &ModelSpec) -> bool {
+    !spec.deprecated
+        && (spec.details.kind.as_deref() == Some("image")
+            || (spec.details.kind.is_none()
+                && spec.input.text
+                && spec.details.output.is_some_and(|o| o.image && !o.text)))
+}
+
 /// A text output on a specialized endpoint (e.g. embeddings) does not
 /// imply that the model accepts completion requests.
 #[must_use]

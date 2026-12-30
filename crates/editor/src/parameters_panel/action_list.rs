@@ -192,7 +192,7 @@ impl WaitDialog {
                     DialogFooter::new()
                         .child(
                             Button::new("cancel")
-                                .label(tr.text("editor-save-cancel"))
+                                .label(tr.text("common-cancel"))
                                 .on_click(move |_, window, cx| {
                                     cancel.update(cx, |field, _| field.expanded = false);
                                     window.close_dialog(cx);

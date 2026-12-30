@@ -1,4 +1,8 @@
-use jsonschema::{Validator, draft202012};
+use std::result::Result as StdResult;
+
+use jsonschema::{
+    ReferencingError, Validator, draft202012, error::ValidationErrorKind, paths::Location,
+};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -22,21 +26,8 @@ impl JsonOptions {
             }
             return Ok(None);
         };
-        let schema: Value =
-            serde_json::from_str(&source).map_err(|error| Error::InvalidSchemaSyntax {
-                line: error.line(),
-                column: error.column(),
-            })?;
-        // Compile the original schema before Rig can adapt it for a provider.
-        // jsonschema's HTTP and file resolvers are disabled in the workspace.
-        let validator = draft202012::options()
-            .offline()
-            .build(&schema)
-            .map_err(|_| Error::InvalidSchema)?;
+        let (schema, validator) = compile_schema(&source, self.native_schema)?;
         if self.native_schema {
-            if !schema.is_object() {
-                return Err(Error::NativeSchemaRequired);
-            }
             request.output_schema = Some(schema.try_into().map_err(|_| Error::InvalidSchema)?);
         } else {
             request.append_instructions(&format!(
@@ -44,6 +35,97 @@ impl JsonOptions {
             ));
         }
         Ok(Some(validator))
+    }
+}
+
+/// Detailed errors for editing a schema locally. Keep user input out of runtime errors.
+#[derive(Debug, thiserror::Error)]
+pub enum SchemaError {
+    #[error("{0}")]
+    Syntax(#[from] serde_json::Error),
+    #[error("{message}")]
+    Invalid { pointer: String, message: String },
+    #[error("native structured output requires a JSON Schema object")]
+    NativeSchemaRequired,
+}
+
+impl From<SchemaError> for Error {
+    fn from(error: SchemaError) -> Self {
+        match error {
+            SchemaError::Syntax(error) => Self::InvalidSchemaSyntax {
+                line: error.line(),
+                column: error.column(),
+            },
+            SchemaError::Invalid { .. } => Self::InvalidSchema,
+            SchemaError::NativeSchemaRequired => Self::NativeSchemaRequired,
+        }
+    }
+}
+
+/// Check a supplied schema offline using the same rules as JSON generation.
+pub fn validate_json_schema(source: &str, native_schema: bool) -> StdResult<(), SchemaError> {
+    compile_schema(source, native_schema).map(drop)
+}
+
+fn compile_schema(source: &str, native_schema: bool) -> StdResult<(Value, Validator), SchemaError> {
+    let schema: Value = serde_json::from_str(source)?;
+    // Compile the original schema before Rig can adapt it for a provider.
+    // jsonschema's HTTP and file resolvers are disabled in the workspace.
+    let validator = draft202012::options()
+        .offline()
+        .build(&schema)
+        .map_err(|error| SchemaError::Invalid {
+            pointer: match error.kind() {
+                ValidationErrorKind::Referencing(cause)
+                    if error.instance_path().as_str().is_empty() =>
+                {
+                    reference_location(&schema, cause, &Location::new())
+                        .unwrap_or_default()
+                        .to_string()
+                }
+                _ => error.instance_path().to_string(),
+            },
+            message: error.to_string(),
+        })?;
+    if native_schema && !schema.is_object() {
+        return Err(SchemaError::NativeSchemaRequired);
+    }
+    Ok((schema, validator))
+}
+
+// The resolver reports the missing target without the location of the reference.
+fn reference_location(
+    value: &Value,
+    cause: &ReferencingError,
+    path: &Location,
+) -> Option<Location> {
+    use ReferencingError::*;
+    match value {
+        Value::Array(items) => items
+            .iter()
+            .enumerate()
+            .find_map(|(i, item)| reference_location(item, cause, &path.join(i))),
+        Value::Object(object) => object.iter().find_map(|(key, item)| {
+            let path = path.join(key.as_str());
+            if matches!(key.as_str(), "$ref" | "$dynamicRef")
+                && let Some(target) = item.as_str()
+            {
+                let (uri, fragment) = target.split_once('#').unwrap_or((target, ""));
+                let matches = match cause {
+                    PointerToNowhere { pointer }
+                    | InvalidPercentEncoding { pointer, .. }
+                    | InvalidArrayIndex { pointer, .. } => {
+                        fragment == pointer.trim_start_matches('#')
+                    }
+                    NoSuchAnchor { anchor } | InvalidAnchor { anchor } => fragment == anchor,
+                    Unretrievable { uri: missing, .. } => uri == missing,
+                    _ => false,
+                };
+                return matches.then_some(path);
+            }
+            reference_location(item, cause, &path)
+        }),
+        _ => None,
     }
 }
 

@@ -1,4 +1,7 @@
-use std::io::{self, IsTerminal as _};
+use std::{
+    fmt::Write as _,
+    io::{self, IsTerminal as _},
+};
 
 use ::ai::{
     Capability, CapabilitySupport, Client, Connection, ConnectionRef, ConnectionScope,
@@ -17,22 +20,26 @@ use tokio::signal;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-use crate::args::{AiCommands, AiConnectionCommands, AiKeyArgs, CapabilityArgs, DiscoveryArgs};
+use crate::{
+    TRANSLATIONS as TR,
+    args::{AiCommands, AiConnectionCommands, AiKeyArgs, CapabilityArgs, DiscoveryArgs},
+    translations::PromptTheme,
+};
 
 fn provider(id: &str) -> Result<Provider> {
     id.parse()
-        .map_err(|_| eyre!("unknown AI provider, see `actiona-run ai providers`"))
+        .map_err(|_| eyre!(TR.text("ai-unknown-provider")))
 }
 
 fn target(args: &CapabilityArgs) -> Result<(ConnectionScope, Capability)> {
     let scope = args
         .scope
         .parse()
-        .map_err(|_| eyre!("expected scope any, local or cloud"))?;
+        .map_err(|_| eyre!(TR.text("ai-scope-error")))?;
     let capability = args
         .capability
         .parse()
-        .map_err(|_| eyre!("unknown capability, see `actiona-run ai providers`"))?;
+        .map_err(|_| eyre!(TR.text("ai-unknown-capability")))?;
     Ok((scope, capability))
 }
 
@@ -47,7 +54,7 @@ fn parse_endpoint(value: Option<&str>) -> Result<Option<Url>> {
     value
         .map(Url::parse)
         .transpose()
-        .map_err(|_| eyre!("invalid server URL"))
+        .map_err(|_| eyre!(TR.text("ai-invalid-url")))
 }
 
 /// Keep the input buffer out of argument parsing, diagnostics and error chains.
@@ -55,18 +62,25 @@ fn read_key(mut input: impl io::Read) -> Result<Secret> {
     let mut buffer = Zeroizing::new(Vec::new());
     input
         .read_to_end(&mut buffer)
-        .map_err(|_| eyre!("could not read API key from stdin"))?;
-    let text = str::from_utf8(&buffer).map_err(|_| eyre!("API key must be UTF-8"))?;
+        .map_err(|_| eyre!(TR.text("ai-key-read")))?;
+    let text = str::from_utf8(&buffer).map_err(|_| eyre!(TR.text("ai-key-encoding")))?;
     let text = text
         .strip_suffix("\r\n")
         .or_else(|| text.strip_suffix('\n'))
         .unwrap_or(text);
-    ensure!(
-        !text.contains(['\n', '\r']),
-        "expected a single line containing the API key"
-    );
-    ensure!(!text.trim().is_empty(), "expected a non-empty API key");
+    ensure!(!text.contains(['\n', '\r']), TR.text("ai-key-lines"));
+    ensure!(!text.trim().is_empty(), TR.text("ai-key-empty"));
     Ok(Secret::new(text.to_owned()))
+}
+
+fn connection_message(key: &'static str, provider: Provider, name: &str) -> String {
+    TR.format(
+        key,
+        [
+            ("provider", provider.display_name().to_owned()),
+            ("name", name.escape_debug().to_string()),
+        ],
+    )
 }
 
 fn credential(
@@ -77,25 +91,15 @@ fn credential(
     interactive: bool,
 ) -> Result<Option<Secret>> {
     if key.key_stdin {
-        ensure!(
-            !io::stdin().is_terminal(),
-            "redirect stdin for --key-stdin or use --with-key"
-        );
+        ensure!(!io::stdin().is_terminal(), TR.text("ai-key-redirect"));
         return read_key(io::stdin().lock()).map(Some);
     }
     if !required && !key.with_key {
         return Ok(None);
     }
-    ensure!(
-        interactive,
-        "API key required, use --key-stdin with redirected input"
-    );
-    let value = Password::new()
-        .with_prompt(format!(
-            "Enter API key for {} ({})",
-            provider.display_name(),
-            name.escape_debug()
-        ))
+    ensure!(interactive, TR.text("ai-key-required"));
+    let value = Password::with_theme(&PromptTheme::default())
+        .with_prompt(connection_message("ai-key", provider, name))
         .interact()?;
     Ok(Some(Secret::new(value)))
 }
@@ -159,9 +163,8 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
                 }))?;
             } else {
                 println!(
-                    "Model catalogue accessible for {} ({}).",
-                    connection.provider.display_name(),
-                    connection.name.escape_debug()
+                    "{}",
+                    connection_message("ai-tested", connection.provider, &connection.name)
                 );
             }
         }
@@ -209,7 +212,7 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
                     credential,
                 })
                 .await?;
-            println!("Connection added.");
+            println!("{}", TR.text("ai-added"));
         }
         AiConnectionCommands::Edit {
             provider: id,
@@ -235,7 +238,7 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
                     || *remove_key
                     || key.with_key
                     || key.key_stdin,
-                "specify a change, see `actiona-run ai edit --help`"
+                TR.text("ai-edit-empty")
             );
             let current = named(&store, id, connection)?;
             let endpoint = if *reset_endpoint {
@@ -260,7 +263,7 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
             };
             let name = name.as_ref().unwrap_or(&current.name);
             if name.trim() != current.name {
-                eprintln!("Warning: scripts using the previous connection name may need updating.");
+                eprintln!("{}", TR.text("ai-rename-warning"));
             }
             store
                 .update(
@@ -274,7 +277,7 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
                     },
                 )
                 .await?;
-            println!("Connection updated.");
+            println!("{}", TR.text("ai-updated"));
         }
         AiConnectionCommands::Remove {
             provider,
@@ -287,26 +290,23 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
                 .as_deref()
                 .map(|name| named(&store, provider, name).map(|c| c.id))
                 .transpose()?;
-            ensure!(
-                *yes || interactive,
-                "use --yes to remove a connection without an interactive terminal"
-            );
-            eprintln!("Warning: scripts using this connection name may stop working.");
+            ensure!(*yes || interactive, TR.text("ai-remove-confirm"));
+            eprintln!("{}", TR.text("ai-remove-warning"));
             if !yes
-                && !Confirm::new()
-                    .with_prompt(format!(
-                        "Remove {} ({}) and its saved key?",
-                        current.provider.display_name(),
-                        current.name.escape_debug()
+                && !Confirm::with_theme(&PromptTheme::default())
+                    .with_prompt(connection_message(
+                        "ai-remove",
+                        current.provider,
+                        &current.name,
                     ))
                     .default(false)
                     .interact()?
             {
-                eprintln!("Cancelled.");
+                eprintln!("{}", TR.text("ai-cancelled"));
                 return Ok(());
             }
             store.delete(current.id, replacement).await?;
-            println!("Connection removed.");
+            println!("{}", TR.text("ai-removed"));
         }
         AiConnectionCommands::Default {
             provider: id,
@@ -315,7 +315,7 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
         } => {
             if let Some(name) = name {
                 store.set_default(named(&store, id, name)?.id).await?;
-                println!("Provider default updated.");
+                println!("{}", TR.text("ai-provider-updated"));
             } else {
                 let current = store.resolve(&ConnectionRef {
                     provider: provider(id)?,
@@ -338,14 +338,14 @@ async fn connections(command: &AiConnectionCommands) -> Result<()> {
             store
                 .set_capability_default(scope, capability, Some(named(&store, provider, name)?.id))
                 .await?;
-            println!("Capability default updated.");
+            println!("{}", TR.text("ai-capability-updated"));
         }
         AiConnectionCommands::ClearDefault { target: args } => {
             let (scope, capability) = target(args)?;
             store
                 .set_capability_default(scope, capability, None)
                 .await?;
-            println!("Capability default cleared.");
+            println!("{}", TR.text("ai-capability-cleared"));
         }
     }
     Ok(())
@@ -376,24 +376,23 @@ async fn interruptible<T>(
     }
 }
 
-fn model_flags(model: &ModelInfo) -> String {
+fn model_flags(model: &ModelInfo, tr: &i18n::Catalog) -> String {
     let mut flags = Vec::new();
     for capability in Capability::iter() {
         let name = capability.into_str();
         let support = model.support(capability);
-        let source = if model.capabilities[&capability].is_unknown() {
-            " [catalogue]"
-        } else {
-            ""
+        let mut flag = match support {
+            CapabilitySupport::Supported => name.to_owned(),
+            CapabilitySupport::Unsupported => format!("{name} ({})", tr.text("ai-unsupported")),
+            CapabilitySupport::Unknown => continue,
         };
-        match support {
-            CapabilitySupport::Supported => flags.push(format!("{name}{source}")),
-            CapabilitySupport::Unsupported => flags.push(format!("{name} (unsupported){source}")),
-            CapabilitySupport::Unknown => {}
+        if model.capabilities[&capability].is_unknown() {
+            let _ = write!(flag, " [{}]", tr.text("ai-catalogue"));
         }
+        flags.push(flag);
     }
     if flags.is_empty() {
-        "unknown".to_owned()
+        tr.text("ai-unknown").into_owned()
     } else {
         flags.join(", ")
     }
@@ -402,21 +401,29 @@ fn model_flags(model: &ModelInfo) -> String {
 fn models(discovery: &Discovery, json: bool, details: bool) -> Result<()> {
     for warning in &discovery.warnings {
         eprintln!(
-            "Warning: could not read details for {} ({})",
-            warning.model_id.escape_debug(),
-            warning.error
+            "{}",
+            TR.format(
+                "ai-model-warning",
+                [
+                    ("model", warning.model_id.escape_debug().to_string()),
+                    ("error", warning.error.to_string())
+                ]
+            )
         );
     }
     if json {
         return print_json(&discovery.models);
     }
     if discovery.models.is_empty() {
-        println!("The model catalogue is empty.");
+        println!("{}", TR.text("ai-empty"));
         return Ok(());
     }
     println!(
-        "{:<12} {:<28} {:<22} CAPABILITIES (others unknown)",
-        "KIND", "ID", "DISPLAY NAME"
+        "{:<12} {:<28} {:<22} {}",
+        TR.text("ai-kind"),
+        "ID",
+        TR.text("ai-model-name"),
+        TR.text("ai-capabilities")
     );
     for model in &discovery.models {
         println!(
@@ -424,19 +431,28 @@ fn models(discovery: &Discovery, json: bool, details: bool) -> Result<()> {
             model.kind.into_str(),
             model.id.escape_debug().to_string(),
             model.name().unwrap_or("-").escape_debug().to_string(),
-            model_flags(model)
+            model_flags(model, &TR)
         );
         if details && let Some(info) = &model.catalogue {
             if let Some(description) = &info.description {
                 println!("    {}", description.escape_debug());
             }
             if let Some(context) = info.context_window {
-                println!("    Context window {context} tokens");
+                println!(
+                    "    {}",
+                    TR.format("ai-context", [("count", context.to_string())])
+                );
             }
             if let Some(pricing) = info.pricing {
                 println!(
-                    "    Base USD per million tokens  input ${}  output ${}",
-                    pricing.input, pricing.output
+                    "    {}",
+                    TR.format(
+                        "ai-pricing",
+                        [
+                            ("input", format!("${}", pricing.input)),
+                            ("output", format!("${}", pricing.output))
+                        ]
+                    )
                 );
             }
         }
@@ -493,8 +509,13 @@ fn list(store: &ConnectionStore, filter: Option<Provider>, json: bool) -> Result
         return print_json(&rows);
     }
     println!(
-        "{:<19} {:<20} {:<14} {:<11} {:<8} ENDPOINT  TEXT MODEL  IMAGE MODEL",
-        "PROVIDER", "NAME", "LOCALITY", "API KEY", "DEFAULT"
+        "{:<19} {:<20} {:<14} {:<11} {:<8} {}",
+        TR.text("ai-provider"),
+        TR.text("ai-name"),
+        TR.text("ai-locality"),
+        TR.text("ai-api-key"),
+        TR.text("ai-default"),
+        TR.text("ai-models")
     );
     for row in rows {
         println!(
@@ -502,12 +523,16 @@ fn list(store: &ConnectionStore, filter: Option<Provider>, json: bool) -> Result
             row.provider.id(),
             row.name.escape_debug().to_string(),
             row.locality,
-            if row.key_configured {
-                "Configured"
+            TR.text(if row.key_configured {
+                "ai-configured"
             } else {
-                "None"
-            },
-            if row.default { "Yes" } else { "No" },
+                "ai-none"
+            }),
+            TR.text(if row.default {
+                "common-yes"
+            } else {
+                "common-no"
+            }),
             row.endpoint,
             row.text_model.unwrap_or("-").escape_debug(),
             row.image_model.unwrap_or("-").escape_debug()
@@ -550,8 +575,10 @@ fn providers(json: bool) -> Result<()> {
         return print_json(&rows);
     }
     println!(
-        "{:<19} {:<9} CAPABILITIES (? = unknown)",
-        "PROVIDER", "API KEY"
+        "{:<19} {:<11} {}",
+        TR.text("ai-provider"),
+        TR.text("ai-api-key"),
+        TR.text("ai-provider-capabilities")
     );
     for row in rows {
         let hints = row
@@ -561,13 +588,13 @@ fn providers(json: bool) -> Result<()> {
             .chain(row.unknown.iter().map(|c| format!("{}?", c.into_str())))
             .collect::<Vec<_>>();
         println!(
-            "{:<19} {:<9} {}",
+            "{:<19} {:<11} {}",
             row.provider.id(),
-            if row.api_key_required {
-                "Required"
+            TR.text(if row.api_key_required {
+                "ai-required"
             } else {
-                "Optional"
-            },
+                "ai-optional"
+            }),
             hints.join(", ")
         );
     }
@@ -601,8 +628,11 @@ fn defaults(store: &ConnectionStore, json: bool) -> Result<()> {
         return print_json(&rows);
     }
     println!(
-        "{:<8} {:<20} {:<19} NAME",
-        "SCOPE", "CAPABILITY", "PROVIDER"
+        "{:<8} {:<20} {:<19} {}",
+        TR.text("ai-scope"),
+        TR.text("ai-capability"),
+        TR.text("ai-provider"),
+        TR.text("ai-name")
     );
     for row in rows {
         println!(
@@ -625,14 +655,15 @@ mod tests {
 
     #[test]
     fn model_flags_distinguish_catalogue_and_reported_support() {
+        let tr = i18n::Catalog::load(i18n::bundled_locales!("../locales"), Some("en-US")).unwrap();
         let mut model = ModelInfo::new("gpt-4o-mini".into());
         ai::CloudCatalogue::bundled().enrich(Provider::OpenAi, &mut model);
-        assert!(model_flags(&model).contains("text-generation [catalogue]"));
+        assert!(model_flags(&model, &tr).contains("text-generation [catalogue]"));
         model
             .capabilities
             .insert(Capability::TextGeneration, CapabilitySupport::Unsupported);
         ai::CloudCatalogue::bundled().enrich(Provider::OpenAi, &mut model);
-        let flags = model_flags(&model);
+        let flags = model_flags(&model, &tr);
         assert!(flags.contains("text-generation (unsupported)"));
         assert!(!flags.contains("text-generation (unsupported) [catalogue]"));
     }

@@ -11,6 +11,91 @@ use super::*;
 use crate::{CloudCatalogue, ModelKind};
 
 #[tokio::test]
+async fn openai_image_suggestions_only_fill_a_public_catalogue_gap() {
+    let server = MockServer::start().await;
+    let fixture = Fixture::new();
+    let (store, id, client) = setup(&fixture, &server, Provider::OpenAi).await;
+    let bundled = CloudCatalogue::bundled();
+    assert!(
+        client
+            .openai_image_suggestions(&store, id, &bundled)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
+
+    // A public refresh can deprecate the last image model in Rig's snapshot.
+    let mut feed = json!({});
+    for provider in [
+        "openai",
+        "google",
+        "anthropic",
+        "xai",
+        "groq",
+        "deepseek",
+        "mistral",
+        "openrouter",
+    ] {
+        feed[provider] = json!({"models":{"example":{"name":"Example"}}});
+    }
+    for model in bundled
+        .models(Provider::OpenAi)
+        .filter(|m| crate::is_image_suggestion(m))
+    {
+        feed["openai"]["models"][&model.id] = json!({"type":"image","status":"deprecated"});
+    }
+    let catalogue = CloudCatalogue::parse(&feed.to_string(), 1).unwrap();
+    assert!(
+        !catalogue
+            .models(Provider::OpenAi)
+            .any(crate::is_image_suggestion)
+    );
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .and(header("authorization", "Bearer original-api-key"))
+        .respond_with(response(json!({"data":[
+            {"id":"gpt-image-2"}, {"id":"gpt-image-2-2026-04-21"},
+            {"id":"gpt-image-2.5-flare"}, {"id":"gpt-image-2.5-flare"},
+            {"id":"gpt-image-future", "capabilities":{"image-generation":false}},
+            {"id":"future", "name":"New generator", "capabilities":{"image-generation":true}},
+            {"id":"gpt-4o-mini"}, {"id":"image-reader", "capabilities":["image-understanding"]}
+        ]})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let models = client
+        .openai_image_suggestions(&store, id, &catalogue)
+        .await
+        .unwrap();
+    assert_eq!(
+        models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        ["future", "gpt-image-2.5-flare"]
+    );
+    assert_eq!(models[0].display_name, "New generator");
+    assert!(models.iter().all(crate::is_image_suggestion));
+    assert!(
+        models
+            .iter()
+            .all(|model| crate::text_generation_support(model).is_unsupported())
+    );
+    assert!(
+        !catalogue
+            .models(Provider::OpenAi)
+            .any(crate::is_image_suggestion)
+    );
+    let (other, other_id, other_client) = setup(&Fixture::new(), &server, Provider::Gemini).await;
+    assert!(
+        other_client
+            .openai_image_suggestions(&other, other_id, &catalogue)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn openai_test_reads_only_first_page_and_list_follows_cursor() {
     let server = MockServer::start().await;
     let fixture = Fixture::new();

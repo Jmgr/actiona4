@@ -4,6 +4,7 @@
 //! message box, extra buttons also exit with status 1, but print their label.
 
 use std::{
+    borrow::Cow,
     ffi::OsString,
     fmt::Write,
     os::unix::ffi::OsStrExt,
@@ -38,8 +39,8 @@ const TOOL: LinuxTool = LinuxTool::Zenity(Zenity);
 
 impl Tool for Zenity {
     async fn message_box(&self, options: &MessageBoxOptions) -> Result<MessageBoxResult> {
-        let output = run(TOOL, message_box_args(options), None).await?;
-        message_box_result(options, &output)
+        let output = run(TOOL, message_box_args(options, &i18n::COMMON), None).await?;
+        message_box_result(options, &output, &i18n::COMMON)
     }
 
     async fn text_input(&self, options: &TextInputOptions) -> Result<Option<String>> {
@@ -107,15 +108,21 @@ impl Tool for Zenity {
     }
 }
 
-fn no_label(labels: &ButtonLabels) -> &str {
-    labels.no.as_deref().unwrap_or("No")
+fn no_label<'a>(labels: &'a ButtonLabels, tr: &'a i18n::Catalog) -> Cow<'a, str> {
+    labels
+        .no
+        .as_deref()
+        .map_or_else(|| tr.text("common-no"), Cow::Borrowed)
 }
 
 /// zenity tells extra buttons apart by printing their label, so when Cancel has the same label as
 /// No, a zero-width space keeps it distinct without changing how it looks.
-fn cancel_label(labels: &ButtonLabels) -> String {
-    let mut label = labels.cancel.as_deref().unwrap_or("Cancel").to_owned();
-    if label == no_label(labels) {
+fn cancel_label(labels: &ButtonLabels, tr: &i18n::Catalog) -> String {
+    let mut label = labels
+        .cancel
+        .clone()
+        .unwrap_or_else(|| tr.text("common-cancel").into_owned());
+    if label == no_label(labels, tr) {
         label.push('\u{200B}');
     }
     label
@@ -124,7 +131,7 @@ fn cancel_label(labels: &ButtonLabels) -> String {
 /// zenity has no OK/Cancel or Yes/No message box with a warning or error icon, so every message
 /// box is an info, warning or error dialog whose OK button is relabelled as needed, with No and
 /// Cancel added as extra buttons.
-fn message_box_args(options: &MessageBoxOptions) -> Vec<OsString> {
+fn message_box_args(options: &MessageBoxOptions, tr: &i18n::Catalog) -> Vec<OsString> {
     let kind = match options.icon {
         MessageBoxIcon::Info => "--info",
         MessageBoxIcon::Warning => "--warning",
@@ -140,19 +147,18 @@ fn message_box_args(options: &MessageBoxOptions) -> Vec<OsString> {
         option("--text", &options.text),
     ];
 
-    let accept_label = if buttons.has_no() {
-        Some(labels.yes.as_deref().unwrap_or("Yes"))
-    } else {
-        labels.ok.as_deref()
-    };
-    if let Some(label) = accept_label {
-        args.push(option("--ok-label", label));
-    }
     if buttons.has_no() {
-        args.push(option("--extra-button", no_label(labels)));
+        let yes = labels
+            .yes
+            .as_deref()
+            .map_or_else(|| tr.text("common-yes"), Cow::Borrowed);
+        args.push(option("--ok-label", yes.as_ref()));
+        args.push(option("--extra-button", no_label(labels, tr).as_ref()));
+    } else if let Some(ok) = &labels.ok {
+        args.push(option("--ok-label", ok));
     }
     if buttons.has_cancel() {
-        args.push(option("--extra-button", cancel_label(labels)));
+        args.push(option("--extra-button", cancel_label(labels, tr)));
     }
 
     args
@@ -161,17 +167,15 @@ fn message_box_args(options: &MessageBoxOptions) -> Vec<OsString> {
 fn message_box_result(
     options: &MessageBoxOptions,
     output: &ToolOutput,
+    tr: &i18n::Catalog,
 ) -> Result<MessageBoxResult> {
     let buttons = options.buttons;
     let labels = &options.labels;
 
     match output.status {
         Some(0) => Ok(buttons.accepted_result()),
-        Some(1) if buttons.has_no() && output.stdout == no_label(labels) => {
+        Some(1) if buttons.has_no() && output.stdout == no_label(labels, tr) => {
             Ok(MessageBoxResult::No)
-        }
-        Some(1) if buttons.has_cancel() && output.stdout == cancel_label(labels) => {
-            Ok(MessageBoxResult::Cancel)
         }
         Some(1) => Ok(buttons.dismissed_result()),
         _ => Err(output.unexpected(TOOL)),
@@ -538,6 +542,10 @@ mod tests {
         progress::ProgressState,
     };
 
+    fn translations(tag: &str) -> i18n::Catalog {
+        i18n::Catalog::load(i18n::bundled_locales!(), Some(tag)).unwrap()
+    }
+
     fn strings(args: &[OsString]) -> Vec<&str> {
         args.iter().map(|arg| arg.to_str().unwrap()).collect()
     }
@@ -557,7 +565,7 @@ mod tests {
         let options = message_box_options(MessageBoxButtons::Ok);
 
         assert_eq!(
-            strings(&message_box_args(&options)),
+            strings(&message_box_args(&options, &translations("en-US"))),
             [
                 "--warning",
                 "--no-markup",
@@ -566,7 +574,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            message_box_result(&options, &ToolOutput::new(1, "")).unwrap(),
+            message_box_result(&options, &ToolOutput::new(1, ""), &translations("en-US")).unwrap(),
             MessageBoxResult::Ok
         );
     }
@@ -582,7 +590,7 @@ mod tests {
         };
 
         assert_eq!(
-            strings(&message_box_args(&options)),
+            strings(&message_box_args(&options, &translations("en-US"))),
             [
                 "--warning",
                 "--no-markup",
@@ -595,7 +603,12 @@ mod tests {
         );
 
         let result = |status, stdout| {
-            message_box_result(&options, &ToolOutput::new(status, stdout)).unwrap()
+            message_box_result(
+                &options,
+                &ToolOutput::new(status, stdout),
+                &translations("en-US"),
+            )
+            .unwrap()
         };
         assert_eq!(result(0, ""), MessageBoxResult::Yes);
         assert_eq!(result(1, "Skip"), MessageBoxResult::No);
@@ -605,17 +618,26 @@ mod tests {
 
     #[test]
     fn message_box_keeps_clashing_labels_apart() {
+        let tr = translations("fr-FR");
         let mut options = message_box_options(MessageBoxButtons::YesNoCancel);
-        options.labels.no = Some("Cancel".to_owned());
+        let args = message_box_args(&options, &tr);
+        assert!(strings(&args).contains(&"--ok-label=Oui"));
+        assert!(strings(&args).contains(&"--extra-button=Non"));
+        assert_eq!(
+            message_box_result(&options, &ToolOutput::new(1, "Non"), &tr).unwrap(),
+            MessageBoxResult::No
+        );
 
-        let args = message_box_args(&options);
+        options.labels.no = Some("Annuler".to_owned());
+        let args = message_box_args(&options, &tr);
         let args = strings(&args);
-        assert!(args.contains(&"--extra-button=Cancel"));
-        assert!(args.contains(&"--extra-button=Cancel\u{200B}"));
+        assert!(args.contains(&"--extra-button=Annuler"));
+        assert!(args.contains(&"--extra-button=Annuler\u{200B}"));
 
-        let result = |stdout| message_box_result(&options, &ToolOutput::new(1, stdout)).unwrap();
-        assert_eq!(result("Cancel"), MessageBoxResult::No);
-        assert_eq!(result("Cancel\u{200B}"), MessageBoxResult::Cancel);
+        let result =
+            |stdout| message_box_result(&options, &ToolOutput::new(1, stdout), &tr).unwrap();
+        assert_eq!(result("Annuler"), MessageBoxResult::No);
+        assert_eq!(result("Annuler\u{200B}"), MessageBoxResult::Cancel);
     }
 
     #[test]
@@ -623,7 +645,7 @@ mod tests {
         let options = message_box_options(MessageBoxButtons::OkCancel);
 
         assert_eq!(
-            strings(&message_box_args(&options)),
+            strings(&message_box_args(&options, &translations("en-US"))),
             [
                 "--warning",
                 "--no-markup",
@@ -633,11 +655,16 @@ mod tests {
             ]
         );
         assert_eq!(
-            message_box_result(&options, &ToolOutput::new(0, "")).unwrap(),
+            message_box_result(&options, &ToolOutput::new(0, ""), &translations("en-US")).unwrap(),
             MessageBoxResult::Ok
         );
         assert_eq!(
-            message_box_result(&options, &ToolOutput::new(1, "Cancel")).unwrap(),
+            message_box_result(
+                &options,
+                &ToolOutput::new(1, "Cancel"),
+                &translations("en-US")
+            )
+            .unwrap(),
             MessageBoxResult::Cancel
         );
     }
@@ -647,7 +674,7 @@ mod tests {
         let options = message_box_options(MessageBoxButtons::YesNo);
 
         assert_eq!(
-            message_box_result(&options, &ToolOutput::new(1, "")).unwrap(),
+            message_box_result(&options, &ToolOutput::new(1, ""), &translations("en-US")).unwrap(),
             MessageBoxResult::No
         );
     }
@@ -656,7 +683,10 @@ mod tests {
     fn message_box_unexpected_status_is_an_error() {
         let options = message_box_options(MessageBoxButtons::Ok);
 
-        assert!(message_box_result(&options, &ToolOutput::new(255, "")).is_err());
+        assert!(
+            message_box_result(&options, &ToolOutput::new(255, ""), &translations("en-US"))
+                .is_err()
+        );
     }
 
     #[test]

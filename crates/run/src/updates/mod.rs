@@ -12,7 +12,7 @@ use tracing::{instrument, warn};
 use updater::Updater;
 use versions::SemVer;
 
-use crate::{args::Args, built_info};
+use crate::{TRANSLATIONS as TR, args::Args, built_info};
 
 #[cfg(linux)]
 mod linux;
@@ -118,9 +118,14 @@ pub async fn check_updates_now(config: &CommonConfig) -> Result<()> {
     }
 
     println!(
-        "{} is up to date (version {}).",
-        app_name(),
-        built_info::PKG_VERSION
+        "{}",
+        TR.format(
+            "update-current",
+            [
+                ("app", app_name()),
+                ("version", built_info::PKG_VERSION.to_owned())
+            ]
+        )
     );
 
     Ok(())
@@ -132,24 +137,35 @@ fn print_update_available(version_info: &VersionInfo, app_version: &SemVer) {
             print!("v");
         }
         println!();
-        println!("/!\\ {} /!\\", "NEW VERSION AVAILABLE".bold());
+        println!("/!\\ {} /!\\", TR.text("update-heading").bold());
 
         let since = OffsetDateTime::now_utc() - version_info.release_date;
         let since = StdDuration::try_from(since).map_or_else(
-            |_| "just now".to_owned(),
-            |since| format!("{} ago", HumanDuration(since)),
+            |_| TR.text("update-now").into_owned(),
+            |since| {
+                TR.format(
+                    "update-ago",
+                    [("duration", format!("{:#}", HumanDuration(since)))],
+                )
+            },
         );
 
         println!(
-            "You are running {} version {}, latest version is {},\nreleased {}.",
-            app_name(),
-            built_info::PKG_VERSION.bold(),
-            version_info.version.bold(),
-            since
+            "{}",
+            TR.format(
+                "update-details",
+                [
+                    ("app", app_name()),
+                    ("current", built_info::PKG_VERSION.bold().to_string()),
+                    ("latest", version_info.version.bold().to_string()),
+                    ("when", since)
+                ]
+            )
         );
         println!(
-            "Download: > {} <",
-            version_info.download_url.bright_blue().underline(),
+            "{} > {} <",
+            TR.text("update-download"),
+            version_info.download_url.bright_blue().underline()
         );
         for _ in 0..80 {
             print!("^");
@@ -157,13 +173,41 @@ fn print_update_available(version_info: &VersionInfo, app_version: &SemVer) {
         println!();
     } else {
         println!(
-            "New version available for {}: {} (current {}). Download: {}",
-            app_name(),
-            version_info.version,
-            app_version,
-            version_info.download_url
+            "{}",
+            TR.format(
+                "update-summary",
+                [
+                    ("app", app_name()),
+                    ("latest", version_info.version.to_string()),
+                    ("current", app_version.to_string()),
+                    ("url", version_info.download_url.clone())
+                ]
+            )
         );
     }
+}
+
+fn update_notification(info: &VersionInfo) -> (String, String) {
+    (
+        TR.text("update-available").into_owned(),
+        TR.format(
+            "update-available-body",
+            [
+                ("version", info.version.to_string()),
+                ("url", info.download_url.clone()),
+            ],
+        ),
+    )
+}
+
+fn failure_notification() -> (String, String) {
+    (
+        TR.text("update-failed").into_owned(),
+        TR.format(
+            "update-failed-body",
+            [("url", UPDATE_CHECK_FAILURE_URL.to_owned())],
+        ),
+    )
 }
 
 fn update_available_for_notification<'a>(

@@ -15,6 +15,8 @@ use color_eyre::{
 use jiff::fmt::friendly::SpanParser;
 use tokio::sync::mpsc;
 
+use crate::TRANSLATIONS as TR;
+
 fn parse_stop_key(s: &str) -> Result<enigo::Key> {
     let js_standard = JsStandardKey::from_str(s).map_err(|_| {
         eyre!(
@@ -50,9 +52,15 @@ pub async fn run_record(
     let mouse_position_interval = parser.parse_unsigned_duration(mouse_position_interval.trim())?;
 
     let stop_display = stop_keys.join(" + ");
-    println!("Recording... Press {stop_display} to stop.");
+    println!("{}", TR.format("macro-recording", [("keys", stop_display)]));
     if let Some(dur) = timeout {
-        println!("(timeout: {})", DurationUnit::from(dur));
+        println!(
+            "{}",
+            TR.format(
+                "macro-timeout",
+                [("duration", DurationUnit::from(dur).to_string())]
+            )
+        );
     }
 
     let config = RecordConfig {
@@ -72,13 +80,21 @@ pub async fn run_record(
 
     let duration = Duration::from_millis(data.metadata.duration_ms);
     println!(
-        "Recorded {} events ({}).",
-        data.events.len(),
-        DurationUnit::from(duration)
+        "{}",
+        TR.format(
+            "macro-recorded",
+            [
+                ("count", data.events.len().to_string()),
+                ("duration", DurationUnit::from(duration).to_string())
+            ]
+        )
     );
 
     data.save(file, runtime.task_tracker()).await?;
-    println!("Saved to {}", file.display());
+    println!(
+        "{}",
+        TR.format("macro-saved", [("path", file.display().to_string())])
+    );
 
     runtime.set_wait_at_end(WaitAtEnd::No);
     Ok(())
@@ -104,11 +120,19 @@ pub async fn run_play(
 
     let duration = Duration::from_millis(data.metadata.duration_ms);
     println!(
-        "Loaded macro: {} events, {}.",
-        data.events.len(),
-        DurationUnit::from(duration)
+        "{}",
+        TR.format(
+            "macro-loaded",
+            [
+                ("count", data.events.len().to_string()),
+                ("duration", DurationUnit::from(duration).to_string())
+            ]
+        )
     );
-    println!("Replaying at {speed}x speed...");
+    println!(
+        "{}",
+        TR.format("macro-replay", [("speed", speed.to_string())])
+    );
 
     let keyboard = runtime.keyboard()?;
     let mouse = runtime.mouse()?;
@@ -134,8 +158,15 @@ pub async fn run_play(
                 u64::try_from((u128::from(p.events_done) * 100) / u128::from(total)).unwrap_or(100)
             };
             eprint!(
-                "\rPlaying: {}/{} events ({}%)   ",
-                p.events_done, total, pct
+                "\r{}   ",
+                TR.format(
+                    "macro-playing",
+                    [
+                        ("done", p.events_done.to_string()),
+                        ("total", total.to_string()),
+                        ("percent", pct.to_string())
+                    ]
+                )
             );
         }
         println!();
@@ -153,7 +184,7 @@ pub async fn run_play(
     .await?;
 
     let _ = progress_handle.await;
-    println!("Done.");
+    println!("{}", TR.text("macro-done"));
 
     runtime.set_wait_at_end(WaitAtEnd::No);
     Ok(())

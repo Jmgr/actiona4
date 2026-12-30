@@ -30,7 +30,7 @@ use color_eyre::{
     config::HookBuilder,
     eyre::{Context, OptionExt, eyre},
 };
-use dialoguer::{Confirm, theme::ColorfulTheme};
+use dialoguer::Confirm;
 use installer_tools::path::{PathScope, add_directory_to_path, remove_directory_from_path};
 #[cfg(not(windows))]
 use rfd::{MessageButtons, MessageLevel};
@@ -65,6 +65,7 @@ mod config;
 mod init;
 mod macros;
 mod repl;
+mod translations;
 mod updates;
 mod watch;
 mod worker;
@@ -98,7 +99,8 @@ pub use actiona_core::runtime::ScriptCancelled;
 /// Exit code of a script stopped by the user, following the 128 + SIGINT shell convention.
 pub const CANCELLED_EXIT_CODE: u8 = 130;
 
-pub const NO_ARGS_MESSAGE: &str = "Actiona Run is a command-line tool.\n\nUse it from a terminal, for example:\n  actiona-run script.ts\n  actiona-run script.actiona\n  actiona-run repl\n\nFor full help, run:\n  actiona-run --help";
+use translations::PromptTheme;
+pub use translations::TRANSLATIONS;
 
 const fn run_mode(command: &Commands) -> &'static str {
     if command.is_editor_worker() {
@@ -128,7 +130,7 @@ pub fn run_cli() -> Result<()> {
     if env::args_os().len() == 1 && !stdin().is_terminal() {
         rfd::MessageDialog::new()
             .set_title("Actiona Run")
-            .set_description(NO_ARGS_MESSAGE)
+            .set_description(TRANSLATIONS.text("run-no-args").as_ref())
             .set_level(MessageLevel::Info)
             .set_buttons(MessageButtons::Ok)
             .show();
@@ -179,10 +181,12 @@ fn ensure_x11_session_available(
 }
 
 async fn setup(config: &CommonConfig, current_path: &Path) -> Result<()> {
-    println!("*** First time setup ***");
+    let tr = &*TRANSLATIONS;
+    let theme = PromptTheme::default();
+    println!("*** {} ***", tr.text("run-setup"));
 
-    let path_added = if Confirm::with_theme(&ColorfulTheme::default())
-        .with_prompt("Add actiona-run to the PATH?")
+    let path_added = if Confirm::with_theme(&theme)
+        .with_prompt(tr.text("run-add-path"))
         .default(true)
         .show_default(true)
         .interact()?
@@ -194,8 +198,8 @@ async fn setup(config: &CommonConfig, current_path: &Path) -> Result<()> {
     };
 
     let mut update_check = config.settings(|settings| settings.update_check);
-    update_check = Confirm::with_theme(&ColorfulTheme::default())
-        .with_prompt("Enable automatic update checks?")
+    update_check = Confirm::with_theme(&theme)
+        .with_prompt(tr.text("run-check-updates"))
         .default(update_check)
         .show_default(true)
         .interact()?;
@@ -204,8 +208,8 @@ async fn setup(config: &CommonConfig, current_path: &Path) -> Result<()> {
         .await?;
 
     let mut telemetry = config.settings(|settings| settings.telemetry.is_some());
-    telemetry = Confirm::with_theme(&ColorfulTheme::default())
-        .with_prompt("Help us improve Actiona (anonymous usage data)?")
+    telemetry = Confirm::with_theme(&theme)
+        .with_prompt(tr.text("run-telemetry"))
         .default(telemetry)
         .show_default(true)
         .interact()?;
@@ -216,14 +220,15 @@ async fn setup(config: &CommonConfig, current_path: &Path) -> Result<()> {
     if path_added {
         #[cfg(unix)]
         println!(
-            "To use actiona-run in this session, run:\n  export PATH=\"${{PATH}}:{}\"",
+            "{}\n  export PATH=\"${{PATH}}:{}\"",
+            tr.text("run-export-path"),
             current_path.display()
         );
         #[cfg(windows)]
-        println!("Please restart your terminal for the PATH change to take effect.");
+        println!("{}", tr.text("run-restart-terminal"));
     }
 
-    println!("Setup finished");
+    println!("{}", tr.text("run-setup-finished"));
 
     Ok(())
 }

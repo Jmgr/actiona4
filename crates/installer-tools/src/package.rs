@@ -128,7 +128,7 @@ impl PackagedFileDefinition {
     }
 }
 
-const PACKAGED_FILES: [PackagedFileDefinition; 8] = [
+const PACKAGED_FILES: [PackagedFileDefinition; 9] = [
     PackagedFileDefinition::new("target/i686-pc-windows-msvc/release/inno_plugin.dll")
         .with_destination_name("inno_plugin.dll")
         .exclude_from_archive()
@@ -137,6 +137,7 @@ const PACKAGED_FILES: [PackagedFileDefinition; 8] = [
     PackagedFileDefinition::new("target/release/actiona-run.exe").signed(),
     PackagedFileDefinition::new("target/release/extension-selection.exe").signed(),
     PackagedFileDefinition::new("target/release/extension-opencv.exe").signed(),
+    PackagedFileDefinition::new("target/release/extension-ui.exe").signed(),
     PackagedFileDefinition::new("target/release/actiona-editor.exe")
         .signed()
         .editor_only(),

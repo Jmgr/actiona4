@@ -34,7 +34,9 @@ static-dispatch.workspace = true
 zbus = { workspace = true, features = ["proxy", "tokio"] }
 
 [dependencies]
+i18n = { path = "../i18n" }
 types = { path = "../types" }
+ui-types = { path = "../ui-types" }
 
 jiff.workspace = true
 strum = { workspace = true, features = ["derive"] }

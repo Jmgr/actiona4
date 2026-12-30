@@ -70,7 +70,6 @@ pub const DEFAULT_UNDO_HISTORY_LIMIT: usize = 50;
 pub struct EditorSettings {
     pub max_recent_files: usize,
     pub undo_history_limit: usize,
-    pub language: Option<String>,
     pub theme: ThemePreference,
     #[serde(skip_serializing_if = "ShortcutOverrides::is_empty")]
     pub keyboard_shortcuts: ShortcutOverrides,
@@ -81,7 +80,6 @@ impl Default for EditorSettings {
         Self {
             max_recent_files: DEFAULT_RECENT_FILE_LIMIT,
             undo_history_limit: DEFAULT_UNDO_HISTORY_LIMIT,
-            language: None,
             theme: ThemePreference::System,
             keyboard_shortcuts: ShortcutOverrides::new(),
         }
@@ -448,19 +446,23 @@ mod tests {
                 .common
                 .edit(move |settings| settings.update_check = enabled);
             let telemetry = saver.common.edit(|settings| settings.set_telemetry(true));
+            let language = saver
+                .common
+                .edit(|settings| settings.language = Some("fr-FR".into()));
 
             external
                 .with_mut(|settings| settings.stop_hotkey = Some("none".to_owned()))
                 .await
                 .expect("change a shared setting from another store");
             // Shutdown still owns the writes if the UI stops waiting.
-            drop((recent_files, update_check, telemetry));
+            drop((recent_files, update_check, telemetry, language));
             saver.finish().await;
             editor.load().await.expect("reload editor settings");
             external.load().await.expect("reload shared settings");
             assert_eq!(editor.with(|settings| settings.max_recent_files), 25);
             assert_eq!(external.with(|settings| settings.update_check), enabled);
             assert!(external.with(|settings| settings.telemetry.is_some()));
+            assert!(external.with(|settings| settings.language.as_deref() == Some("fr-FR")));
             assert!(external.with(|settings| settings.stop_hotkey.as_deref() == Some("none")));
         }));
     }

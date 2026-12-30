@@ -36,6 +36,8 @@ pub struct FieldValue {
     pub disabled: bool,
     pub all_script: bool,
     pub generation_kind: Kind,
+    /// Only set for Generate JSON's schema. Any native target requires an object.
+    pub schema_requires_object: Option<bool>,
     /// Only fields with a shared target can offer connection-specific suggestions.
     pub model_connection: Option<ai::ConnectionTarget>,
 }
@@ -85,6 +87,7 @@ impl FieldValue {
                 disabled: false,
                 all_script: parameter.scriptable,
                 generation_kind: Kind::Text,
+                schema_requires_object: None,
                 model_connection: None,
             })
             .collect();
@@ -104,6 +107,11 @@ impl FieldValue {
         let values = serde_json::to_value(action).ok()?;
         for field in fields {
             let key = field.parameter.id;
+            if let ActionInstance::GenerateJson(json) = action
+                && key == json.schema.name()
+            {
+                *field.schema_requires_object.get_or_insert(false) |= *json.native_schema;
+            }
             if matches!(action, ActionInstance::GenerateImage(_)) {
                 field.generation_kind = Kind::Image;
             }

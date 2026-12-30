@@ -61,6 +61,8 @@ pub enum Input {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum Request {
+    /// One-way confirmation of the worker's single outstanding lifecycle event.
+    EventReceived,
     Execute(ExecutionId, Input),
     Stop(ExecutionId),
     Interactive(InteractiveRequestId, InteractiveRequest),
@@ -89,7 +91,6 @@ pub enum Event {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum EventReply {
-    Ack,
     AttachmentChunk(Option<Vec<u8>>),
 }
 

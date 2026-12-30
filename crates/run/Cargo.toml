@@ -50,6 +50,7 @@ common = { path = "../common" }
 config = { path = "../config" }
 execution = { path = "../execution" }
 file-format = { path = "../file-format" }
+i18n = { path = "../i18n" }
 installer-tools = { path = "../installer-tools" }
 updater = { path = "../updater" }
 

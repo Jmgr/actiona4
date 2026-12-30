@@ -168,10 +168,12 @@ fn message_box_args(options: &MessageBoxOptions) -> Vec<OsString> {
     match options.buttons {
         MessageBoxButtons::Ok => label("--ok-label", labels.ok.as_deref()),
         MessageBoxButtons::OkCancel => {
-            label("--yes-label", Some(labels.ok.as_deref().unwrap_or("OK")));
+            let ok = i18n::COMMON.text("common-ok");
+            let cancel = i18n::COMMON.text("common-cancel");
+            label("--yes-label", Some(labels.ok.as_deref().unwrap_or(&ok)));
             label(
                 "--no-label",
-                Some(labels.cancel.as_deref().unwrap_or("Cancel")),
+                Some(labels.cancel.as_deref().unwrap_or(&cancel)),
             );
         }
         MessageBoxButtons::YesNo => {

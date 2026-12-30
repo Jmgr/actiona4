@@ -2,7 +2,7 @@ use action_definition::{
     actions::{
         ActionInstance,
         mouse::{click::Click, scroll::Scroll},
-        window::message_box::{MessageBox, MessageBoxButtons},
+        ui::message_box::{MessageBox, MessageBoxButtons},
     },
     scriptable::Scriptable,
     tree::{ActionTree, Error},

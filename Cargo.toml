@@ -17,7 +17,9 @@ members = [
     "crates/extension",
     "crates/extensions/opencv",
     "crates/extensions/selection",
+    "crates/extensions/ui",
     "crates/file-format",
+    "crates/i18n",
     "crates/inno-plugin",
     "crates/installer-tools",
     "crates/macros",
@@ -25,6 +27,7 @@ members = [
     "crates/screenshot",
     "crates/secrets",
     "crates/types",
+    "crates/ui-types",
     "crates/updater",
     "crates/xtask",
 ]
@@ -156,6 +159,8 @@ fluent-langneg = "0.13.1"
 futures = "0.3.34"
 futures-util = "0.3.34"
 gpui-kit = "0.11.0"
+html-escape = "0.2.15"
+html5ever = "0.27.0"
 http-body = "1.1.0"
 http-body-util = "0.1.5"
 human-units = "0.6.0"
@@ -176,6 +181,7 @@ jiff = "0.2.46"
 jsonschema = { version = "0.68.0", default-features = false }
 libc = { version = "0.2.191", default-features = false }
 log = "0.4.35"
+markdown = "1.0.0"
 mime = "0.3.18"
 mime_guess = "2.0.5"
 noiselib = "0.2.4"

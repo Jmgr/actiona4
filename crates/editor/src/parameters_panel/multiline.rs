@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use icons::common::IconType;
 
-use super::{Field, codec};
+use super::{Field, codec, diagnostics::Language};
 use crate::{action_icons::to_gpui_icon, editor::picker, translations::Translations};
 
 /// The dialog owns a separate draft. A row writes back to its list editor,
@@ -23,7 +23,7 @@ use crate::{action_icons::to_gpui_icon, editor::picker, translations::Translatio
 pub(super) enum MultilineEditor {
     Parameter {
         field: Entity<Field>,
-        scripting: bool,
+        language: Option<Language>,
         paste_present: bool,
     },
     ListExpression(Entity<input::EditorState>),
@@ -66,14 +66,14 @@ impl MultilineEditor {
             }
             Self::Parameter {
                 field,
-                scripting,
+                language,
                 paste_present,
             } => field.update(cx, |field, cx| {
                 field.expanded = false;
                 let accepted = if !changed && !paste_present {
                     field.commit(window, cx)
                 } else {
-                    let value = if *scripting {
+                    let value = if matches!(language, Some(Language::Script)) {
                         codec::expression(field.data.parameter, text.as_str())
                     } else {
                         codec::encode(field.data.parameter, text.to_string().into())
@@ -147,30 +147,41 @@ impl MultilineEditor {
     }
 
     pub fn open(self, title: SharedString, text: String, window: &mut Window, cx: &mut App) {
-        let (scripting, apply_id, cancel_id) = match &self {
-            Self::Parameter { scripting, .. } if window.has_active_dialog(cx) => (
-                *scripting,
+        let (language, apply_id, cancel_id) = match &self {
+            Self::Parameter { language, .. } if window.has_active_dialog(cx) => (
+                *language,
                 "apply-input-expression",
                 "cancel-input-expression",
             ),
-            Self::Parameter { scripting, .. } => (*scripting, "apply", "cancel"),
-            Self::ListExpression(_) => (true, "apply-expression", "cancel-expression"),
+            Self::Parameter { language, .. } => (*language, "apply", "cancel"),
+            Self::ListExpression(_) => (
+                Some(Language::Script),
+                "apply-expression",
+                "cancel-expression",
+            ),
         };
         let original = SharedString::from(text);
         let state = cx.new(|cx| {
             input::EditorState::new(window, cx)
                 .default_value(original.clone())
-                .language(if scripting { "typescript" } else { "text" })
-                .line_number(scripting)
-                .soft_wrap(!scripting)
+                .language(match language {
+                    Some(Language::Script) => "typescript",
+                    Some(Language::Schema { .. }) => "json",
+                    None => "text",
+                })
+                .line_number(language.is_some())
+                .soft_wrap(language.is_none())
         });
+        if let Some(language) = language {
+            language.watch(&state, window, cx);
+        }
         let focus = state.focus_handle(cx);
         window.open_dialog(cx, move |dialog, _, cx| {
             let tr = cx.global::<Translations>();
             let error = match &self {
                 Self::Parameter {
                     field,
-                    scripting: false,
+                    language: None,
                     ..
                 } => field
                     .read(cx)
@@ -201,7 +212,7 @@ impl MultilineEditor {
                     DialogFooter::new()
                         .child(
                             Button::new(cancel_id)
-                                .label(tr.text("editor-save-cancel"))
+                                .label(tr.text("common-cancel"))
                                 .on_click(move |_, window, cx| {
                                     cancel.cancel(cx);
                                     window.close_dialog(cx);
@@ -213,6 +224,13 @@ impl MultilineEditor {
                                 .label(tr.text("editor-param-apply"))
                                 .on_click(move |_, window, cx| {
                                     let text = state.read(cx).value();
+                                    if let Some(language) = language
+                                        && !language.check_now(&state, &text, cx)
+                                    {
+                                        state.focus_handle(cx).focus(window, cx);
+                                        window.refresh();
+                                        return;
+                                    }
                                     let changed = text != original;
                                     if !invalid && apply.apply(text, changed, window, cx) {
                                         window.close_dialog(cx);
@@ -223,14 +241,16 @@ impl MultilineEditor {
                 .content(move |content, window, cx| {
                     content
                         .h((window.viewport_size().height - px(200.)).clamp(px(100.), px(440.)))
-                        .when(scripting, |content| {
+                        .when(matches!(language, Some(Language::Script)), |content| {
                             content.child(Self::toolbar(&editor, window, cx))
                         })
-                        .children(
-                            error
-                                .clone()
-                                .map(|message| div().text_color(cx.theme().danger).child(message)),
-                        )
+                        .children(error.clone().map(|message| {
+                            div()
+                                .id("parameter-multiline-error")
+                                .test_support()
+                                .text_color(cx.theme().danger)
+                                .child(message)
+                        }))
                         .child(
                             div()
                                 .id("parameter-multiline")
@@ -242,7 +262,7 @@ impl MultilineEditor {
                                     Editor::new(&editor)
                                         .aria_label(title.clone())
                                         .size_full()
-                                        .when(!scripting, |editor| {
+                                        .when(language.is_none(), |editor| {
                                             editor
                                                 .font_family(cx.theme().font_family.clone())
                                                 .text_sm()

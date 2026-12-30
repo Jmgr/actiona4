@@ -1,4 +1,7 @@
-use ai::{Capability, ModelSpec, Provider, is_dated_model, text_generation_support, token_pricing};
+use ai::{
+    Capability, ModelSpec, Provider, is_dated_model, is_image_suggestion, text_generation_support,
+    token_pricing,
+};
 use gpui_kit::{
     App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window,
@@ -201,16 +204,10 @@ fn model_groups<'a>(
     let mut snapshots = SearchableGroup::new(tr.text("editor-ai-snapshots"));
     for (provider, model) in models {
         let supported = match kind {
-            Kind::Text => text_generation_support(model).is_supported(),
-            // Mixed output modalities alone can also describe research agents.
-            Kind::Image => {
-                model.details.kind.as_deref() == Some("image")
-                    || (model.details.kind.is_none()
-                        && model.input.text
-                        && model.details.output.is_some_and(|o| o.image && !o.text))
-            }
+            Kind::Text => !model.deprecated && text_generation_support(model).is_supported(),
+            Kind::Image => is_image_suggestion(model),
         };
-        if model.deprecated || !kind.supports(provider) || !supported {
+        if !kind.supports(provider) || !supported {
             continue;
         }
         let item = Item::model(kind, provider, model, tr);

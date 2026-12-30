@@ -232,9 +232,7 @@ async fn process_dot_command(command: ReplArgs, script_engine: &Engine) -> Resul
             ReplArgs::command().write_long_help(&mut out)?;
             print!("{}", String::from_utf8(out)?);
             println!();
-            println!("Keyboard:");
-            println!("  Ctrl+C  Cancel current input");
-            println!("  Ctrl+D  Exit the REPL");
+            println!("{}", crate::TRANSLATIONS.text("run-repl-keyboard"));
         }
     }
 
@@ -293,9 +291,9 @@ pub async fn repl(script_engine: Engine, cancellation_token: CancellationToken) 
         history_file_path().unwrap_or_else(|| Path::new(HISTORY_FILENAME).to_path_buf());
     _ = repl.load_history(&history_filepath);
 
-    println!("Actiona Run 💻 REPL (Read-Eval-Print-Loop)\n");
-    println!("Use Ctrl+D or enter \".exit\" to exit.");
-    println!("Enter \".help\" to display help.");
+    let tr = &*crate::TRANSLATIONS;
+    println!("{}\n", tr.text("run-repl-welcome"));
+    println!("{}", tr.text("run-repl-help"));
 
     loop {
         if cancellation_token.is_cancelled() {
@@ -346,7 +344,7 @@ pub async fn repl(script_engine: Engine, cancellation_token: CancellationToken) 
                             None
                         } else if value.is_promise() {
                             let rendered = format_js_value_for_console(value.clone());
-                            Some(format!("{rendered} (hint: call `await {line}`)"))
+                            Some(format!("{rendered} {}", await_hint(&line)))
                         } else {
                             Some(format_js_value_for_console(value))
                         })
@@ -381,7 +379,7 @@ pub async fn repl(script_engine: Engine, cancellation_token: CancellationToken) 
                         if let Some(receiver) =
                             missing_await_promise_receiver_hint(&script_engine, &line, &err).await
                         {
-                            eprintln!("(hint: call `await {receiver}`)");
+                            eprintln!("{}", await_hint(&receiver));
                         }
                     }
                     None => {
@@ -395,7 +393,7 @@ pub async fn repl(script_engine: Engine, cancellation_token: CancellationToken) 
                 if cancellation_token.is_cancelled() {
                     break;
                 }
-                println!("(hint: press Ctrl+D to exit)");
+                println!("{}", tr.text("run-repl-exit"));
             }
             Err(ReadlineError::Eof) => {
                 // Ctrl + D
@@ -414,6 +412,10 @@ pub async fn repl(script_engine: Engine, cancellation_token: CancellationToken) 
     repl.save_history(&history_filepath)?;
 
     Ok(())
+}
+
+fn await_hint(code: &str) -> String {
+    crate::TRANSLATIONS.format("run-repl-await", [("code", format!("`await {code}`"))])
 }
 
 // `idx` comes from `match_indices`, so it always lands on a char boundary.

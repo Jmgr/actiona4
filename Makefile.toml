@@ -111,7 +111,7 @@ args = ["build", "-p", "run"]
 [tasks.build-extensions]
 description = "Build runtime extension binaries."
 command = "cargo"
-args = ["build", "-p", "extension-selection", "-p", "extension-opencv"]
+args = ["build", "-p", "extension-selection", "-p", "extension-opencv", "-p", "extension-ui"]
 
 [tasks.build-actiona-run.windows]
 args = ["build", "-p", "run", "--features", "run/windows-bin"]
@@ -266,6 +266,8 @@ args = [
     "extension-selection",
     "-p",
     "extension-opencv",
+    "-p",
+    "extension-ui",
     "--release",
 ]
 

@@ -815,6 +815,30 @@ fn saving_before_opening_a_hard_link_keeps_the_just_saved_edits(cx: &TestAppCont
 }
 
 #[gpui_kit::test]
+fn delete_skips_branch_headings_and_keeps_keyboard_selection(cx: &TestAppContext) {
+    let dir = tempdir().unwrap();
+    let (editor, mut cx) = sample_fixture(cx, dir.path());
+    // Click is inside Yes, followed by two empty branches and a Scroll action.
+    cx.update(|window, cx| window.click(("script-row", 2_usize), cx));
+    cx.simulate_keystrokes("delete");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.within("parameters-panel").find("amount");
+    });
+    cx.simulate_keystrokes("delete");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.within("parameters-panel").find("text");
+    });
+    cx.simulate_keystrokes("delete");
+    cx.cx.read(|cx| {
+        let panel = editor.read(cx).script_panel.read(cx);
+        assert!(panel.snapshot(cx).visible_rows().is_empty());
+        assert!(!panel.can_delete_selected_actions(cx));
+    });
+}
+
+#[gpui_kit::test]
 fn script_filter_shortcut_scope_and_escape_preserve_the_document(cx: &TestAppContext) {
     let dir = tempdir().unwrap();
     let (editor, mut cx) = sample_fixture(cx, dir.path());
@@ -1557,6 +1581,112 @@ fn generate_text_model_allows_manual_entry_without_changing_connection(cx: &Test
 }
 
 #[gpui_kit::test]
+fn generate_json_schema_validates_on_enter_blur_and_apply(cx: &TestAppContext) {
+    use action_definition::actions::GenerateJson;
+
+    let dir = tempdir().unwrap();
+    let mut script = Script::new();
+    let tree = script.actions_mut();
+    let id = tree
+        .append_new_action(&GenerateJson::DEFINITION, tree.root())
+        .unwrap();
+    let (editor, mut cx) = fixture(cx, dir.path(), script);
+    cx.update(|window, cx| window.click(("script-row", 0_usize), cx));
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("parameter-section-advanced", cx);
+    });
+    let stored = |cx: &VisualTestContext| {
+        cx.cx.read(|cx| {
+            let panel = editor.read(cx).script_panel.read(cx);
+            let schema = panel.snapshot(cx).action_parameter(id, "schema").unwrap();
+            (panel.revision(cx), schema["value"].clone())
+        })
+    };
+    click_parameter(&mut cx, "schema");
+    let long = format!(r#"{{"type":"bad","description":"{}"}}"#, "x".repeat(180));
+    cx.update(|window, cx| window.input(&long, cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.simulate_keystrokes("enter");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .painted_underlines()
+                .iter()
+                .any(|line| line.wavy.as_bool()),
+            "inline schema underline"
+        );
+    });
+    assert_eq!(stored(&cx), (0, serde_json::Value::Null));
+    cx.simulate_keystrokes("ctrl-a");
+    cx.update(|window, cx| window.input(r#"{"type":"wrong"}"#, cx));
+    click_parameter(&mut cx, "result");
+    assert_eq!(stored(&cx), (0, serde_json::Value::Null));
+    cx.simulate_keystrokes("ctrl-a");
+    cx.update(|window, cx| window.input("{}", cx));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(stored(&cx), (1, "{}".into()));
+
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.within("native_schema").click("boolean", cx);
+    });
+    cx.run_until_parked();
+    click_parameter(&mut cx, "schema");
+    cx.simulate_keystrokes("ctrl-a");
+    cx.update(|window, cx| window.input("true", cx));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(stored(&cx), (2, "{}".into()));
+    cx.simulate_keystrokes("escape");
+
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.within("schema").click("expand", cx);
+    });
+    cx.run_until_parked();
+    for invalid in ["{\ninvalid", "{\n  \"$ref\": \"#/$defs/missing\"\n}"] {
+        cx.simulate_keystrokes("ctrl-a");
+        cx.update(|window, cx| {
+            window.input(invalid, cx);
+            window.render_frame(cx);
+            assert!(window.try_find("parameter-multiline-error").is_none());
+            window.click("apply", cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find("parameter-multiline");
+            assert!(window.try_find("parameter-multiline-error").is_none());
+            assert!(
+                window
+                    .painted_underlines()
+                    .iter()
+                    .any(|line| line.wavy.as_bool()),
+                "multiline schema underline"
+            );
+        });
+        assert_eq!(stored(&cx), (2, "{}".into()));
+    }
+    let valid = "{\n  \"type\": \"integer\"\n}";
+    cx.simulate_keystrokes("ctrl-a");
+    cx.update(|window, cx| {
+        window.input(valid, cx);
+        window.click("apply", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(stored(&cx), (3, valid.into()));
+    cx.update(|window, cx| assert!(!window.has_active_dialog(cx)));
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.within("schema").click("clear", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(stored(&cx), (4, serde_json::Value::Null));
+}
+
+#[gpui_kit::test]
 fn disabled_ai_keeps_existing_generate_text_parameters(cx: &TestAppContext) {
     use action_definition::actions::GenerateText;
 
@@ -1835,6 +1965,114 @@ fn parameter_script_undo_and_mode_switch(cx: &TestAppContext) {
             320
         );
         assert_eq!(panel.revision(cx), 0);
+    });
+}
+
+#[gpui_kit::test]
+fn parameter_multiline_source_preserves_code_when_expanded(cx: &TestAppContext) {
+    use action_definition::actions::{ActionInstance, Code};
+
+    let dir = tempdir().unwrap();
+    let mut script = Script::new();
+    let tree = script.actions_mut();
+    let source = "const path = standardPaths.home + '/a-long-preview-name.png';\nawait vars.image.save(path);";
+    tree.append_action_instance(ActionInstance::Code(Code::new(source).into()), tree.root())
+        .unwrap();
+    let (_editor, mut cx) = fixture(cx, dir.path(), script);
+    cx.update(|window, cx| window.click(("script-row", 0_usize), cx));
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let source = window.find("source").bounds();
+        let branches = window.find("branches").bounds();
+        assert!(source.bottom() <= branches.top());
+        let mut field = window.within("source");
+        let viewport = field.find("source-viewport").bounds();
+        let marker = field.find("source-continuation").bounds();
+        let expand = field.find("expand").bounds();
+        assert!(viewport.size.width > px(0.) && marker.size.width > px(0.));
+        assert!(viewport.right() <= marker.left());
+        assert!(marker.right() <= expand.left());
+        field.click("expand", cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-a ctrl-c");
+    assert_eq!(
+        cx.cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some(source)
+    );
+    cx.update(|window, cx| {
+        window.input("println(42);", cx);
+        window.click("apply", cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let field = window.within("source");
+        assert!(field.try_find("source-continuation").is_none());
+        assert!(field.try_find("expand").is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn parameter_multiline_script_reports_syntax_errors_while_editing(cx: &TestAppContext) {
+    use std::time::Duration;
+
+    use action_definition::actions::Code;
+    let dir = tempdir().unwrap();
+    let mut script = Script::new();
+    let tree = script.actions_mut();
+    let id = tree
+        .append_new_action(&Code::DEFINITION, tree.root())
+        .unwrap();
+    let (editor, mut cx) = fixture(cx, dir.path(), script);
+    cx.update(|window, cx| window.click(("script-row", 0_usize), cx));
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.within("source").click("expand", cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.input("const broken: number = ;", cx));
+    cx.run_until_parked();
+    cx.cx.executor().advance_clock(Duration::from_millis(300));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("parameter-multiline-error").is_none());
+        assert!(
+            window
+                .painted_underlines()
+                .iter()
+                .any(|line| line.wavy.as_bool()),
+            "script underline"
+        );
+        window.click("apply", cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        assert!(window.has_active_dialog(cx));
+        assert_eq!(editor.read(cx).script_panel.read(cx).revision(cx), 0);
+    });
+    cx.simulate_keystrokes("ctrl-a");
+    let valid = "const value: number = 42;\nawait sleep(value);";
+    cx.update(|window, cx| window.input(valid, cx));
+    cx.run_until_parked();
+    cx.cx.executor().advance_clock(Duration::from_millis(300));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("parameter-multiline-error").is_none());
+        assert!(
+            !window
+                .painted_underlines()
+                .iter()
+                .any(|line| line.wavy.as_bool())
+        );
+        window.click("apply", cx);
+    });
+    cx.run_until_parked();
+    cx.cx.read(|cx| {
+        let tree = editor.read(cx).script_panel.read(cx).snapshot(cx);
+        assert_eq!(tree.action_parameter(id, "source").unwrap(), valid);
     });
 }
 

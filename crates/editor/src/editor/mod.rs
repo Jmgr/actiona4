@@ -10,6 +10,7 @@ mod save;
 
 use std::path::PathBuf;
 
+use async_compat::Compat;
 use execution::{DocumentId, Execution, ExecutionManager};
 use file_format::Script;
 use gpui_kit::{
@@ -24,6 +25,7 @@ use gpui_kit::{
     div,
     prelude::FluentBuilder as _,
 };
+use tokio::signal::ctrl_c;
 
 use self::recent::RecentScripts;
 use crate::{
@@ -372,6 +374,27 @@ impl Editor {
 
     const fn file_commands_available(&self) -> bool {
         !self.opening && !self.unsaved_prompt_open && self.pending_save.is_none()
+    }
+
+    // Workers run in their own process groups. Keep the IPC host alive until
+    // normal editor shutdown has asked them to exit and reaped them.
+    pub(crate) fn watch_interrupts(window: &Window, cx: &Context<Self>) {
+        cx.spawn_in(window, async move |editor, cx| {
+            loop {
+                if let Err(error) = Compat::new(ctrl_c()).await {
+                    eprintln!("Failed to listen for Ctrl+C ({error})");
+                    break;
+                }
+                // Closing can be cancelled at the unsaved changes prompt.
+                if editor
+                    .update_in(cx, |editor, window, cx| editor.on_quit(&Quit, window, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn on_quit(&mut self, _action: &Quit, window: &mut Window, cx: &mut Context<Self>) {

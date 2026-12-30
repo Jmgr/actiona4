@@ -112,12 +112,20 @@ impl<P: Protocol> Host<P> {
     }
 
     pub async fn run(&self, ready: oneshot::Sender<()>) -> Result<()> {
-        let result = self.run_inner(ready).await;
+        let result = self.run_inner(ready, true).await;
         self.connected.send_replace(false);
         result
     }
 
-    async fn run_inner(&self, ready: oneshot::Sender<()>) -> Result<()> {
+    /// Supervise one process. Stateful clients must fail pending operations
+    /// on disconnect and decide when to start a fresh session.
+    pub async fn run_once(&self, ready: oneshot::Sender<()>) -> Result<()> {
+        let result = self.run_inner(ready, false).await;
+        self.connected.send_replace(false);
+        result
+    }
+
+    async fn run_inner(&self, ready: oneshot::Sender<()>, restart: bool) -> Result<()> {
         let mut ready = Some(ready);
         loop {
             if self.token.is_cancelled() {
@@ -149,7 +157,7 @@ impl<P: Protocol> Host<P> {
                 Ok(child) => child,
                 Err(e) => {
                     error!("failed to spawn process: {e}");
-                    if restart_delay_cancelled(&self.token).await {
+                    if !restart || restart_delay_cancelled(&self.token).await {
                         return Ok(());
                     }
                     continue;
@@ -180,7 +188,7 @@ impl<P: Protocol> Host<P> {
                 info!("started process with PID {pid}");
             } else {
                 error!("started process but it exited immediately");
-                if restart_delay_cancelled(&self.token).await {
+                if !restart || restart_delay_cancelled(&self.token).await {
                     return Ok(());
                 }
                 continue;
@@ -207,7 +215,7 @@ impl<P: Protocol> Host<P> {
             match connect_result {
                 None => {
                     // Child died pre-connect: inner host is still usable.
-                    if restart_delay_cancelled(&self.token).await {
+                    if !restart || restart_delay_cancelled(&self.token).await {
                         return Ok(());
                     }
                     continue;
@@ -216,6 +224,9 @@ impl<P: Protocol> Host<P> {
                     // Mid-handshake failure: inner host is dead, must rebuild.
                     error!("client failed to connect: {e}; rebuilding host");
                     let _ = child.kill().await;
+                    if !restart {
+                        return Err(e);
+                    }
                     self.replace_inner().await?;
                     if restart_delay_cancelled(&self.token).await {
                         return Ok(());
@@ -255,6 +266,9 @@ impl<P: Protocol> Host<P> {
             }
 
             self.connected.send_replace(false);
+            if !restart {
+                return Ok(());
+            }
             self.replace_inner().await?;
             if restart_delay_cancelled(&self.token).await {
                 return Ok(());

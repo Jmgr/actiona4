@@ -295,7 +295,9 @@ fn run_linuxdeploy(
         .arg("--executable")
         .arg(selection_binary)
         .arg("--executable")
-        .arg(opencv_binary);
+        .arg(opencv_binary)
+        .arg("--executable")
+        .arg(require_binary(release_dir, "extension-ui")?);
 
     if package_kind == PackageKind::Editor {
         cmd.arg("--executable")

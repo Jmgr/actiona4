@@ -31,7 +31,9 @@ mod provider;
 mod store;
 
 pub use capability::{Capability, CapabilitySupport};
-pub use catalogue::{CloudCatalogue, is_dated_model, text_generation_support, token_pricing};
+pub use catalogue::{
+    CloudCatalogue, is_dated_model, is_image_suggestion, text_generation_support, token_pricing,
+};
 #[cfg(feature = "mock-generation")]
 pub use client::MOCK_IMAGE_GENERATION;
 pub use client::{
@@ -48,7 +50,7 @@ pub use generation::{
     Generation, GenerationMetadata, TextProgress, TextProgressHandler, generate_number,
     generate_text, stream_text,
 };
-pub use json::{JsonOptions, generate_json};
+pub use json::{JsonOptions, SchemaError, generate_json, validate_json_schema};
 pub use locality::{ConnectionScope, ConnectionTarget, Locality};
 pub use model::{Discovery, DiscoveryWarning, ModelInfo, ModelKind};
 pub use provider::Provider;

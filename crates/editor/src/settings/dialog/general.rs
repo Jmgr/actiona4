@@ -108,13 +108,12 @@ impl SettingsDialog {
                 .iter()
                 .map(|locale| (locale.id.to_string().into(), locale.name.into())),
         );
-        let editor = self.settings_saver.editor.clone();
         let dialog = cx.weak_entity();
         let language = dropdown(
             "settings-language",
             translations.text("editor-settings-language"),
             languages,
-            &editor.with(|settings| {
+            &self.settings_saver.common.with(|settings| {
                 settings
                     .language
                     .as_deref()
@@ -146,7 +145,7 @@ impl SettingsDialog {
                     };
                     let save = dialog
                         .settings_saver
-                        .editor
+                        .common
                         .edit(move |settings| settings.language = language);
                     dialog.observe_save_with(
                         save,

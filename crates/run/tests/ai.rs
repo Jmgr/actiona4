@@ -23,6 +23,8 @@ mod tests {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_actiona-run"));
         cmd.env("HOME", home)
             .env("XDG_CONFIG_HOME", home.join("config"))
+            .env("LC_ALL", "en_US.UTF-8")
+            .env_remove("LANGUAGE")
             .env("XDG_STATE_HOME", home.join("state"))
             .env(DISABLE_CRASH_REPORTING_ENV, "1")
             .env_remove("DISPLAY")
@@ -40,6 +42,25 @@ mod tests {
             result.stderr
         })
         .expect("UTF-8")
+    }
+
+    #[test]
+    fn saved_language_localizes_output_without_changing_json() {
+        let home = tempfile::tempdir().unwrap();
+        let directory = home.path().join("config/actiona");
+        fs::create_dir_all(&directory).unwrap();
+        let settings = directory.join(config::CommonSettings::FILENAME);
+        let run = |args: &[&str]| output(runner(home.path()).arg("ai").args(args), true);
+        fs::write(&settings, "language = 'en-US'").unwrap();
+        assert!(run(&["providers"]).contains("PROVIDER"));
+        let json = run(&["providers", "--json"]);
+        fs::write(&settings, "language = 'fr-FR'").unwrap();
+        let table = run(&["providers"]);
+        assert!(table.contains("FOURNISSEUR") && table.contains("CLÉ API"));
+        assert!(table.contains("openai-compatible"));
+        assert_eq!(json, run(&["providers", "--json"]));
+        assert_eq!(run(&["add", "ollama", "Home"]).trim(), "Connexion ajoutée.");
+        assert_eq!(run(&["default", "ollama"]).trim(), "Home");
     }
 
     #[test]

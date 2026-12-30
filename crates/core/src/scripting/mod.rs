@@ -34,6 +34,7 @@ mod diagnostics;
 mod error;
 pub mod typescript;
 
+pub(crate) use diagnostics::is_valid_js_identifier;
 pub(in crate::scripting) use diagnostics::new_tty_handler;
 #[cfg(test)]
 use diagnostics::{

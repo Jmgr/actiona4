@@ -8,9 +8,9 @@ use action_definition::{
         mouse::click::Click,
         random::{RandomBranch, RandomInteger, RandomItem, RandomNumber, RandomString},
         system::{Code, Open},
-        window::message_box::MessageBox,
+        ui::{Show, message_box::MessageBox},
     },
-    parameters::duration::DurationValue,
+    parameters::{duration::DurationValue, source_code::SourceCode},
     scriptable::Scriptable,
 };
 use serde_json::json;
@@ -82,6 +82,17 @@ mod tests {
     #[test]
     fn code_roundtrips() {
         assert_roundtrips(&ActionInstance::Code(Code::default().into()));
+    }
+
+    #[test]
+    fn show_roundtrips() {
+        assert_roundtrips(&ActionInstance::Show(
+            Show {
+                value: SourceCode::new("vars.image").into(),
+                title: Scriptable::new_static(Some("Screenshot".into())).into(),
+            }
+            .into(),
+        ));
     }
 
     #[test]
@@ -229,6 +240,7 @@ mod tests {
                 "title": { "mode": "static", "value": null },
                 "text": { "mode": "static", "value": "" },
                 "buttons": "ok",
+                "format": "automatic",
                 "icon": { "mode": "static", "value": null },
                 "ok_label": { "mode": "static", "value": null },
                 "yes_label": { "mode": "static", "value": null },

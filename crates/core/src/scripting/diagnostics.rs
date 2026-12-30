@@ -291,7 +291,7 @@ fn is_identifier_boundary(line: &str, start_byte: usize, end_byte: usize) -> boo
         && next.is_none_or(|ch| !is_js_identifier_continue(ch))
 }
 
-fn is_valid_js_identifier(identifier: &str) -> bool {
+pub fn is_valid_js_identifier(identifier: &str) -> bool {
     let mut chars = identifier.chars();
     let Some(first) = chars.next() else {
         return false;

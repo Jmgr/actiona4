@@ -17,6 +17,7 @@ use tokio::{join, sync::oneshot};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use tracing::{error, warn};
 
+pub use super::ui::UiClient;
 use crate::{
     api::image::find_image::{OpenCVClient, ProgressHandler, ProgressRegistry},
     runtime::async_resource::AsyncResource,
@@ -43,6 +44,7 @@ pub type ExtensionHandle<T> = AsyncResource<Option<Arc<T>>>;
 
 #[derive(Clone, Debug)]
 pub struct Extensions {
+    ui: Option<Arc<UiClient>>,
     selection: ExtensionHandle<Host<SelectionProtocol>>,
     opencv: ExtensionHandle<OpenCVClient>,
 }
@@ -56,6 +58,7 @@ impl Extensions {
     ) -> Result<Self> {
         if discovery == ExtensionDiscovery::None {
             return Ok(Self {
+                ui: None,
                 selection: AsyncResource::with_value(None, cancellation_token.clone()),
                 opencv: AsyncResource::with_value(None, cancellation_token),
             });
@@ -94,7 +97,23 @@ impl Extensions {
         selection_result?;
         opencv_result?;
 
-        Ok(Self { selection, opencv })
+        let ui = (discovery == ExtensionDiscovery::All).then(|| {
+            Arc::new(UiClient::new(
+                directory.to_owned(),
+                task_tracker,
+                cancellation_token,
+                process_group,
+            ))
+        });
+        Ok(Self {
+            ui,
+            selection,
+            opencv,
+        })
+    }
+
+    pub fn ui(&self) -> Result<Arc<UiClient>> {
+        self.ui.clone().ok_or_eyre("UI extension is not available")
     }
 
     pub async fn maybe_selection(&self) -> Result<Option<Arc<Host<SelectionProtocol>>>> {
@@ -235,7 +254,7 @@ fn spawn_host<P: Protocol, T: Send + Sync + 'static>(
 ///
 /// A missing extension is not fatal: the features it backs report a clear
 /// error when used, and everything else keeps working.
-fn find_extension_executable(name: &str, directory: &Path) -> Option<PathBuf> {
+pub(super) fn find_extension_executable(name: &str, directory: &Path) -> Option<PathBuf> {
     let candidates = extension_executable_candidates(name, directory);
     let found = candidates
         .iter()

@@ -36,6 +36,7 @@ impl Load {
 #[derive(Default)]
 pub struct Choices {
     catalogue: Option<CloudCatalogue>,
+    account_images: Vec<ModelSpec>,
     pub default_id: Option<String>,
     providers: Vec<Provider>,
     pub(super) server: Option<(Provider, Vec<ModelInfo>)>,
@@ -80,7 +81,42 @@ impl Choices {
         supported.next().is_none().then_some(&only.id)
     }
 
+    async fn cloud(
+        providers: Vec<Provider>,
+        load: Load,
+        image_account: Option<(&ConnectionStore, ConnectionId)>,
+    ) -> ai::Result<Self> {
+        let account = image_account.filter(|_| load == Load::Force);
+        let catalogue = match load.catalogue().await {
+            Ok(data) => data,
+            Err(error) if account.is_some() => {
+                // A failed public refresh shouldn't block a saved account if
+                // the same gap is present in the last successful catalogue.
+                let cached = CloudCatalogue::cached().await;
+                if cached.models(Provider::OpenAi).any(ai::is_image_suggestion) {
+                    return Err(error);
+                }
+                cached
+            }
+            Err(error) => return Err(error),
+        };
+        let account_images = if let Some((store, id)) = account {
+            Client::new()?
+                .openai_image_suggestions(store, id, &catalogue)
+                .await?
+        } else {
+            Vec::new()
+        };
+        Ok(Self {
+            catalogue: Some(catalogue),
+            providers,
+            account_images,
+            ..Self::default()
+        })
+    }
+
     pub async fn for_form(
+        kind: Kind,
         provider: Provider,
         id: Option<ConnectionId>,
         load: Load,
@@ -92,11 +128,15 @@ impl Choices {
             }
             return Ok(Self::default());
         }
-        Ok(Self {
-            catalogue: Some(load.catalogue().await?),
-            providers: vec![provider],
-            ..Self::default()
-        })
+        if !cfg!(test)
+            && kind == Kind::Image
+            && provider == Provider::OpenAi
+            && let (Load::Force, Some(id)) = (load, id)
+        {
+            let store = ConnectionStore::open(UnlockPolicy::NonInteractive).await?;
+            return Self::cloud(vec![provider], load, Some((&store, id))).await;
+        }
+        Self::cloud(vec![provider], load, None).await
     }
 
     async fn from_server(store: &ConnectionStore, id: ConnectionId) -> ai::Result<Self> {
@@ -127,6 +167,19 @@ impl Choices {
             let id = store.resolve_for(target, Capability::TextGeneration)?.id;
             return Self::from_server(&store, id).await;
         }
+        // A saved default is a label, never a prerequisite for browsing.
+        let store = if cfg!(test) {
+            None
+        } else {
+            ConnectionStore::open(UnlockPolicy::NonInteractive)
+                .await
+                .ok()
+        };
+        let resolved = store.as_ref().and_then(|store| {
+            kind.resolve(store, target)
+                .ok()
+                .map(|connection| (store, connection))
+        });
         let mut choices = if server {
             Self::default()
         } else {
@@ -140,17 +193,14 @@ impl Choices {
                         }
                 })
                 .collect();
-            Self {
-                catalogue: Some(load.catalogue().await?),
-                providers,
-                ..Self::default()
-            }
+            let account = resolved
+                .filter(|(_, connection)| {
+                    kind == Kind::Image && connection.provider == Provider::OpenAi
+                })
+                .map(|(store, connection)| (store, connection.id));
+            Self::cloud(providers, load, account).await?
         };
-        // A saved default is a label, never a prerequisite for browsing.
-        if !cfg!(test)
-            && let Ok(store) = ConnectionStore::open(UnlockPolicy::NonInteractive).await
-            && let Ok(connection) = kind.resolve(&store, target)
-        {
+        if let Some((_, connection)) = resolved {
             choices.default_id.clone_from(match kind {
                 Kind::Text => &connection.text_model,
                 Kind::Image => &connection.image_model,
@@ -168,11 +218,18 @@ impl Choices {
     }
 
     pub fn models(&self) -> impl Iterator<Item = (Provider, &ModelSpec)> {
-        self.catalogue.iter().flat_map(|catalogue| {
-            self.providers.iter().flat_map(move |&provider| {
-                catalogue.models(provider).map(move |spec| (provider, spec))
+        self.catalogue
+            .iter()
+            .flat_map(|catalogue| {
+                self.providers.iter().flat_map(move |&provider| {
+                    catalogue.models(provider).map(move |spec| (provider, spec))
+                })
             })
-        })
+            .chain(
+                self.account_images
+                    .iter()
+                    .map(|spec| (Provider::OpenAi, spec)),
+            )
     }
 }
 
@@ -182,6 +239,49 @@ mod tests {
     use futures::executor::block_on;
 
     use super::{Kind, *};
+
+    #[test]
+    fn account_images_appear_in_both_image_pickers_and_stay_out_of_text() {
+        use gpui_kit::component::searchable_list::SearchableListItem as _;
+
+        use crate::{model_picker::Choice, translations::Translations};
+
+        let tr = Translations::load(Some("en-US")).unwrap();
+        let catalogue = CloudCatalogue::bundled();
+        let mut spec = catalogue
+            .models(Provider::OpenAi)
+            .find(|m| ai::is_image_suggestion(m))
+            .unwrap()
+            .clone();
+        spec.id = "gpt-image-new".into();
+        let choices = Choices {
+            account_images: vec![spec],
+            providers: vec![Provider::XAi],
+            catalogue: Some(catalogue),
+            ..Choices::default()
+        };
+        for groups in [
+            choices.action_groups(Kind::Image, &tr),
+            choices.groups(Kind::Image, tr.text("editor-ai-no-model"), &tr),
+        ] {
+            let rows = &groups[0].items;
+            assert!(
+                rows.iter()
+                    .any(|row| row.value()
+                        == &Choice::Model(Provider::OpenAi, "gpt-image-new".into()))
+            );
+            assert!(
+                rows.iter()
+                    .any(|row| matches!(row.value(), Choice::Model(Provider::XAi, _)))
+            );
+        }
+        let text = choices.action_groups(Kind::Text, &tr);
+        assert!(
+            text.iter()
+                .flat_map(|group| &group.items)
+                .all(|row| !row.matches("gpt-image-new"))
+        );
+    }
 
     #[test]
     fn server_lists_keep_their_own_ids_and_do_not_inherit_public_prices() {

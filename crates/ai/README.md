@@ -101,6 +101,13 @@ providers are cached in `ai-catalogue.toml` in the state directory.
 Reopen the list to see changes after a background refresh, or click ↻ to
 force an update. A failed refresh leaves the previous catalogue available.
 
+If the public catalogue has no active OpenAI image suggestions, click ↻ next
+to the image model in Settings or Generate Image. After refreshing the public
+catalogue, Actiona can list models using the saved OpenAI connection. This
+sends the key only to OpenAI and runs no inference. Save a new connection
+first. Account-specific suggestions stay in the picker and are never written
+to the shared catalogue.
+
 The catalogue cannot confirm access for a specific account. Generation sends
 the selected ID directly to the provider, which can reject an unavailable
 model. Opening or running a script does not trigger discovery or refresh the

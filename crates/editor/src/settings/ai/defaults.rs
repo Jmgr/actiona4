@@ -187,7 +187,7 @@ impl Manager {
                 .justify_end()
                 .child(self.navigation(
                     "ai-cancel-delete",
-                    tr.text("editor-save-cancel"),
+                    tr.text("common-cancel"),
                     Destination::Account(id),
                     cx,
                 ))

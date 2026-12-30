@@ -187,7 +187,7 @@ impl Form {
         if provider.has_local_model_discovery() {
             form.reset_local_models(window, cx);
         } else {
-            form.load_models(Load::Cached, window, cx);
+            form.load_models(Kind::Text, Load::Cached, window, cx);
         }
         form
     }
@@ -228,13 +228,19 @@ impl Form {
     fn reset_local_models(&mut self, window: &mut Window, cx: &mut Context<Manager>) {
         // Drop the previous request and its rows when the destination changes.
         self.refresh = Refresh::Idle;
-        self.set_choices(&Choices::default(), window, cx);
+        self.set_choices(&Choices::default(), None, window, cx);
         if self.can_discover_locally(cx) {
-            self.load_models(Load::Cached, window, cx);
+            self.load_models(Kind::Text, Load::Cached, window, cx);
         }
     }
 
-    fn set_choices(&self, choices: &Choices, window: &mut Window, cx: &mut Context<Manager>) {
+    fn set_choices(
+        &self,
+        choices: &Choices,
+        refresh: Option<Kind>,
+        window: &mut Window,
+        cx: &mut Context<Manager>,
+    ) {
         if self.auto_select {
             let id = choices.sole_text_model().unwrap_or_default();
             if self.text.input.read(cx).value().as_ref() != id {
@@ -244,6 +250,10 @@ impl Form {
             }
         }
         for kind in [Kind::Text, Kind::Image] {
+            // Refreshing text suggestions must not erase the account's image list.
+            if refresh.is_some_and(|requested| requested != kind) {
+                continue;
+            }
             let Some(picker) = &self.model(kind).picker else {
                 continue;
             };
@@ -256,7 +266,13 @@ impl Form {
         }
     }
 
-    pub(super) fn load_models(&mut self, load: Load, window: &Window, cx: &Context<Manager>) {
+    pub(super) fn load_models(
+        &mut self,
+        kind: Kind,
+        load: Load,
+        window: &Window,
+        cx: &Context<Manager>,
+    ) {
         if self.text.picker.is_none() && self.image.picker.is_none() {
             return;
         }
@@ -272,7 +288,7 @@ impl Form {
                 if local {
                     Choices::local_models(provider).await
                 } else {
-                    Choices::for_form(provider, id, load).await
+                    Choices::for_form(kind, provider, id, load).await
                 }
             };
             Compat::new(token.run_until_cancelled(Box::pin(list))).await
@@ -288,10 +304,10 @@ impl Form {
                 };
                 if let Ok(choices) = result {
                     form.refresh = Refresh::Idle;
-                    form.set_choices(&choices, window, cx);
+                    form.set_choices(&choices, (load == Load::Force).then_some(kind), window, cx);
                 } else {
                     form.refresh = Refresh::Failed;
-                    manager.notice = Some(Notice::Error(form.refresh_hint(cx).1));
+                    manager.notice = Some(Notice::Error(form.refresh_hint(kind, cx).1));
                 }
                 cx.notify();
             });
@@ -299,7 +315,7 @@ impl Form {
         .detach();
     }
 
-    pub(super) fn refresh_hint(&self, cx: &App) -> (&'static str, &'static str) {
+    pub(super) fn refresh_hint(&self, kind: Kind, cx: &App) -> (&'static str, &'static str) {
         if self.can_discover_locally(cx) {
             return match self.refresh {
                 Refresh::Idle => ("↻", "editor-ai-local-refresh"),
@@ -309,6 +325,11 @@ impl Form {
         }
         if self.provider.configurable_endpoint() {
             self.refresh.server_button()
+        } else if kind == Kind::Image
+            && self.provider == Provider::OpenAi
+            && self.original.is_some()
+        {
+            self.refresh.image_button()
         } else {
             self.refresh.button()
         }

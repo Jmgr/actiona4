@@ -84,6 +84,14 @@ impl Refresh {
         }
     }
 
+    pub const fn image_button(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::Idle => ("↻", "editor-ai-image-refresh"),
+            Self::Failed => ("!", "editor-ai-image-failed"),
+            Self::Loading { .. } => self.button(),
+        }
+    }
+
     pub const fn button(&self) -> (&'static str, &'static str) {
         match self {
             Self::Idle => ("↻", "editor-ai-refresh"),

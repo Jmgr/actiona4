@@ -9,6 +9,8 @@ use crate::translations::Translations;
 pub(super) enum Invalid {
     Format(&'static str),
     Constraint(ValidationError),
+    Schema(String),
+    Script(String),
 }
 
 impl From<ValidationError> for Invalid {
@@ -20,21 +22,29 @@ impl From<ValidationError> for Invalid {
 impl Invalid {
     pub fn message(&self, tr: &Translations) -> SharedString {
         use ValidationError::*;
-        let (key, limit) = match self {
-            Self::Format(key) => return tr.text(key),
-            Self::Constraint(error) => match error {
-                IntegerBelowMin { min } => ("editor-param-min", min.to_string()),
-                IntegerAboveMax { max } => ("editor-param-max", max.to_string()),
-                DecimalBelowMin { min } => ("editor-param-min", min.to_string()),
-                DecimalAboveMax { max } => ("editor-param-max", max.to_string()),
-                UnsignedIntegerBelowMin { min } => ("editor-param-min", min.to_string()),
-                UnsignedIntegerAboveMax { max } => ("editor-param-max", max.to_string()),
-                DecimalNotFinite => return tr.text("editor-param-decimal"),
-                TextTooLong { max_length } => ("editor-param-length", max_length.to_string()),
-            },
-        };
         let mut args = FluentArgs::new();
-        args.set("limit", limit);
+        let key = match self {
+            Self::Format(key) => return tr.text(key),
+            Self::Script(message) => return message.clone().into(),
+            Self::Schema(detail) => {
+                args.set("detail", detail.as_str());
+                "editor-param-schema-invalid"
+            }
+            Self::Constraint(error) => {
+                let (key, limit) = match error {
+                    IntegerBelowMin { min } => ("editor-param-min", min.to_string()),
+                    IntegerAboveMax { max } => ("editor-param-max", max.to_string()),
+                    DecimalBelowMin { min } => ("editor-param-min", min.to_string()),
+                    DecimalAboveMax { max } => ("editor-param-max", max.to_string()),
+                    UnsignedIntegerBelowMin { min } => ("editor-param-min", min.to_string()),
+                    UnsignedIntegerAboveMax { max } => ("editor-param-max", max.to_string()),
+                    DecimalNotFinite => return tr.text("editor-param-decimal"),
+                    TextTooLong { max_length } => ("editor-param-length", max_length.to_string()),
+                };
+                args.set("limit", limit);
+                key
+            }
+        };
         tr.resolve_with_args(action_definition::TranslationKey::new(key), Some(&args))
             .map_or_else(|| tr.text(key), SharedString::from)
     }

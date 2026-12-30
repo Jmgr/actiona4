@@ -15,7 +15,7 @@ categories.workspace = true
 action-definition = { path = "../action-definition" }
 ai = { path = "../ai" }
 core = { path = "../core" }
-dialogs = { path = "../dialogs" }
+ui-types = { path = "../ui-types" }
 
 eyre.workspace = true
 futures-util.workspace = true

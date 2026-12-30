@@ -20,6 +20,9 @@ use tracing::warn;
 
 use crate::{api::js::classes::SingletonClass, types::DurationUnit};
 
+// Limit recursion even for deeply nested values that contain no cycles.
+const MAX_INSPECT_DEPTH: usize = 64;
+
 /// The global console singleton for printing output and basic debugging.
 ///
 /// ```ts
@@ -285,8 +288,31 @@ impl JsConsole {
         }
     }
 
-    fn print_value_pretty<'js>(ctx: &Ctx<'js>, value: Value<'js>, indent: usize) -> String {
+    fn print_value_pretty<'js>(
+        ctx: &Ctx<'js>,
+        value: Value<'js>,
+        ancestors: &mut Vec<Value<'js>>,
+    ) -> String {
+        if ancestors.len() >= MAX_INSPECT_DEPTH {
+            return "[Max depth]".to_owned();
+        }
+        if ancestors.contains(&value) {
+            return "[Circular]".to_owned();
+        }
+        ancestors.push(value.clone());
+        let result = Self::pretty_inner(ctx, value, ancestors);
+        ancestors.pop();
+        result
+    }
+
+    fn pretty_inner<'js>(
+        ctx: &Ctx<'js>,
+        value: Value<'js>,
+        ancestors: &mut Vec<Value<'js>>,
+    ) -> String {
         use rquickjs::{String, Type, Value};
+
+        let indent = (ancestors.len() - 1) * 2;
 
         match value.type_of() {
             Type::Array => {
@@ -306,7 +332,7 @@ impl JsConsole {
                 let mut elems = vec![];
                 for i in 0..arr.len() {
                     let item_str = match arr.get(i) {
-                        Ok(item) => Self::print_value_pretty(ctx, item, indent + 2),
+                        Ok(item) => Self::print_value_pretty(ctx, item, ancestors),
                         Err(error) => {
                             warn!(
                                 index = i,
@@ -369,7 +395,7 @@ impl JsConsole {
                             continue;
                         }
                     };
-                    let val_str = Self::print_value_pretty(ctx, val, indent + 2);
+                    let val_str = Self::print_value_pretty(ctx, val, ancestors);
                     fields.push(format!("{indentation}{key_str}: {val_str}"));
                 }
 
@@ -412,7 +438,7 @@ impl JsConsole {
     pub(crate) fn args_to_pretty_string<'js>(ctx: &Ctx<'js>, args: Rest<Value<'js>>) -> String {
         args.0
             .into_iter()
-            .map(|arg| Self::print_value_pretty(ctx, arg, 0))
+            .map(|arg| Self::print_value_pretty(ctx, arg, &mut Vec::new()))
             .join("\n")
     }
 
@@ -617,6 +643,23 @@ mod tests {
             let value: rquickjs::Value = ctx.eval("(function(){})").unwrap();
             let output = super::JsConsole::print_value(&ctx, value);
             assert_eq!(output, "[Function (anonymous)]");
+        });
+    }
+
+    #[test]
+    fn pretty_print_limits_depth_and_only_marks_ancestor_cycles() {
+        let runtime = JsRuntime::new().unwrap();
+        Context::full(&runtime).unwrap().with(|ctx| {
+            let inspect = |source: &str| {
+                let value = ctx.eval(source).unwrap();
+                super::JsConsole::args_to_pretty_string(&ctx, Rest(vec![value]))
+            };
+            let nested =
+                |depth: usize| inspect(&format!("{}42{}", "[".repeat(depth), "]".repeat(depth)));
+            assert!(nested(super::MAX_INSPECT_DEPTH - 1).contains("42"));
+            assert!(nested(super::MAX_INSPECT_DEPTH).contains("[Max depth]"));
+            assert!(inspect("let item = {}; item.self = item; item").contains("[Circular]"));
+            assert!(!inspect("let shared = {}; [shared, shared]").contains("[Circular]"));
         });
     }
 

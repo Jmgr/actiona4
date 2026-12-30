@@ -9,6 +9,7 @@ action-category =
     .random = Random
     .system = System
     .clipboard = Clipboard
+    .ui = UI
 
 action-click =
     .name = Click
@@ -77,7 +78,17 @@ action-message-box-title =
 
 action-message-box-text =
     .name = Text
-    .description = The message shown in the message box.
+    .description = Enter text in the selected format or use a script expression to return text or an image.
+
+action-message-box-format =
+    .name = Format
+    .description = Automatic detects HTML. Choose Plain text to display tags literally. Embed an image variable with <img src="vars.image"> in HTML or ![Preview](vars.image) in Markdown.
+
+enum-message-box-format =
+    .automatic = Automatic
+    .plain-text = Plain text
+    .html = HTML
+    .markdown = Markdown
 
 action-message-box-buttons =
     .name = Buttons
@@ -711,3 +722,16 @@ action-generate-max-output-tokens =
     .name = Maximum output tokens
     .description = Limit the response length in tokens. Claude uses 4,096 when unset.
     .placeholder = Provider default
+
+action-show =
+    .name = Show
+    .description = Display an image or text and wait for the window to close.
+
+action-show-value =
+    .name = Value
+    .description = An expression evaluated once. Images open in a zoomable viewer and other values appear as selectable text.
+
+action-show-title =
+    .name = Title
+    .description = Optional window title.
+    .placeholder = Actiona

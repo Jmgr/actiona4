@@ -86,6 +86,16 @@ mod tests {
     }
 
     #[test]
+    fn ui_actions_are_available_with_ai_disabled() {
+        let translations = Translations::load(Some("en-US")).unwrap();
+        let categories = action_items(None, &translations, false);
+        let ui = categories.iter().find(|item| item.label == "UI").unwrap();
+        for id in ["show", "message_box"] {
+            assert!(ui.children.iter().any(|action| action.id == id));
+        }
+    }
+
+    #[test]
     fn french_accents_sort_with_their_base_letter() {
         let translations = Translations::load(Some("fr-FR")).unwrap();
         let categories = action_items(Some("aléatoire"), &translations, true);

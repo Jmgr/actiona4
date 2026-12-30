@@ -5,7 +5,7 @@ use action_definition::{
     actions::{ACTION_DEFINITIONS, ActionCategory, CommonParameters},
     parameters::{Parameter, ParameterKind},
 };
-use fluent::{FluentBundle, FluentResource};
+use fluent::{FluentResource, concurrent::FluentBundle};
 use fluent_syntax::ast;
 use strum::IntoEnumIterator;
 use unic_langid::LanguageIdentifier;
@@ -29,7 +29,7 @@ action-code = Run code
     };
 
     let langid: LanguageIdentifier = "en-US".parse().expect("valid English language tag");
-    let mut bundle = FluentBundle::new(vec![langid]);
+    let mut bundle = FluentBundle::new_concurrent(vec![langid]);
     bundle.add_resource(resource).expect("add resource");
     bundle
 }
@@ -46,7 +46,7 @@ fn english_bundle() -> FluentBundle<FluentResource> {
     let resource = english_resource();
 
     let langid: LanguageIdentifier = "en-US".parse().expect("valid English language tag");
-    let mut bundle = FluentBundle::new(vec![langid]);
+    let mut bundle = FluentBundle::new_concurrent(vec![langid]);
     bundle.add_resource(resource).expect("add English resource");
     bundle
 }

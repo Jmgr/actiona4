@@ -2039,6 +2039,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn plain_message_box_fails_without_ui() {
+        use action_definition::actions::{MessageBox, WithCommonParameters as _};
+
+        let mut tree = ActionTree::default();
+        let mut action = ActionInstance::MessageBox(
+            MessageBox {
+                text: Scriptable::new_static("Hello".to_owned()).into(),
+                ..MessageBox::default()
+            }
+            .into(),
+        );
+        action.set_timeout(Some(Duration::from_secs(1).into()));
+        let id = tree.append_action_instance(action, tree.root()).unwrap();
+        let error = run_tree_and_collect_visits(tree).await.unwrap_err();
+        assert_eq!(error.node_id, Some(id));
+        assert!(error.to_string().contains("UI extension"), "{error}");
+    }
+
+    #[tokio::test]
     async fn script_error_reports_parameter_location_and_node() {
         let mut tree = ActionTree::default();
         let action = tree

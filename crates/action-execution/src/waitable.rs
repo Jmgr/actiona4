@@ -140,6 +140,7 @@ impl Waitable for ActionInstance {
             Self::GenerateImage(action) => action.prepare(context).await,
             Self::GenerateJson(action) => action.prepare(context).await,
             Self::GenerateNumber(action) => action.prepare(context).await,
+            Self::Show(action) => action.prepare(context).await,
             Self::Wait(action) => action.prepare(context).await,
             Self::WaitUntil(action) => action.prepare(context).await,
             Self::WaitWhile(action) => action.prepare(context).await,

@@ -9,6 +9,7 @@ action-category =
     .random = Aléatoire
     .system = Système
     .clipboard = Presse-papiers
+    .ui = Interface utilisateur
 
 action-click =
     .name = Clic
@@ -77,7 +78,17 @@ action-message-box-title =
 
 action-message-box-text =
     .name = Texte
-    .description = Le message affiché dans la boîte.
+    .description = Saisissez du texte dans le format choisi ou utilisez une expression de script qui renvoie du texte ou une image.
+
+action-message-box-format =
+    .name = Format
+    .description = Le mode automatique détecte le HTML. Choisissez Texte brut pour afficher les balises telles quelles. Insérez une variable image avec <img src="vars.image"> en HTML ou ![Aperçu](vars.image) en Markdown.
+
+enum-message-box-format =
+    .automatic = Automatique
+    .plain-text = Texte brut
+    .html = HTML
+    .markdown = Markdown
 
 action-message-box-buttons =
     .name = Boutons
@@ -707,3 +718,16 @@ action-generate-max-output-tokens =
     .name = Nombre maximal de jetons
     .description = Limiter la longueur de la réponse en jetons. Sans valeur, Claude utilise 4 096 jetons.
     .placeholder = Valeur par défaut du fournisseur
+
+action-show =
+    .name = Afficher
+    .description = Afficher une image ou du texte et attendre la fermeture de la fenêtre.
+
+action-show-value =
+    .name = Valeur
+    .description = Une expression évaluée une seule fois. Le zoom est disponible pour les images. Les autres valeurs apparaissent sous forme de texte sélectionnable.
+
+action-show-title =
+    .name = Titre
+    .description = Titre facultatif de la fenêtre.
+    .placeholder = Actiona

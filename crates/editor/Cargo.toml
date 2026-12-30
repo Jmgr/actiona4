@@ -32,6 +32,7 @@ common = { path = "../common" }
 config = { path = "../config" }
 execution = { path = "../execution" }
 file-format = { path = "../file-format" }
+i18n = { path = "../i18n" }
 types = { path = "../types" }
 updater = { path = "../updater" }
 
@@ -40,7 +41,6 @@ color-eyre.workspace = true
 convert_case.workspace = true
 display-info.workspace = true
 fluent.workspace = true
-fluent-langneg.workspace = true
 futures.workspace = true
 gpui-kit = { workspace = true, features = ["gpui-fast", "tree-sitter-typescript"] }
 humansize.workspace = true
@@ -51,12 +51,13 @@ raw-window-handle.workspace = true
 regex.workspace = true
 same-file.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 strum.workspace = true
-sys-locale.workspace = true
-tokio = { workspace = true, features = ["sync", "time"] }
+swc_common.workspace = true
+swc_ecma_ast.workspace = true
+swc_ecma_parser.workspace = true
+tokio = { workspace = true, features = ["signal", "sync", "time"] }
 tokio-util.workspace = true
-unic-langid = { workspace = true, features = ["macros"] }
 unit-prefix.workspace = true
 versions.workspace = true
 

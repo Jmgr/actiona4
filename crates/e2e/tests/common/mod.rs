@@ -13,7 +13,7 @@ const HELPERS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/scripts
 
 /// Scripts that open windows or check the active one. They run one at a time: a dialog opening or
 /// closing while `windows.ts` reads the active window would make that window disappear under it.
-const WINDOW_SCRIPTS: &[&str] = &["dialogs.ts", "windows.ts"];
+const WINDOW_SCRIPTS: &[&str] = &["dialogs.ts", "ui.ts", "windows.ts"];
 
 static WINDOW_SCRIPTS_LOCK: Mutex<()> = Mutex::new(());
 
@@ -48,6 +48,9 @@ pub fn run(name: &str) -> Assert {
     // as a sibling. Cargo-built tests must ensure that binary exists first.
     if !e2e::actiona_run_is_overridden() {
         let _ = e2e::extension_bin("opencv");
+        if name == "ui.ts" {
+            let _ = e2e::extension_bin("ui");
+        }
     }
     let mut command = Command::new(e2e::actiona_run_bin());
     let typescript;

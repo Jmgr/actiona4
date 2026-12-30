@@ -1,0 +1,23 @@
+[package]
+name = "i18n"
+edition.workspace = true
+version.workspace = true
+authors.workspace = true
+description.workspace = true
+documentation.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+color-eyre.workspace = true
+config = { path = "../config" }
+fluent.workspace = true
+fluent-langneg.workspace = true
+sys-locale.workspace = true
+unic-langid = { workspace = true, features = ["macros"] }
+
+[lints]
+workspace = true

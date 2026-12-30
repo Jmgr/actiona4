@@ -416,8 +416,31 @@ fn deletes_only_action_selections_and_removes_selected_subtrees_once() {
     assert_eq!(rows.visible, [survivor]);
     assert_eq!(rows.history_edit(false), Some(HistoryEdit::Delete(2)));
     assert!(rows.tree.node_by_label("click_target").is_none());
+    assert_eq!(rows.selected, [survivor].into());
+    assert_eq!(rows.anchor, Some(survivor));
+    assert!(rows.can_delete_selected_actions());
+}
+
+#[test]
+fn delete_selects_the_first_surviving_action_in_the_gap() {
+    let mut rows = ActionRows::new(build_sample_tree().unwrap(), &[]);
+    let scroll = rows.visible[5];
+    let definition = rows.tree.definition(scroll).unwrap().unwrap();
+    let last = rows
+        .tree
+        .append_new_action(definition, rows.tree.root())
+        .unwrap();
+    rows.rebuild_rows();
+    rows.select(0, false, false);
+    rows.select(6, true, false);
+    assert_eq!(rows.anchor, Some(last));
+
+    assert!(rows.delete_selected_actions());
+    assert_eq!(rows.selected, [scroll].into());
+    assert_eq!(rows.anchor, Some(scroll));
+    assert!(rows.delete_selected_actions());
+    assert!(rows.selected.is_empty());
     assert!(rows.anchor.is_none());
-    assert!(!rows.can_delete_selected_actions());
 }
 
 #[test]

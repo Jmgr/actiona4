@@ -97,11 +97,20 @@ enum Buttons {
     Custom(Vec<(MESSAGEBOX_RESULT, String)>),
 }
 
-fn message_box_buttons(buttons: MessageBoxButtons, labels: &ButtonLabels) -> Buttons {
-    let ok = (IDOK, TDCBF_OK_BUTTON, &labels.ok, "OK");
-    let cancel = (IDCANCEL, TDCBF_CANCEL_BUTTON, &labels.cancel, "Cancel");
-    let yes = (IDYES, TDCBF_YES_BUTTON, &labels.yes, "Yes");
-    let no = (IDNO, TDCBF_NO_BUTTON, &labels.no, "No");
+fn message_box_buttons(
+    buttons: MessageBoxButtons,
+    labels: &ButtonLabels,
+    tr: &i18n::Catalog,
+) -> Buttons {
+    let ok = (IDOK, TDCBF_OK_BUTTON, &labels.ok, "common-ok");
+    let cancel = (
+        IDCANCEL,
+        TDCBF_CANCEL_BUTTON,
+        &labels.cancel,
+        "common-cancel",
+    );
+    let yes = (IDYES, TDCBF_YES_BUTTON, &labels.yes, "common-yes");
+    let no = (IDNO, TDCBF_NO_BUTTON, &labels.no, "common-no");
     let all = match buttons {
         MessageBoxButtons::Ok => vec![ok],
         MessageBoxButtons::OkCancel => vec![ok, cancel],
@@ -118,7 +127,14 @@ fn message_box_buttons(buttons: MessageBoxButtons, labels: &ButtonLabels) -> But
 
     Buttons::Custom(
         all.into_iter()
-            .map(|(id, _, label, default)| (id, label.as_deref().unwrap_or(default).to_owned()))
+            .map(|(id, _, label, default)| {
+                (
+                    id,
+                    label
+                        .clone()
+                        .unwrap_or_else(|| tr.text(default).into_owned()),
+                )
+            })
             .collect(),
     )
 }
@@ -157,7 +173,7 @@ pub fn message_box(options: &MessageBoxOptions, thread: &DialogThread) -> Result
 
     let labels: Vec<(MESSAGEBOX_RESULT, HSTRING)>;
     let custom_buttons: Vec<TASKDIALOG_BUTTON>;
-    match message_box_buttons(options.buttons, &options.labels) {
+    match message_box_buttons(options.buttons, &options.labels, &i18n::COMMON) {
         Buttons::Common(flags) => config.dwCommonButtons = flags,
         Buttons::Custom(buttons) => {
             labels = buttons
@@ -439,8 +455,9 @@ mod tests {
 
     #[test]
     fn common_buttons_unless_relabelled() {
+        let tr = i18n::Catalog::load(i18n::bundled_locales!(), Some("fr-FR")).unwrap();
         assert_eq!(
-            message_box_buttons(MessageBoxButtons::OkCancel, &ButtonLabels::default()),
+            message_box_buttons(MessageBoxButtons::OkCancel, &ButtonLabels::default(), &tr),
             Buttons::Common(TDCBF_OK_BUTTON | TDCBF_CANCEL_BUTTON)
         );
 
@@ -450,19 +467,19 @@ mod tests {
             ..ButtonLabels::default()
         };
         assert_eq!(
-            message_box_buttons(MessageBoxButtons::YesNoCancel, &labels),
+            message_box_buttons(MessageBoxButtons::YesNoCancel, &labels, &tr),
             Buttons::Custom(vec![
-                (IDYES, "Yes".to_owned()),
+                (IDYES, "Oui".to_owned()),
                 (IDNO, "Skip".to_owned()),
-                (IDCANCEL, "Cancel".to_owned()),
+                (IDCANCEL, "Annuler".to_owned()),
             ])
         );
         assert_eq!(
-            message_box_buttons(MessageBoxButtons::YesNo, &labels),
-            Buttons::Custom(vec![(IDYES, "Yes".to_owned()), (IDNO, "Skip".to_owned())])
+            message_box_buttons(MessageBoxButtons::YesNo, &labels, &tr),
+            Buttons::Custom(vec![(IDYES, "Oui".to_owned()), (IDNO, "Skip".to_owned())])
         );
         assert_eq!(
-            message_box_buttons(MessageBoxButtons::Ok, &ButtonLabels::default()),
+            message_box_buttons(MessageBoxButtons::Ok, &ButtonLabels::default(), &tr),
             Buttons::Common(TASKDIALOG_COMMON_BUTTON_FLAGS(1))
         );
     }

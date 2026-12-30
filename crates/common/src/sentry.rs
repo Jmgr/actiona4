@@ -46,6 +46,9 @@ pub fn setup_crash_reporting(app_name: &str) -> Result<CrashReportingGuard> {
         return Ok(CrashReportingGuard { sentry: None });
     }
 
+    // Resolve these before installing the crash handler. It must not load files or parse Fluent.
+    let title = i18n::COMMON.text("crash-title");
+    let description = i18n::COMMON.text("crash-description");
     let options = sentry::ClientOptions::new()
         .maybe_release(sentry::release_name!())
         .default_integrations(false)
@@ -63,8 +66,8 @@ pub fn setup_crash_reporting(app_name: &str) -> Result<CrashReportingGuard> {
             }
 
             let dialog = MessageDialog::new()
-                .set_title("Send crash report?")
-                .set_description("Actiona just crashed, do you want to send the crash report?")
+                .set_title(title.as_ref())
+                .set_description(description.as_ref())
                 .set_level(rfd::MessageLevel::Warning)
                 .set_buttons(rfd::MessageButtons::YesNo);
 

@@ -293,7 +293,7 @@ impl<'a> Dialog<'a> {
             LABEL_ID,
         )?;
         let control = self.control.create(window)?;
-        let button = |text, style, id| {
+        let button = |text: &str, style, id| {
             create_child(
                 window,
                 w!("BUTTON"),
@@ -303,8 +303,12 @@ impl<'a> Dialog<'a> {
                 id,
             )
         };
-        let ok = button("OK", BS_DEFPUSHBUTTON, IDOK.0)?;
-        let cancel = button("Cancel", BS_PUSHBUTTON, IDCANCEL.0)?;
+        let ok = button(&i18n::COMMON.text("common-ok"), BS_DEFPUSHBUTTON, IDOK.0)?;
+        let cancel = button(
+            &i18n::COMMON.text("common-cancel"),
+            BS_PUSHBUTTON,
+            IDCANCEL.0,
+        )?;
         self.children.set(Children {
             label,
             control,

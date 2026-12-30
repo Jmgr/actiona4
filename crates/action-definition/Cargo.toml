@@ -14,6 +14,7 @@ categories.workspace = true
 [dependencies]
 ai = { path = "../ai" }
 defaults = { path = "../defaults" }
+i18n = { path = "../i18n" }
 macros = { path = "../macros" }
 types = { path = "../types" }
 

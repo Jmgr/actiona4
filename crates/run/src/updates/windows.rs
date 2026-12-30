@@ -10,7 +10,8 @@ use tracing::warn;
 use versions::SemVer;
 
 use super::{
-    UPDATE_CHECK_FAILURE_URL, should_notify_update_check_failure, update_available_for_notification,
+    UPDATE_CHECK_FAILURE_URL, failure_notification, should_notify_update_check_failure,
+    update_available_for_notification, update_notification,
 };
 
 pub(super) async fn maybe_notify_update_available(
@@ -31,15 +32,14 @@ pub(super) async fn maybe_notify_update_available(
         warn!("saving state failed: {error}");
     }
 
-    let title = "Actiona Run update available";
-    let body = format!(
-        "Version {} is available. Download: {}",
-        version_info.version, version_info.download_url
-    );
-    let actions = vec![protocol_action("Download", &version_info.download_url)];
+    let (title, body) = update_notification(version_info);
+    let actions = vec![protocol_action(
+        &crate::TRANSLATIONS.text("update-download"),
+        &version_info.download_url,
+    )];
 
     if let Err(error) = show_notification(
-        title,
+        &title,
         &body,
         actions,
         Some(format!("update-available-{}", version_info.version)),
@@ -69,14 +69,14 @@ pub(super) async fn maybe_notify_update_check_failure(
         warn!("saving state failed: {error}");
     }
 
-    let title = "Unable to check for Actiona Run updates";
-    let body = format!(
-        "Actiona Run has been unable to check for updates recently. Visit {UPDATE_CHECK_FAILURE_URL} to see if a new version is available."
-    );
-    let actions = vec![protocol_action("Open website", UPDATE_CHECK_FAILURE_URL)];
+    let (title, body) = failure_notification();
+    let actions = vec![protocol_action(
+        &crate::TRANSLATIONS.text("update-website"),
+        UPDATE_CHECK_FAILURE_URL,
+    )];
 
     if let Err(error) = show_notification(
-        title,
+        &title,
         &body,
         actions,
         Some("update-check-failure".to_owned()),
@@ -132,7 +132,10 @@ mod tests {
     use tokio_util::task::TaskTracker;
     use versions::SemVer;
 
-    use super::{UPDATE_CHECK_FAILURE_URL, protocol_action, show_notification};
+    use super::{
+        UPDATE_CHECK_FAILURE_URL, failure_notification, protocol_action, show_notification,
+        update_notification,
+    };
 
     fn version_info(version: &str) -> VersionInfo {
         VersionInfo {
@@ -149,26 +152,25 @@ mod tests {
     #[ignore]
     fn show_update_available_notification_preview() {
         let version_info = version_info("1.2.3");
-        let title = "Actiona Run update available";
-        let body = format!(
-            "Version {} is available. Download: {}",
-            version_info.version, version_info.download_url
-        );
-        let actions = vec![protocol_action("Download", &version_info.download_url)];
+        let (title, body) = update_notification(&version_info);
+        let actions = vec![protocol_action(
+            &crate::TRANSLATIONS.text("update-download"),
+            &version_info.download_url,
+        )];
 
-        preview_notification(title, &body, actions, "update-available-preview");
+        preview_notification(&title, &body, actions, "update-available-preview");
     }
 
     #[test]
     #[ignore]
     fn show_update_check_failure_notification_preview() {
-        let title = "Unable to check for Actiona Run updates";
-        let body = format!(
-            "Actiona Run has been unable to check for updates recently. Visit {UPDATE_CHECK_FAILURE_URL} to see if a new version is available."
-        );
-        let actions = vec![protocol_action("Open website", UPDATE_CHECK_FAILURE_URL)];
+        let (title, body) = failure_notification();
+        let actions = vec![protocol_action(
+            &crate::TRANSLATIONS.text("update-website"),
+            UPDATE_CHECK_FAILURE_URL,
+        )];
 
-        preview_notification(title, &body, actions, "update-check-failure-preview");
+        preview_notification(&title, &body, actions, "update-check-failure-preview");
     }
 
     fn preview_notification(title: &str, body: &str, actions: Vec<NotificationAction>, tag: &str) {

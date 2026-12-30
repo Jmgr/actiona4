@@ -69,7 +69,7 @@ impl Editor {
                             PromptLevel::Critical,
                             &tr.text("editor-open-failed"),
                             Some(&format!("{error:#}")),
-                            &[PromptButton::ok("OK")],
+                            &[PromptButton::ok(tr.text("common-ok"))],
                             cx,
                         ));
                     }

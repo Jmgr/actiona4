@@ -261,7 +261,7 @@ impl Manager {
                 .disabled(self.busy())
                 .accessibility_label(label.clone())
                 .placeholder(placeholder);
-            let (icon, hint) = form.refresh_hint(cx);
+            let (icon, hint) = form.refresh_hint(kind, cx);
             let refresh = tr.text(hint);
             controls = controls
                 .child(div().flex_1().min_w_0().child(select))
@@ -278,19 +278,20 @@ impl Manager {
                                     && !form.can_discover_locally(cx)
                                     && (form.original.is_none() || form.dirty(cx))),
                         )
-                        .on_click(cx.listener(|view, _, window, cx| {
+                        .on_click(cx.listener(move |view, _, window, cx| {
                             if let Page::Edit(form) = &mut view.page {
                                 if matches!(
                                     view.notice,
                                     Some(Notice::Error(
                                         "editor-ai-failed"
+                                            | "editor-ai-image-failed"
                                             | "editor-ai-server-failed"
                                             | "editor-ai-local-failed"
                                     ))
                                 ) {
                                     view.notice = None;
                                 }
-                                form.load_models(model_picker::Load::Force, window, cx);
+                                form.load_models(kind, model_picker::Load::Force, window, cx);
                                 cx.notify();
                             }
                         })),
@@ -475,7 +476,7 @@ impl Manager {
                 Button::new("ai-cancel")
                     .small()
                     .outline()
-                    .label(tr.text("editor-save-cancel"))
+                    .label(tr.text("common-cancel"))
                     .disabled(self.busy())
                     .on_click(cx.listener(|view, _, window, cx| {
                         view.show(Destination::Choose, window, cx);

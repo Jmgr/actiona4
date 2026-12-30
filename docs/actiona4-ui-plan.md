@@ -1,32 +1,60 @@
 # Actiona 4 — Script UI roadmap
 
-**Next milestone — 1. UI extension.** Start with the infrastructure needed to show one value in a window. The first user-facing feature is **Show**.
+**Next milestone — 3. Rich Message Box content.** Add a heading, collapsible details, copy controls and more icon choices.
 
-The goal is to let people build small interfaces using familiar widgets from JavaScript and TypeScript. The proposed renderer is GPUI Kit. Scripts use Actiona's `ui` API, so they need no knowledge of GPUI, HTML or CSS. The API names and examples below are proposals.
+Asking one question should take one visual action or one TypeScript call. Start with ready-made dialogs for common tasks. Keep customization optional and put advanced settings in collapsed sections. Later, let users combine the same widgets in forms.
 
 ## Milestones
 
 | # | Milestone | Status |
 | --- | --- | --- |
-| 1 | UI extension and window lifecycle | Next |
-| 2 | Show action and `ui.show()` | Planned |
-| 3 | Forms with typed results | Planned |
-| 4 | Layouts | Planned |
-| 5 | Interactive windows | Planned |
-| 6 | Visual UI designer in the editor | Planned |
+| 1 | UI extension and window lifecycle | Implemented |
+| 2 | Show and basic Message Box | Implemented |
+| 3 | Rich Message Box content | Next |
+| 4 | Flexible buttons and decisions | Planned |
+| 5 | Additional Message Box interactions | Planned |
+| 6 | Shared dialog options | Planned |
+| 7 | Text and number input dialogs | Planned |
+| 8 | List and checkbox dialogs | Planned |
+| 9 | Color, date and time pickers | Planned |
+| 10 | File and folder dialogs | Planned |
+| 11 | Progress dialogs | Planned |
+| 12 | Dialog refinements | Planned |
+| 13 | Forms with typed results | Planned |
+| 14 | Layouts | Planned |
+| 15 | Interactive windows | Planned |
+| 16 | Visual UI designer | Planned |
+
+### Dialogs and forms
+
+Use `dialogs` for ready-made prompts and `ui` for viewers, forms and interactive windows. Pair each visual action with a typed API in core. Reuse existing calls and give each dialog sensible defaults, localized labels and full keyboard support.
+
+These calls already work through native dialogs. Milestones 7–11 add visual actions and extend the TypeScript APIs. Use GPUI Kit for the new input, selection, color, date and progress interfaces, and keep native file pickers where desktop integration is useful.
+
+```ts
+const name = await dialogs.textInput("Your name?");
+const language = await dialogs.selectOne("Language", ["English", "French"]);
+const features = await dialogs.selectMany("Features", ["A", "B", "C"]);
+const color = await dialogs.colorPicker();
+const birthday = await dialogs.date("Birthday");
+```
+
+For input dialogs, keep cancellation distinct from a submitted value such as an empty string, zero or an empty list. Let visual actions store the typed result in a variable and handle cancellation and timeout through branches.
 
 ## 1. UI extension and window lifecycle
 
-Use the existing extension infrastructure to launch `extension-ui` from the runner. Core sends serializable window descriptions over IPC. The extension renders them and reports events and results. Keep JavaScript objects and callbacks in the script runtime.
+The runner starts `extension-ui` on the first request. The extension runs GPUI Kit on its own main thread and stays available until the runtime shuts down. Core sends window descriptions and receives dismissal events over IPC. JavaScript objects and callbacks stay in the script runtime.
 
-Start with opening and dismissing a window. Handle cancellation, timeouts, script termination and unexpected disconnection so no window or pending script task is left behind.
+Each request owns a window. Cancellation and timeouts close that window. If the extension disconnects, pending tasks reject and the next request can start a fresh extension.
 
 ## 2. Show action and `ui.show()`
 
-Add **Show** under **Miscellaneous**. Evaluate its **Value** parameter (`SourceCode`) once and accept an optional **Title**. The action and TypeScript call both wait for dismissal, whether the value is text or an image. Support OK, Escape and closing the window.
+**Show** under **UI** evaluates its **Value** parameter (`SourceCode`) once. **Title** is optional. The action waits for dismissal and supports the common Timeout branch. It works in **Wait for all** and **Wait for any**. Losing a race closes the viewer.
 
-- Display an Actiona `Image` directly, with fit-to-window, zoom and original-size viewing. Avoid temporary files and external viewers.
-- Show other values as selectable, scrollable text with copy support. Reuse core's value formatting, including custom `toString()` methods and readable formatting for arrays and objects.
+- An Actiona `Image` opens directly in memory. The viewer supports fit, zoom, panning and original size. **Save as…** (Ctrl+S) saves the full image at its original resolution. The filename extension selects the format, with PNG as the default.
+- Other values appear as selectable, scrollable text with copy support. The formatter handles custom `toString()` methods, arrays, objects and circular references.
+
+`ui.show(value, { title, timeout, signal })` returns a `Task<MessageBoxResult>`. The options are optional. OK, Enter, Escape and closing the window return `MessageBoxResult.Ok`. A timeout returns `MessageBoxResult.Timeout`. Cancelling the task or aborting its signal rejects it.
 
 For example, after [Generate Image](actiona4-ai-plan.md#milestone-8--generate-image) writes its result to `vars.image`, a script could use the following call.
 
@@ -34,11 +62,96 @@ For example, after [Generate Image](actiona4-ai-plan.md#milestone-8--generate-im
 await ui.show(vars.image, { title: "Generated image" });
 ```
 
-Show should also work for screenshots and ordinary script values with AI disabled. Keep the existing Message Box action for button-based decisions.
+Show also works for screenshots and ordinary script values with AI disabled. Use **UI → Message Box** for button-based decisions.
 
-## 3. Forms with typed results
+### Message Box
 
-Offer text fields, multiline inputs, numbers, checkboxes and selections with defaults and validation. Let scripts declare fields by name and have TypeScript infer the submitted values from the widgets. Distinguish cancellation from a submitted form.
+**Advanced → Format** defaults to **Automatic**, which detects HTML tags and otherwise displays plain text. Choose **Plain text** to display tags literally, or select **HTML** or **Markdown** explicitly. **Text** accepts literal text or a script expression returning text or a single image. Use HTML or Markdown to mix text and images.
+
+After generating an image in a variable named `image`, enter `<b>Preview</b><br><img src="vars.image">` in HTML mode or `**Preview** ![Photo](image)` in Markdown mode. Both `image` and `vars.image` refer to the same Actiona variable.
+
+Standalone TypeScript can supply local images by name.
+
+```ts
+const photo = new Image(64, 64);
+photo.fill(Color.Red);
+const answer = await dialogs.messageBox('<b>Keep this image?</b><br><img src="photo">', {
+    images: { photo },
+    title: "Review",
+    buttons: MessageBoxButtons.YesNo,
+});
+```
+
+Images are snapshots held in memory. Names in `images` take precedence over Actiona variables. Image sources cannot be URLs, file paths or JavaScript expressions. The dialog displays the HTML and Markdown subset supported by GPUI Kit. Links are inert.
+
+**Planned Value mode editing.** Let users insert variables and images as GPUI tokens among literal text in the input field. Store references alongside the text and resolve them at execution time. Pass the resulting strings and images to the same renderer as Script expression mode.
+
+Set `ACTIONA4_E2E_UI=1` when running `cargo make e2e` to exercise real viewer windows on a graphical desktop.
+
+## 3. Rich Message Box content
+
+Keep `await dialogs.messageBox("Operation complete")` sufficient for a simple message. Add optional content to the action and API.
+
+- Show a prominent heading above the message. Keep the window title plain text.
+- Show a **Details** button only when details are supplied. Let users expand and collapse logs, stack traces or longer explanations without dismissing the dialog. Start collapsed unless the script requests otherwise.
+- Allow copying the message and details independently.
+- Add **Question**, **Success** and **None** to the existing icon choices.
+
+## 4. Flexible buttons and decisions
+
+Keep standard button sets for common questions. Let authors also define buttons with stable identifiers, display labels and normal, primary or destructive styles. Choose the default button for Enter and the dismissal button for Escape and window close.
+
+Give each custom button its own action branch. For example, a **Save**, **Discard**, **Cancel** prompt should show those same branch names in the editor. Design the TypeScript result to identify the selected button independently of its label and accommodate the optional checkbox in milestone 5.
+
+## 5. Additional Message Box interactions
+
+- Add an optional checkbox with a label and initial state, such as **Apply to all files**. Expose its final state through an action output and the TypeScript result.
+- Allow a button to require a checked box or remain disabled for a short delay before confirmation.
+- Offer a visible timeout countdown. Keep the existing timeout outcome by default and let the author explicitly choose a button to activate on expiry.
+
+## 6. Shared dialog options
+
+Share optional window settings across Message Box, Show and subsequent GPUI dialogs. Support always on top, screen selection, positioning, dimensions and resizability. Keep automatic sizing and placement as defaults.
+
+Use consistent keyboard navigation, visible focus, accessible labels and localized controls. Define how Enter, Escape, window close, timeout and script cancellation work for each dialog. Reuse the window lifecycle from milestone 1.
+
+## 7. Text and number input dialogs
+
+Bring the single-line, multiline and password modes of `dialogs.textInput()` to a GPUI input action. Add a number input action for integers and decimals. Support initial values, placeholders and optional validation, including numeric bounds. Show validation errors next to the field so users can correct the value.
+
+With the proposed `dialogs.numberInput()` API, a script can ask for a nonnegative number in one call.
+
+```ts
+const age = await dialogs.numberInput("Your age?", { min: 0 });
+```
+
+## 8. List and checkbox dialogs
+
+Build on `dialogs.selectOne()` and `dialogs.selectMany()`. Let users pick one item from a list or radio buttons, or several items from a checklist. Offer initial selections, optional filtering for long lists and minimum and maximum selection counts. Preserve checked items while filtering.
+
+## 9. Color, date and time pickers
+
+Extend `dialogs.colorPicker()` with optional alpha support and `dialogs.date()` with date limits. Add time and combined date-and-time pickers. Support initial values and applicable bounds. Return typed values that scripts can use directly.
+
+## 10. File and folder dialogs
+
+Expose `dialogs.pickFile()`, `pickFiles()`, `pickFolder()`, `pickFolders()` and `saveFile()` as visual actions. Keep the native pickers for desktop integration. Support an initial directory, a suggested save filename and file type filters where applicable.
+
+## 11. Progress dialogs
+
+Build on `dialogs.progress()`, which already supports a busy indicator, a progress value, changing text and optional cancellation. Provide simple actions to open, update and close a progress dialog while work continues.
+
+Connect existing `ProgressTask` operations to the dialog so scripts can display updates and handle cancellation without polling. Close outstanding progress windows when the script ends.
+
+## 12. Dialog refinements
+
+Add optional footer text, custom dialog and button icons, keyboard shortcuts and command links with short descriptions. Keep links inert by default and allow authors to opt into clickable links or a Help button. Offer notification sounds and dismissal restrictions while preserving a keyboard-accessible way to respond.
+
+## 13. Forms with typed results
+
+Reuse the GPUI widgets and validation from the simple dialogs when several related questions belong in one window.
+
+Offer text fields, multiline inputs, numbers, checkboxes and selections with defaults and validation. In the proposed `ui.form()` API, let scripts declare fields by name and have TypeScript infer the submitted values from the widgets. Distinguish cancellation from a submitted form.
 
 ```ts
 const result = await ui.form({
@@ -51,14 +164,14 @@ const result = await ui.form({
 });
 ```
 
-## 4. Layouts
+## 14. Layouts
 
 Add rows, columns, groups, tabs and scrolling. Keep a default layout for simple forms so users only specify structure when they need it.
 
-## 5. Interactive windows
+## 15. Interactive windows
 
 Add non-modal windows, button callbacks and dynamic updates. Send events over IPC and invoke callbacks in the original runtime so they can access script variables and Actiona APIs. Define how windows and handlers are released when the script ends.
 
-## 6. Visual UI designer
+## 16. Visual UI designer
 
 Let users assemble, configure and preview forms in the editor. Reuse the same serializable widget descriptions as the script API so both paths share rendering and validation.

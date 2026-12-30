@@ -403,7 +403,7 @@ impl App {
             .with_decorations(false)
             .with_resizable(false)
             .with_visible(false)
-            .with_title("Select");
+            .with_title(i18n::COMMON.text("selection-title").into_owned());
         #[cfg(not(windows))]
         let window_attributes = window_attributes.with_override_redirect(true);
 

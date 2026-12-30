@@ -1,0 +1,45 @@
+[package]
+name = "extension-ui"
+edition.workspace = true
+version.workspace = true
+authors.workspace = true
+description.workspace = true
+documentation.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+raw-window-handle.workspace = true
+x11rb.workspace = true
+
+[dependencies]
+common = { path = "../../common" }
+extension = { path = "../../extension" }
+i18n = { path = "../../i18n" }
+ui-types = { path = "../../ui-types" }
+
+color-eyre.workspace = true
+gpui-kit = { workspace = true, features = ["gpui-fast"] }
+html-escape.workspace = true
+image = { workspace = true, features = ["png", "jpeg", "bmp", "gif", "tga", "tiff", "webp"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+tokio-util.workspace = true
+uuid.workspace = true
+
+[build-dependencies]
+built.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+build-support = { path = "../../build-support" }
+
+embed-resource.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

@@ -18,7 +18,12 @@ use gpui_kit::{
 };
 use serde_json::Value;
 
-use super::{codec, editor::ParameterEditor, source_code::SourceCodeEditor};
+use super::{
+    codec,
+    diagnostics::{self, Issue},
+    editor::ParameterEditor,
+    source_code::SourceCodeEditor,
+};
 use crate::{
     script_panel::{FieldValue, ScriptPanel, Targets},
     settings::AiEnabled,
@@ -71,7 +76,7 @@ pub(super) struct Field {
     pub scripting: bool,
     pub(super) literal: Option<Value>,
     dirty: bool,
-    error: Option<SharedString>,
+    error: Option<Issue>,
     hovered: bool,
 }
 
@@ -285,7 +290,7 @@ impl Field {
         self.apply(codec::encode(self.data.parameter, literal), window, cx);
     }
 
-    fn draft(&self, cx: &App) -> Result<Value, codec::Invalid> {
+    fn draft(&self, cx: &App) -> Result<Value, Issue> {
         let p = self.data.parameter;
         if let Some(input) = self.active_editor().code_input() {
             return Ok(codec::expression(p, &input.read(cx).value()));
@@ -293,8 +298,14 @@ impl Field {
         let literal = match &self.literal {
             Some(value) if codec::is_unset(p, value) => Value::Null,
             Some(value) => self.editor.draft(value, &p.kind, cx)?,
-            None => return Err(codec::Invalid::Format("editor-param-required")),
+            None => return Err(codec::Invalid::Format("editor-param-required").into()),
         };
+        if let Some(native) = self.data.schema_requires_object
+            && let Some(text) = literal.as_str()
+            && let Some(issue) = diagnostics::schema(text, native)
+        {
+            return Err(issue);
+        }
         Ok(codec::encode(p, literal))
     }
 
@@ -308,8 +319,11 @@ impl Field {
         match self.draft(cx) {
             Ok(value) => self.apply(value, window, cx),
             Err(error) => {
-                self.error = Some(error.message(cx.global::<Translations>()));
                 self.focus(window, cx);
+                if let Some(input) = self.active_editor().multiline_input() {
+                    error.reveal(input, cx);
+                }
+                self.error = Some(error);
                 cx.notify();
                 false
             }
@@ -347,10 +361,7 @@ impl Field {
         let mut edits = vec![(self.data.parameter.id, &value)];
         edits.extend_from_slice(extra);
         if (origins.is_some() || changed) && !self.target.apply(&edits, origins, cx) {
-            self.error = Some(
-                cx.global::<Translations>()
-                    .text("editor-script-edit-failed"),
-            );
+            self.error = Some(codec::Invalid::Format("editor-script-edit-failed").into());
             self.focus(window, cx);
             cx.notify();
             return false;
@@ -480,6 +491,11 @@ impl Render for Field {
             .w_full()
             .min_w_0()
             .child(self.control(window, cx))
+            .children(self.error.as_ref().and_then(|issue| {
+                let input = self.active_editor().multiline_input()?;
+                (!issue.range.is_empty())
+                    .then(|| diagnostics::underline(input.clone(), issue.range.clone()))
+            }))
             .on_mouse_down_out(
                 cx.listener(|field, _: &gpui_kit::MouseDownEvent, window, cx| {
                     // Flush before the target handles the click. A popup belongs to this field
@@ -506,10 +522,9 @@ impl Render for Field {
                 cx.stop_propagation();
             }))
             .children(
-                self.error
-                    .iter()
-                    .filter(|_| show)
-                    .map(|message| Self::error_popup(message.clone())),
+                self.error.iter().filter(|_| show).map(|issue| {
+                    Self::error_popup(issue.error.message(cx.global::<Translations>()))
+                }),
             )
     }
 }

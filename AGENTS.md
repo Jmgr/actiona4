@@ -2,7 +2,10 @@
 
 ## Release status
 
-Actiona 4 is unreleased and has no existing user scripts. Changes to its prerelease script format do not require migrations for earlier versions of that format.
+Actiona 4 has not had a 1.0 release and has no existing user scripts. Do not add migrations,
+compatibility shims, aliases or transition helpers for earlier prerelease behavior, APIs, settings
+or script formats. Document current behavior directly. Omit migration guides, transition notes
+and comparisons with earlier prerelease versions.
 
 ## Workspace layout
 

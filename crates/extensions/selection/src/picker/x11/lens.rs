@@ -9,8 +9,8 @@ use winit::dpi::PhysicalPosition;
 use x11rb::{
     connection::Connection,
     protocol::xproto::{
-        AtomEnum, ConfigureWindowAux, ConnectionExt as _, CreateGCAux, CreateWindowAux,
-        ImageFormat, PropMode, Screen, WindowClass,
+        ConfigureWindowAux, ConnectionExt as _, CreateGCAux, CreateWindowAux, ImageFormat,
+        PropMode, Screen, WindowClass,
     },
     rust_connection::RustConnection,
     wrapper::ConnectionExt as _,
@@ -61,12 +61,15 @@ impl<'a> Lens<'a> {
                     .background_pixel(screen.black_pixel),
             )?
             .check()?;
+        // WM_NAME with type STRING is Latin-1. Use the UTF-8 window name for translated titles.
+        let name = connection.intern_atom(false, b"_NET_WM_NAME")?;
+        let utf8 = connection.intern_atom(false, b"UTF8_STRING")?;
         connection.change_property8(
             PropMode::REPLACE,
             window,
-            AtomEnum::WM_NAME,
-            AtomEnum::STRING,
-            b"Select",
+            name.reply()?.atom,
+            utf8.reply()?.atom,
+            i18n::COMMON.text("selection-title").as_bytes(),
         )?;
         let gc = connection.generate_id()?;
         connection.create_gc(gc, window, &CreateGCAux::default())?;

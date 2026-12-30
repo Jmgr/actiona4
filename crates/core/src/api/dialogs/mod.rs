@@ -27,6 +27,38 @@ pub mod js;
 )]
 /// @category Dialogs
 /// @expand
+pub enum MessageBoxFormat {
+    #[default]
+    /// `MessageBoxFormat.Automatic` renders recognized HTML tags and otherwise
+    /// displays plain text. Select Markdown explicitly to enable it.
+    Automatic,
+    /// `MessageBoxFormat.PlainText` preserves line breaks and indentation.
+    /// Use this to show markup such as `<b>Hello</b>` without formatting it.
+    PlainText,
+    /// `MessageBoxFormat.Html` renders supported HTML tags. Use `<b>Hello</b>` for bold text,
+    /// `<br>` for a line break and `<img src="vars.photo">` for an Actiona image.
+    Html,
+    /// `MessageBoxFormat.Markdown` renders Markdown. Use `**Hello**` for bold text and
+    /// `![Preview](vars.photo)` for an Actiona image.
+    Markdown,
+}
+
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Deserialize,
+    Display,
+    EnumIter,
+    Eq,
+    FromSerde,
+    IntoSerde,
+    PartialEq,
+    Serialize,
+)]
+/// @category Dialogs
+/// @expand
 pub enum MessageBoxIcon {
     #[default]
     /// `MessageBoxIcon.Info`
@@ -37,7 +69,7 @@ pub enum MessageBoxIcon {
     Error,
 }
 
-impl From<MessageBoxIcon> for ::dialogs::MessageBoxIcon {
+impl From<MessageBoxIcon> for ui_types::MessageBoxIcon {
     fn from(icon: MessageBoxIcon) -> Self {
         match icon {
             MessageBoxIcon::Info => Self::Info,
@@ -75,7 +107,7 @@ pub enum MessageBoxButtons {
     YesNoCancel,
 }
 
-impl From<MessageBoxButtons> for ::dialogs::MessageBoxButtons {
+impl From<MessageBoxButtons> for ui_types::MessageBoxButtons {
     fn from(buttons: MessageBoxButtons) -> Self {
         match buttons {
             MessageBoxButtons::Ok => Self::Ok,
@@ -114,13 +146,13 @@ pub enum MessageBoxResult {
     Timeout,
 }
 
-impl From<::dialogs::MessageBoxResult> for MessageBoxResult {
-    fn from(result: ::dialogs::MessageBoxResult) -> Self {
+impl From<ui_types::MessageBoxResult> for MessageBoxResult {
+    fn from(result: ui_types::MessageBoxResult) -> Self {
         match result {
-            ::dialogs::MessageBoxResult::Ok => Self::Ok,
-            ::dialogs::MessageBoxResult::Cancel => Self::Cancel,
-            ::dialogs::MessageBoxResult::Yes => Self::Yes,
-            ::dialogs::MessageBoxResult::No => Self::No,
+            ui_types::MessageBoxResult::Ok => Self::Ok,
+            ui_types::MessageBoxResult::Cancel => Self::Cancel,
+            ui_types::MessageBoxResult::Yes => Self::Yes,
+            ui_types::MessageBoxResult::No => Self::No,
         }
     }
 }
@@ -164,10 +196,10 @@ impl From<TextInputMode> for ::dialogs::TextInputMode {
 /// Shows a dialog until the user answers it, `token` is cancelled, or `duration` elapses.
 ///
 /// Returns `None` if `duration` elapsed. Either way, the dialog is closed by dropping its future.
-pub(crate) async fn show<T>(
+pub(crate) async fn show<T, E: Into<color_eyre::Report>>(
     token: &CancellationToken,
     duration: Option<Duration>,
-    dialog: impl Future<Output = ::dialogs::Result<T>>,
+    dialog: impl Future<Output = Result<T, E>>,
 ) -> Result<Option<T>> {
     let result = match duration {
         Some(duration) => match cancel_on(token, timeout(duration, dialog)).await? {
@@ -176,7 +208,7 @@ pub(crate) async fn show<T>(
         },
         None => cancel_on(token, dialog).await?,
     };
-    Ok(Some(result?))
+    Ok(Some(result.map_err(Into::into)?))
 }
 
 #[cfg(test)]

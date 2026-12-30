@@ -11,7 +11,11 @@ use execution::{
 };
 use file_format::script::ScriptContent;
 use parking_lot::Mutex;
-use tokio::{select, sync::mpsc};
+use tokio::{
+    select,
+    sync::{Notify, mpsc},
+    time::timeout,
+};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -87,12 +91,33 @@ impl State {
     }
 }
 
+// A fast RPC reply can reach ipc-rpc before it registers the pending call.
+// Use two one-way messages instead. Only one lifecycle event is in flight,
+// and Notify retains the confirmation even if it arrives before we wait.
+struct Lifecycle {
+    channel: IpcExtension<Worker>,
+    received: Arc<Notify>,
+    stop: CancellationToken,
+}
+
+impl Lifecycle {
+    async fn report(&self, event: Event) -> Result<()> {
+        self.channel.notify(event)?;
+        select! {
+            result = timeout(RPC_TIMEOUT, self.received.notified()) => result?,
+            () = self.stop.cancelled() => return Err(ScriptCancelled.into()),
+            _ = self.channel.wait_for_host_to_disconnect() => return Err(ScriptCancelled.into()),
+        }
+        Ok(())
+    }
+}
+
 async fn execute(
     id: ExecutionId,
     input: Input,
     runtime: Arc<Runtime>,
     engine: Engine,
-    channel: &IpcExtension<Worker>,
+    lifecycle: &Lifecycle,
 ) -> Result<()> {
     let token = runtime.cancellation_token();
     let script = match input {
@@ -107,10 +132,7 @@ async fn execute(
     if token.is_cancelled() {
         return Err(ScriptCancelled.into());
     }
-    channel
-        .send(Event::Started(id))
-        .await?
-        .map_err(|s| eyre!(s))?;
+    lifecycle.report(Event::Started(id)).await?;
     actiona_script::execute(&script, runtime, engine).await
 }
 
@@ -188,17 +210,27 @@ pub async fn run(
     let active = Arc::new(Mutex::new(State::Starting));
     let current = active.clone();
     let state = active.clone();
-    let ipc = Arc::new(
-        IpcExtension::<Worker>::with_handler(key.parse()?, RPC_TIMEOUT, move |request| {
-            let response = current.lock().handle(role, request, &control, &tx);
-            async move { Some(response) }
-        })
-        .await?,
-    );
-    let connection = ipc.clone();
+    let received = Arc::new(Notify::new());
+    let receipt = received.clone();
+    let channel = IpcExtension::<Worker>::with_handler(key.parse()?, RPC_TIMEOUT, move |request| {
+        let response = if matches!(request, Request::EventReceived) {
+            receipt.notify_one();
+            None
+        } else {
+            Some(current.lock().handle(role, request, &control, &tx))
+        };
+        async move { response }
+    })
+    .await?;
+    let lifecycle = Arc::new(Lifecycle {
+        channel,
+        received,
+        stop: stop.clone(),
+    });
+    let reporting = lifecycle.clone();
+    let connection = lifecycle.clone();
     let disconnected = CancellationToken::new();
     let lost = disconnected.clone();
-    let channel = ipc.clone();
     let result = Runtime::run(
         platform,
         move |runtime, engine| async move {
@@ -206,23 +238,23 @@ pub async fn run(
             let cancel = token.clone();
             runtime.task_tracker().spawn(async move {
                 select! {
-                    _ = connection.wait_for_host_to_disconnect() => lost.cancel(),
+                    _ = connection.channel.wait_for_host_to_disconnect() => lost.cancel(),
                     () = stop.cancelled() => (),
                     () = cancel.cancelled() => return,
                 }
                 cancel.cancel();
             });
             *state.lock() = State::Ready;
-            channel.send(Event::Ready(PROTOCOL_VERSION, role)).await?.map_err(|s| eyre!(s))?;
+            reporting.report(Event::Ready(PROTOCOL_VERSION, role)).await?;
             // The extension can start late or restart independently of the worker.
             let tools = runtime.extensions().clone();
-            let events = channel.clone();
+            let events = &reporting.channel;
             let availability = async move {
                 if role == WorkerRole::Interactive && let Some(host) = tools.maybe_selection().await? {
                     let mut connected = host.connected();
                     loop {
                         let ready = *connected.borrow_and_update();
-                        events.send(Event::PickerAvailable(ready)).await?.map_err(|s| eyre!(s))?;
+                        events.notify(Event::PickerAvailable(ready))?;
                         connected.changed().await?;
                     }
                 }
@@ -237,7 +269,7 @@ pub async fn run(
                     request = rx.recv() => request.ok_or_else(|| eyre!("worker command channel closed"))?,
                 };
                 match work {
-                    Work::Execute(id, input) => return execute(id, input, runtime, engine, &channel).await,
+                    Work::Execute(id, input) => return execute(id, input, runtime, engine, &reporting).await,
                     Work::Interactive(id, request, stop) => {
                         // Full shutdown tears down the platform event loop and all
                         // extensions. Don't race it updating the request hotkey.
@@ -248,10 +280,7 @@ pub async fn run(
                             result = interactive(&runtime, request, &stop) => result?,
                         };
                         *state.lock() = State::Ready;
-                        // Acceptance was acknowledged already. A fast reply to the
-                        // completion can race ipc-rpc's pending-reply registration
-                        // and time out the worker after a successful pick.
-                        channel.notify(Event::InteractiveFinished(id, outcome))?;
+                        reporting.channel.notify(Event::InteractiveFinished(id, outcome))?;
                     }
                 }
             }
@@ -279,10 +308,11 @@ pub async fn run(
         Err(error) if error.is::<ScriptCancelled>() => Outcome::Cancelled,
         Err(error) => Outcome::ScriptFailed(format!("{error:#}")),
     };
-    ipc.send(Event::Finished(id, outcome))
-        .await?
-        .map_err(|s| eyre!(s))?;
-    Ok(())
+    // The supervisor stops consuming events when it requests cancellation.
+    match lifecycle.report(Event::Finished(id, outcome)).await {
+        Err(error) if error.is::<ScriptCancelled>() => Ok(()),
+        result => result,
+    }
 }
 
 #[cfg(test)]

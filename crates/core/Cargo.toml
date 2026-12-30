@@ -64,9 +64,11 @@ common = { path = "../common" }
 defaults = { path = "../defaults" }
 dialogs = { path = "../dialogs" }
 extension = { path = "../extension" }
+i18n = { path = "../i18n" }
 macros = { path = "../macros" }
 screenshot = { path = "../screenshot" }
 types = { path = "../types", features = ["imageproc"] }
+ui-types = { path = "../ui-types" }
 
 ab_glyph.workspace = true
 arboard.workspace = true
@@ -85,6 +87,7 @@ encoding_rs.workspace = true
 enigo.workspace = true
 flate2.workspace = true
 futures.workspace = true
+html5ever.workspace = true
 http-body.workspace = true
 http-body-util.workspace = true
 human-units = { workspace = true, features = ["si-units"] }
@@ -96,6 +99,7 @@ infer.workspace = true
 ipnet.workspace = true
 itertools.workspace = true
 jiff.workspace = true
+markdown.workspace = true
 mime.workspace = true
 mime_guess.workspace = true
 noiselib.workspace = true

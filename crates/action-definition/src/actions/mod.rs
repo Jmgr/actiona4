@@ -21,7 +21,7 @@ pub mod mouse;
 pub mod random;
 pub(crate) mod summary;
 pub mod system;
-pub mod window;
+pub mod ui;
 
 pub use ai::*;
 pub use clipboard::*;
@@ -32,7 +32,7 @@ pub use mouse::*;
 pub use random::*;
 pub use summary::SummaryFormatter;
 pub use system::*;
-pub use window::*;
+pub use ui::*;
 
 #[common_parameters]
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -339,6 +339,10 @@ pub enum ActionInstance {
     WaitWhile(WithCommon<WaitWhile>),
     While(WithCommon<While>),
 
+    // UI
+    MessageBox(WithCommon<MessageBox>),
+    Show(WithCommon<Show>),
+
     // Random
     RandomBranch(WithCommon<RandomBranch>),
     RandomItem(WithCommon<RandomItem>),
@@ -363,9 +367,6 @@ pub enum ActionInstance {
     // System
     Code(WithCommon<Code>),
     Open(WithCommon<Open>),
-
-    // Window
-    MessageBox(WithCommon<MessageBox>),
 
     // AI
     GenerateText(WithCommon<GenerateText>),
@@ -404,6 +405,7 @@ pub enum ActionCategory {
     System,
     Clipboard,
     Ai,
+    Ui,
 }
 
 impl ActionCategory {
@@ -420,6 +422,7 @@ impl ActionCategory {
             Self::System => IconType::Settings,
             Self::Clipboard => IconType::Clipboard,
             Self::Ai => IconType::BrainCircuit,
+            Self::Ui => IconType::PanelsTopLeft,
         }
     }
 

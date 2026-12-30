@@ -1,28 +1,30 @@
 #![allow(clippy::needless_pass_by_value)]
 
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use dialogs::{
-    ButtonLabels, ColorPickerOptions, DateOptions, Dialogs, FileDialogOptions, FileFilter,
-    MessageBoxOptions, Progress, ProgressOptions, SelectOptions, TextInputOptions,
+    ColorPickerOptions, DateOptions, Dialogs, FileDialogOptions, FileFilter, Progress,
+    ProgressOptions, SelectOptions, TextInputOptions,
 };
 use itertools::Itertools;
 use macros::{FromJsObject, js_class, js_methods, options};
 use parking_lot::Mutex;
 use rquickjs::{
-    Ctx, JsLifetime, Promise, Result,
+    Ctx, JsLifetime, Promise, Result, Value,
     atom::PredefinedAtom,
     class::{Trace, Tracer},
     prelude::Opt,
 };
 use tokio::select;
 use tokio_util::sync::CancellationToken;
+use ui_types::{ButtonLabels, MessageBoxOptions};
 
 use crate::{
     IntoJsResult,
     api::{
         color::js::{JsColor, JsColorLike},
         dialogs::show,
+        image::js::JsImage,
         js::{
             abort_controller::JsAbortSignal,
             classes::{HostClass, SingletonClass, register_enum, register_host_class},
@@ -30,11 +32,13 @@ use crate::{
             duration::JsDuration,
             task::task_with_token,
         },
+        ui::message_body,
     },
     cancel_on,
     runtime::WithUserData,
 };
 
+pub type JsMessageBoxFormat = super::MessageBoxFormat;
 pub type JsMessageBoxIcon = super::MessageBoxIcon;
 pub type JsMessageBoxButtons = super::MessageBoxButtons;
 pub type JsMessageBoxResult = super::MessageBoxResult;
@@ -92,6 +96,14 @@ impl From<JsMessageBoxLabels> for ButtonLabels {
 pub struct JsMessageBoxOptions {
     /// Title displayed in the message box title bar.
     pub title: Option<String>,
+
+    /// Automatic detects HTML tags and otherwise displays plain text. Select Markdown explicitly.
+    /// A single Image is displayed directly in any format.
+    #[default(ts = "MessageBoxFormat.Automatic")]
+    pub format: Option<JsMessageBoxFormat>,
+
+    /// Named images for HTML and Markdown. Names take priority over Actiona variables.
+    pub images: Option<BTreeMap<String, JsImage>>,
 
     /// Buttons displayed in the message box.
     #[default(ts = "MessageBoxButtons.Ok")]
@@ -379,6 +391,7 @@ impl SingletonClass<'_> for JsDialogs {
     fn register_dependencies(ctx: &Ctx<'_>) -> Result<()> {
         register_enum::<JsMessageBoxButtons>(ctx)?;
         register_enum::<JsMessageBoxIcon>(ctx)?;
+        register_enum::<JsMessageBoxFormat>(ctx)?;
         register_enum::<JsMessageBoxResult>(ctx)?;
         register_enum::<JsTextInputMode>(ctx)?;
         register_host_class::<JsProgress>(ctx)?;
@@ -475,19 +488,36 @@ impl JsDialogs {
     ///   println("Nobody answered");
     /// }
     /// ```
+    /// HTML is detected automatically. Use `MessageBoxFormat.PlainText` to display tags literally.
+    /// HTML and Markdown can embed images from the images option or Actiona variables.
+    /// Use a name such as photo or vars.photo. File paths and URLs are not loaded.
+    /// ```ts
+    /// const photo = new Image(64, 64);
+    /// await dialogs.messageBox('<b>Preview</b><br><img src="photo">', {
+    ///   images: { photo },
+    /// });
+    /// await dialogs.messageBox("**Preview** ![Photo](photo)", {
+    ///   format: MessageBoxFormat.Markdown, images: { photo },
+    /// });
+    /// ```
+    /// @param text: string | Image
+    /// @param options?: MessageBoxOptions
     /// @returns Task<MessageBoxResult>
     pub fn message_box<'js>(
         &self,
         ctx: Ctx<'js>,
-        text: String,
+        text: Value<'js>,
         options: Opt<JsMessageBoxOptions>,
     ) -> Result<Promise<'js>> {
         let options = options.0.unwrap_or_default();
         let timeout = options.timeout.map(Into::into);
-        let dialogs = self.inner.clone();
         let message_box_options = MessageBoxOptions {
             title: options.title.unwrap_or_default(),
-            text,
+            text: message_body(
+                &text,
+                options.format.unwrap_or_default(),
+                options.images.unwrap_or_default(),
+            )?,
             icon: options.icon.unwrap_or_default().into(),
             buttons: options.buttons.unwrap_or_default().into(),
             labels: options
@@ -496,7 +526,8 @@ impl JsDialogs {
         };
 
         task_with_token(ctx, options.signal, async move |ctx, token| {
-            let result = show(&token, timeout, dialogs.message_box(message_box_options))
+            let ui = ctx.user_data().ui_extension().into_js_result(&ctx)?;
+            let result = show(&token, timeout, ui.message_box(message_box_options))
                 .await
                 .into_js_result(&ctx)?;
             Ok(result.map_or(JsMessageBoxResult::Timeout, Into::into))
@@ -1014,7 +1045,6 @@ impl JsProgress {
 
 #[cfg(test)]
 mod tests {
-    use super::JsMessageBoxResult;
     use crate::runtime::Runtime;
 
     #[test]
@@ -1034,42 +1064,17 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
-    fn message_box() {
-        Runtime::test_with_script_engine(|script_engine| async move {
-            let result = script_engine
-                .eval_async::<JsMessageBoxResult>(
-                    r#"
-                    await dialogs.messageBox("Actiona message box JS test", {
-                        title: "dialogs.messageBox test",
-                        buttons: MessageBoxButtons.OkCancel,
-                        labels: { ok: "Save", cancel: "Discard" },
-                        icon: MessageBoxIcon.Info,
-                    });
-                    "#,
-                )
-                .await
-                .unwrap();
-            println!("message_box result: {result:?}");
-        });
-    }
-
-    #[test]
-    #[ignore]
-    fn message_box_timeout() {
-        Runtime::test_with_script_engine(|script_engine| async move {
-            let result = script_engine
-                .eval_async::<JsMessageBoxResult>(
-                    r#"
-                    await dialogs.messageBox("This closes by itself after 2 seconds", {
-                        title: "dialogs.messageBox timeout test",
-                        timeout: "2s",
-                    });
-                    "#,
-                )
-                .await
-                .unwrap();
-            assert_eq!(result, JsMessageBoxResult::Timeout);
+    fn message_box_requires_ui_even_for_plain_text() {
+        Runtime::test_with_script_engine(async |engine| {
+            for script in [
+                r#"await dialogs.messageBox("Plain text")"#,
+                "await dialogs.messageBox(new Image(1,1))",
+                r#"await dialogs.messageBox('<img src="photo">', {format: MessageBoxFormat.Html, images: {photo: new Image(1,1)}})"#,
+                r#"await dialogs.messageBox("![Photo](photo)", {format: MessageBoxFormat.Markdown, images: {photo: new Image(1,1)}})"#,
+            ] {
+                let error = engine.eval_async::<()>(script).await.unwrap_err();
+                assert!(error.to_string().contains("UI extension"), "{error}");
+            }
         });
     }
 

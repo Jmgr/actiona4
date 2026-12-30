@@ -10,6 +10,16 @@ use crate::{
 
 #[derive(ActionEnum, Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
+pub enum MessageBoxFormat {
+    #[default]
+    Automatic,
+    PlainText,
+    Html,
+    Markdown,
+}
+
+#[derive(ActionEnum, Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum MessageBoxButtons {
     #[default]
     Ok,
@@ -28,7 +38,7 @@ pub enum MessageBoxIcon {
 }
 
 /// Shows a message box and branches according to the selected button.
-#[action(icon = MessageSquareText, effect = ExternalSystem, category = Window, timeout = true)]
+#[action(icon = MessageSquareText, effect = ExternalSystem, category = Ui, timeout = true)]
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct MessageBox {
     #[parameter]
@@ -42,6 +52,9 @@ pub struct MessageBox {
 
     #[parameter(default_value = MessageBoxIcon::default())]
     pub icon: Scriptable<Option<MessageBoxIcon>>,
+
+    #[parameter(section = Advanced)]
+    pub format: MessageBoxFormat,
 
     #[parameter(section = Custom("action-message-box-button-labels"))]
     pub ok_label: Scriptable<Option<String>>,

@@ -296,6 +296,13 @@ impl ParameterEditor for ModelEditor {
         let group = group.addon(Field::value_addon().child(select));
         let (icon, hint) = if model_picker::uses_server(&view.target) {
             view.state.borrow().refresh.server_button()
+        } else if view.kind == model_picker::Kind::Image
+            && match &view.target {
+                ConnectionTarget::Provider(account) => account.provider == ai::Provider::OpenAi,
+                ConnectionTarget::Automatic { .. } => true,
+            }
+        {
+            view.state.borrow().refresh.image_button()
         } else {
             view.state.borrow().refresh.button()
         };

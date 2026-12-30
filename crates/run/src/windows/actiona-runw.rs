@@ -34,7 +34,10 @@ use windows::{
 #[cfg(windows)]
 fn main_impl() -> ExitCode {
     if args_os().nth(1).is_none() {
-        show_message_box(run::NO_ARGS_MESSAGE, MB_OK | MB_ICONINFORMATION);
+        show_message_box(
+            &run::TRANSLATIONS.text("run-no-args"),
+            MB_OK | MB_ICONINFORMATION,
+        );
         return ExitCode::FAILURE;
     }
 
@@ -59,7 +62,7 @@ fn main_impl() -> ExitCode {
         Ok(output) => {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let message = if stderr.trim().is_empty() {
-                format!("actiona-run exited with status: {}", output.status)
+                run::TRANSLATIONS.format("run-exit-status", [("status", output.status.to_string())])
             } else {
                 stderr.trim().to_owned()
             };

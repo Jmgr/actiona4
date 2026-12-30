@@ -116,7 +116,10 @@ fn run(
                 .detach();
 
             let editor = cx.new(|cx| Editor::new(window, cx, settings_saver, state, Script::new()));
-            editor.update(cx, |editor, cx| editor.start_interactive(window, cx));
+            editor.update(cx, |editor, cx| {
+                Editor::watch_interrupts(window, cx);
+                editor.start_interactive(window, cx);
+            });
             let close_editor = editor.clone();
             window.on_window_should_close(cx, move |window, cx| {
                 if !close_editor.update(cx, |editor, cx| editor.confirm_close(window, cx)) {
@@ -162,7 +165,7 @@ fn main() -> Result<()> {
     let output_state = Rc::new(Cell::new(None));
 
     let translations = config
-        .editor
+        .common
         .with(|settings| Translations::load(settings.language.as_deref()))?;
 
     let local_output_state = output_state.clone();

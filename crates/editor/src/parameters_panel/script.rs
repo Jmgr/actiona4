@@ -13,7 +13,7 @@ use gpui_kit::{
     div, px,
 };
 
-use super::{Field, multiline::MultilineEditor};
+use super::{Field, diagnostics::Language, multiline::MultilineEditor};
 use crate::translations::Translations;
 
 impl Field {
@@ -123,7 +123,13 @@ impl Field {
             return;
         }
         let code = self.active_editor().code_input();
-        let scripting = code.is_some();
+        let language = if code.is_some() {
+            Some(Language::Script)
+        } else {
+            self.data
+                .schema_requires_object
+                .map(|native| Language::Schema { native })
+        };
         let (mut text, range) = if let Some(input) = code {
             let input = input.read(cx);
             (input.value().to_string(), input.selected_range())
@@ -159,7 +165,7 @@ impl Field {
         self.expanded = true;
         MultilineEditor::Parameter {
             field: cx.entity(),
-            scripting,
+            language,
             paste_present,
         }
         .open(self.name(cx), text, window, cx);

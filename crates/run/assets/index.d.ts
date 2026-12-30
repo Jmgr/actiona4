@@ -2872,6 +2872,35 @@ declare enum ClipboardMode {
  * @category Dialogs
  * @expand
  */
+declare enum MessageBoxFormat {
+    /**
+     * `MessageBoxFormat.Automatic` renders recognized HTML tags and otherwise
+     * displays plain text. Select Markdown explicitly to enable it.
+     */
+    Automatic,
+
+    /**
+     * `MessageBoxFormat.PlainText` preserves line breaks and indentation.
+     * Use this to show markup such as `<b>Hello</b>` without formatting it.
+     */
+    PlainText,
+
+    /**
+     * `MessageBoxFormat.Html` renders supported HTML tags. Use `<b>Hello</b>` for bold text,
+     * `<br>` for a line break and `<img src="vars.photo">` for an Actiona image.
+     */
+    Html,
+
+    /**
+     * `MessageBoxFormat.Markdown` renders Markdown. Use `**Hello**` for bold text and
+     * `![Preview](vars.photo)` for an Actiona image.
+     */
+    Markdown,
+}
+/**
+ * @category Dialogs
+ * @expand
+ */
 declare enum MessageBoxIcon {
     /**
      * `MessageBoxIcon.Info`
@@ -5009,6 +5038,17 @@ declare interface MessageBoxOptions {
      */
     title?: string;
     /**
+     * Automatic detects HTML tags and otherwise displays plain text. Select Markdown explicitly.
+     * A single Image is displayed directly in any format.
+     * @defaultValue `MessageBoxFormat.Automatic`
+     */
+    format?: MessageBoxFormat;
+    /**
+     * Named images for HTML and Markdown. Names take priority over Actiona variables.
+     * @defaultValue `undefined`
+     */
+    images?: Record<string, Image | undefined>;
+    /**
      * Buttons displayed in the message box.
      * @defaultValue `MessageBoxButtons.Ok`
      */
@@ -5362,8 +5402,20 @@ declare interface Dialogs {
      *   println("Nobody answered");
      * }
      * ```
+     * HTML is detected automatically. Use `MessageBoxFormat.PlainText` to display tags literally.
+     * HTML and Markdown can embed images from the images option or Actiona variables.
+     * Use a name such as photo or vars.photo. File paths and URLs are not loaded.
+     * ```ts
+     * const photo = new Image(64, 64);
+     * await dialogs.messageBox('<b>Preview</b><br><img src="photo">', {
+     *   images: { photo },
+     * });
+     * await dialogs.messageBox("**Preview** ![Photo](photo)", {
+     *   format: MessageBoxFormat.Markdown, images: { photo },
+     * });
+     * ```
      */
-    messageBox(text: string, options?: MessageBoxOptions): Task<MessageBoxResult>;
+    messageBox(text: string | Image, options?: MessageBoxOptions): Task<MessageBoxResult>;
     /**
      * Opens a file picker dialog and returns the selected file path, or `undefined` if
      * cancelled.
@@ -11027,6 +11079,48 @@ declare interface DiskUsage {
      */
     toString(): string;
 }
+/**
+ * Options for a viewer window.
+ * @category UI
+ * @expand
+ */
+declare interface UiShowOptions {
+    /**
+     * Window title. Defaults to Actiona.
+     * @defaultValue `undefined`
+     */
+    title?: string;
+    /**
+     * Close after this duration and return `MessageBoxResult.Timeout`.
+     * @defaultValue `undefined`
+     */
+    timeout?: DurationLike;
+    /**
+     * Abort the task and close its window.
+     * @defaultValue `undefined`
+     */
+    signal?: AbortSignal;
+}
+/**
+ * Display script values in independent windows.
+ * @category UI
+ */
+declare interface Ui {
+    /**
+     * Show an Image in a zoomable viewer or another value as selectable text.
+     * OK, Enter, Escape and closing the window return `MessageBoxResult.Ok`.
+     * Cancelling the task closes its window and rejects the task.
+     * ```ts
+     * await ui.show(vars.image, { title: "Generated image" });
+     * await ui.show({ name: "Paris", population: 2100000 });
+     * ```
+     */
+    show(value: unknown, options?: UiShowOptions): Task<MessageBoxResult>;
+}
+/**
+ * @category UI
+ */
+declare const ui: Ui;
 /**
  * Multipart form for uploading files and data.
  * 

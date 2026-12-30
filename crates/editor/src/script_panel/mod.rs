@@ -318,6 +318,9 @@ impl ScriptPanel {
             if ActionRows::finish_metadata_edit(table, window, cx)
                 && table.delegate_mut().delete_selected_actions()
             {
+                if let Some(row) = table.delegate().find_anchor_row() {
+                    table.scroll_to_row(row, cx);
+                }
                 cx.notify();
             }
         });

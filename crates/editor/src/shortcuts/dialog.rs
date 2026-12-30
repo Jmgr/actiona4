@@ -416,7 +416,7 @@ impl ShortcutDialog {
                         Button::new("cancel")
                             .ghost()
                             .small()
-                            .label(tr.text("editor-shortcuts-cancel"))
+                            .label(tr.text("common-cancel"))
                             .on_click(cx.listener(|dialog, _, window, cx| {
                                 dialog.cancel_draft(window, cx);
                             })),

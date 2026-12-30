@@ -17,6 +17,7 @@ name = "actiona_common"
 [dependencies]
 ab_glyph.workspace = true
 color-eyre.workspace = true
+i18n = { path = "../i18n" }
 rfd.workspace = true
 satint.workspace = true
 sentry = { workspace = true, features = ["minidump"] }

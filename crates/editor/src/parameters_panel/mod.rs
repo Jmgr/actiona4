@@ -6,6 +6,7 @@ mod boolean;
 mod branches;
 mod codec;
 mod decimal;
+mod diagnostics;
 mod duration;
 mod editor;
 mod enumeration;

@@ -18,7 +18,7 @@ mod tests {
     };
     use actiona_common::sentry::DISABLE_CRASH_REPORTING_ENV;
     use execution::{
-        DocumentId, Event, EventReply, ExecutionId, ExecutionManager, Input, InteractiveRequest,
+        DocumentId, Event, ExecutionId, ExecutionManager, Input, InteractiveRequest,
         InteractiveResult, InteractiveState, Outcome, PROTOCOL_VERSION, Phase, RPC_TIMEOUT, Reply,
         Request, Worker, WorkerProcess, WorkerRole,
     };
@@ -808,6 +808,41 @@ text_model = "fixture"
     }
 
     #[tokio::test]
+    #[ignore = "requires a graphical desktop and a built extension-ui"]
+    async fn worker_displays_a_formatted_message_and_finishes() {
+        use action_definition::{
+            actions::{MessageBox, WithCommonParameters as _},
+            scriptable::Scriptable,
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("message.actiona");
+        let mut script = Script::new();
+        let tree = script.actions_mut();
+        let message = "<b>heeelooo</b>rere".to_owned();
+        let mut action = ActionInstance::MessageBox(
+            MessageBox {
+                title: Scriptable::new_static(Some(message.clone())).into(),
+                text: Scriptable::new_static(message).into(),
+                ..MessageBox::default()
+            }
+            .into(),
+        );
+        action.set_timeout(Some(Duration::from_secs(3).into()));
+        tree.append_action_instance(action, tree.root()).unwrap();
+        save(&path, script).await;
+        let (worker, started) = WorkerProcess::spawn(
+            Path::new(env!("CARGO_BIN_EXE_actiona-run")),
+            &path,
+            &TaskTracker::new(),
+        )
+        .await
+        .unwrap();
+        timeout(WAIT, started).await.unwrap().unwrap();
+        let outcome = timeout(WAIT, worker.wait()).await.unwrap().unwrap();
+        assert!(matches!(outcome, Outcome::Succeeded), "{outcome:?}");
+    }
+
+    #[tokio::test]
     async fn worker_reports_completion_and_failure_separately_from_start() {
         for success in [true, false] {
             let directory = tempfile::tempdir().unwrap();
@@ -937,7 +972,7 @@ text_model = "fixture"
         let (tx, mut rx) = mpsc::unbounded_channel();
         let host = IpcHost::<Worker>::with_handler(RPC_TIMEOUT, move |event| {
             tx.send(event).unwrap();
-            async { Some(Ok(EventReply::Ack)) }
+            async { None }
         })
         .await
         .unwrap();
@@ -950,6 +985,7 @@ text_model = "fixture"
             timeout(WAIT, rx.recv()).await.unwrap(),
             Some(Event::Ready(PROTOCOL_VERSION, WorkerRole::Execution))
         ));
+        host.notify(Request::EventReceived).unwrap();
         let id = ExecutionId::default();
         let request = Request::Execute(id, Input::File(path));
         assert!(
@@ -958,6 +994,7 @@ text_model = "fixture"
         assert!(
             matches!(timeout(WAIT, rx.recv()).await.unwrap(),Some(Event::Started(other)) if other == id)
         );
+        host.notify(Request::EventReceived).unwrap();
         assert!(host.send(request).await.unwrap().is_err());
         assert!(
             host.send(Request::Stop(ExecutionId::default()))

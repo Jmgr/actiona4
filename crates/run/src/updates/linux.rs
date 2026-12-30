@@ -9,7 +9,8 @@ use tracing::warn;
 use versions::SemVer;
 
 use super::{
-    UPDATE_CHECK_FAILURE_URL, should_notify_update_check_failure, update_available_for_notification,
+    failure_notification, should_notify_update_check_failure, update_available_for_notification,
+    update_notification,
 };
 
 pub(super) async fn maybe_notify_update_available(
@@ -30,13 +31,9 @@ pub(super) async fn maybe_notify_update_available(
         warn!("saving state failed: {error}");
     }
 
-    let title = "Actiona Run update available";
-    let body = format!(
-        "Version {} is available. Download: {}",
-        version_info.version, version_info.download_url
-    );
+    let (title, body) = update_notification(version_info);
 
-    if let Err(error) = show_notification(title, &body, task_tracker).await {
+    if let Err(error) = show_notification(&title, &body, task_tracker).await {
         warn!("showing update notification failed: {error}");
     }
 }
@@ -59,12 +56,9 @@ pub(super) async fn maybe_notify_update_check_failure(
         warn!("saving state failed: {error}");
     }
 
-    let title = "Unable to check for Actiona Run updates";
-    let body = format!(
-        "Actiona Run has been unable to check for updates recently. Visit {UPDATE_CHECK_FAILURE_URL} to see if a new version is available."
-    );
+    let (title, body) = failure_notification();
 
-    if let Err(error) = show_notification(title, &body, task_tracker).await {
+    if let Err(error) = show_notification(&title, &body, task_tracker).await {
         warn!("showing update failure notification failed: {error}");
     }
 }
@@ -104,7 +98,10 @@ mod tests {
     use tokio_util::task::TaskTracker;
     use versions::SemVer;
 
-    use super::{UPDATE_CHECK_FAILURE_URL, desktop_notifications_available, show_notification};
+    use super::{
+        desktop_notifications_available, failure_notification, show_notification,
+        update_notification,
+    };
 
     fn version_info(version: &str) -> VersionInfo {
         VersionInfo {
@@ -121,24 +118,17 @@ mod tests {
     #[ignore]
     fn show_update_available_notification_preview() {
         let version_info = version_info("1.2.3");
-        let title = "Actiona Run update available";
-        let body = format!(
-            "Version {} is available. Download: {}",
-            version_info.version, version_info.download_url
-        );
+        let (title, body) = update_notification(&version_info);
 
-        preview_notification(title, &body);
+        preview_notification(&title, &body);
     }
 
     #[test]
     #[ignore]
     fn show_update_check_failure_notification_preview() {
-        let title = "Unable to check for Actiona Run updates";
-        let body = format!(
-            "Actiona Run has been unable to check for updates recently. Visit {UPDATE_CHECK_FAILURE_URL} to see if a new version is available."
-        );
+        let (title, body) = failure_notification();
 
-        preview_notification(title, &body);
+        preview_notification(&title, &body);
     }
 
     fn preview_notification(title: &str, body: &str) {

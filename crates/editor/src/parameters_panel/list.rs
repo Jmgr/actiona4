@@ -10,7 +10,7 @@ use gpui_kit::{
     assets::IconName,
     base::{
         StyledExt as _,
-        input::{EditorState, Enter, IndentInline, InputEvent, InputState, OutdentInline},
+        input::{EditorState, Enter, InputEvent, InputState},
     },
     component::{
         ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _,
@@ -115,8 +115,13 @@ impl Cell {
             input.set_placeholder(cx.global::<Translations>().text(hint), window, cx);
             input.set_value(source, window, cx);
         });
-        cx.subscribe(&input, |list, _, event, cx| list.on_input(event, cx))
-            .detach();
+        cx.subscribe(&input, |list, _, event, cx| {
+            list.on_input(event, cx);
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
         Self::Expression(input)
     }
 
@@ -363,7 +368,7 @@ impl ListEditor {
                     DialogFooter::new()
                         .child(
                             Button::new("cancel")
-                                .label(tr.text("editor-save-cancel"))
+                                .label(tr.text("common-cancel"))
                                 .on_click(move |_, window, cx| {
                                     cancel.update(cx, |field, _| field.expanded = false);
                                     window.close_dialog(cx);
@@ -580,45 +585,32 @@ impl ListEditor {
                 let target = input.clone();
                 let paste = target.clone();
                 let paste_title = label.clone();
+                let editor = Editor::new(input)
+                    .aria_label(label.clone())
+                    .small()
+                    .appearance(false)
+                    .h(height)
+                    .line_height(height)
+                    .py_0()
+                    .on_paste(move |clipboard, window, cx| {
+                        let Some(text) = MultilineEditor::pasted_text(clipboard) else {
+                            return false;
+                        };
+                        MultilineEditor::expand_expression(
+                            &paste,
+                            paste_title.clone(),
+                            Some(&text),
+                            window,
+                            cx,
+                        );
+                        true
+                    });
                 area.child(
-                    div()
+                    SourceCodeEditor::inline(input, editor, cx)
                         .flex_1()
-                        .min_w_0()
                         .h(height)
-                        .overflow_hidden()
                         .rounded_md()
-                        .bg(cx.theme().info.opacity(0.08))
-                        .capture_action(|_: &Enter, _, cx| cx.stop_propagation())
-                        .capture_action(|_: &IndentInline, window, cx| {
-                            window.focus_next(cx);
-                            cx.stop_propagation();
-                        })
-                        .capture_action(|_: &OutdentInline, window, cx| {
-                            window.focus_prev(cx);
-                            cx.stop_propagation();
-                        })
-                        .child(
-                            Editor::new(input)
-                                .aria_label(label.clone())
-                                .small()
-                                .appearance(false)
-                                .h(height)
-                                .line_height(height)
-                                .py_0()
-                                .on_paste(move |clipboard, window, cx| {
-                                    let Some(text) = MultilineEditor::pasted_text(clipboard) else {
-                                        return false;
-                                    };
-                                    MultilineEditor::expand_expression(
-                                        &paste,
-                                        paste_title.clone(),
-                                        Some(&text),
-                                        window,
-                                        cx,
-                                    );
-                                    true
-                                }),
-                        ),
+                        .capture_action(|_: &Enter, _, cx| cx.stop_propagation()),
                 )
                 .child(
                     Button::new("item-expand")

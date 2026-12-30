@@ -25,6 +25,7 @@ mod tests {
             "generate_number",
             "generate_json",
             "generate_image",
+            "show",
             "and",
             "or",
             "wait",

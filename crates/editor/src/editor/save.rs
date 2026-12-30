@@ -175,7 +175,7 @@ impl Editor {
                             PromptLevel::Critical,
                             &tr.text("editor-save-failed"),
                             Some(&detail),
-                            &[PromptButton::ok("OK")],
+                            &[PromptButton::ok(tr.text("common-ok"))],
                             cx,
                         ));
                     }
@@ -223,7 +223,7 @@ impl Editor {
             &[
                 PromptButton::ok(tr.text("editor-close-save")),
                 PromptButton::new(tr.text("editor-close-discard")),
-                PromptButton::cancel(tr.text("editor-save-cancel")),
+                PromptButton::cancel(tr.text("common-cancel")),
             ],
             cx,
         );

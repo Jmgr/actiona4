@@ -60,7 +60,10 @@ pub fn ensure_index_dts(script_path: &Path) -> Result<()> {
 
     if needs_write {
         fs::write(&dts_path, index_dts).context("updating index.d.ts")?;
-        eprintln!("Updated {}", dts_path.display());
+        eprintln!(
+            "{}",
+            crate::TRANSLATIONS.format("init-updated", [("path", dts_path.display().to_string())])
+        );
     }
 
     Ok(())
@@ -70,10 +73,16 @@ fn write_tsconfig(path: &Path) -> Result<()> {
     let tsconfig_path = path.join("tsconfig.json");
 
     if tsconfig_path.exists() {
-        eprintln!("Skipped tsconfig.json (already exists)");
+        eprintln!("{}", crate::TRANSLATIONS.text("init-skip-config"));
     } else {
         fs::write(&tsconfig_path, TSCONFIG).context("writing tsconfig.json")?;
-        eprintln!("Created {}", tsconfig_path.display());
+        eprintln!(
+            "{}",
+            crate::TRANSLATIONS.format(
+                "init-created",
+                [("path", tsconfig_path.display().to_string())]
+            )
+        );
     }
 
     Ok(())
@@ -85,16 +94,19 @@ fn write_index_dts(path: &Path) -> Result<()> {
     let action = if dts_path.exists() {
         let existing = fs::read_to_string(&dts_path).context("reading existing index.d.ts")?;
         if existing == index_dts {
-            eprintln!("Skipped index.d.ts (already up to date)");
+            eprintln!("{}", crate::TRANSLATIONS.text("init-skip-types"));
             return Ok(());
         }
-        "Updated"
+        "init-updated"
     } else {
-        "Created"
+        "init-created"
     };
 
     fs::write(&dts_path, index_dts).context("writing index.d.ts")?;
-    eprintln!("{action} {}", dts_path.display());
+    eprintln!(
+        "{}",
+        crate::TRANSLATIONS.format(action, [("path", dts_path.display().to_string())])
+    );
 
     Ok(())
 }
@@ -132,7 +144,13 @@ fn write_starter_script(path: &Path) -> Result<()> {
 
     let script_path = path.join("script.ts");
     fs::write(&script_path, STARTER_SCRIPT).context("writing script.ts")?;
-    eprintln!("Created {}", script_path.display());
+    eprintln!(
+        "{}",
+        crate::TRANSLATIONS.format(
+            "init-created",
+            [("path", script_path.display().to_string())]
+        )
+    );
 
     Ok(())
 }

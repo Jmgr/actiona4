@@ -150,12 +150,6 @@ async fn worker_host(
         let tasks = tasks.clone();
         async move {
             Some(match event {
-                event @ Event::InteractiveFinished(..) => {
-                    // One-way completion. The request ID routes the result to
-                    // the caller, which also handles a closed worker channel.
-                    let _ = events.send(event);
-                    return None;
-                }
                 Event::AttachmentChunk(other, attachment, index) => {
                     let Some((_, source)) = resources.filter(|(id, _)| other == *id) else {
                         return Some(Err("unknown snapshot".into()));
@@ -167,10 +161,12 @@ async fn worker_host(
                         .and_then(|result| result.map_err(|error| error.to_string()))
                         .map(EventReply::AttachmentChunk)
                 }
-                event => events
-                    .send(event)
-                    .map(|()| EventReply::Ack)
-                    .map_err(|_| "execution closed".to_owned()),
+                event => {
+                    // Lifecycle confirmations are sent when the supervisor consumes
+                    // the event. Interactive notifications need no confirmation.
+                    let _ = events.send(event);
+                    return None;
+                }
             })
         }
     })
@@ -219,11 +215,13 @@ impl Session<'_> {
         let (id, script, started) = match self {
             Self::Interactive(requests) => {
                 handshake(events, WorkerRole::Interactive).await?;
+                host.notify(Request::EventReceived)?;
                 return requests.serve(pid, host, events).await;
             }
             Self::Execution { id, input, started } => (id, input, started),
         };
         handshake(events, WorkerRole::Execution).await?;
+        host.notify(Request::EventReceived)?;
         if stop.is_cancelled() {
             return Ok(Outcome::Cancelled);
         }
@@ -243,12 +241,14 @@ impl Session<'_> {
                         .take()
                         .ok_or_else(|| eyre!("duplicate Started event"))?;
                     let _ = signal.send(());
+                    host.notify(Request::EventReceived)?;
                 }
                 Some(Event::Finished(other, outcome)) if other == id => {
                     ensure!(
                         started.is_none() || !matches!(outcome, Outcome::Succeeded),
                         "worker finished without starting"
                     );
+                    host.notify(Request::EventReceived)?;
                     return Ok(outcome);
                 }
                 event => bail!("unexpected worker event: {event:?}"),

@@ -15,7 +15,7 @@ impl<T: ParameterSummary> ParameterSummary for Option<T> {
 mod tests {
     use std::borrow::Cow;
 
-    use fluent::{FluentArgs, FluentBundle, FluentResource};
+    use fluent::{FluentArgs, FluentResource, concurrent::FluentBundle};
 
     use super::*;
     use crate::{
@@ -47,7 +47,7 @@ mod tests {
     fn formats_wrapped_literals_and_scripts() {
         type Text = Param<Scriptable<Option<String>>, ()>;
         let resource = FluentResource::try_new(EN_US_FTL.to_owned()).unwrap();
-        let mut bundle = FluentBundle::new(Vec::new());
+        let mut bundle = FluentBundle::new_concurrent(Vec::new());
         bundle.set_use_isolating(false);
         bundle.add_resource(resource).unwrap();
         let resolve = |key: TranslationKey, args: Option<&FluentArgs<'_>>| {

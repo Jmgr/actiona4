@@ -9,9 +9,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use strum::IntoEnumIterator as _;
 use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
 
-use super::vendor;
-use crate::{Client, Error, ModelInfo, Provider, Result, store::check_ai_enabled};
+use super::{is_image_suggestion, vendor};
+use crate::{
+    Capability, Client, ConnectionId, ConnectionStore, Error, ModelInfo, Provider, Result,
+    store::check_ai_enabled,
+};
 
 static REFRESH: Mutex<()> = Mutex::const_new(());
 
@@ -68,7 +72,7 @@ impl CloudCatalogue {
         Self::bundled()
     }
 
-    fn parse(json: &str, fetched: u64) -> Result<Self> {
+    pub(crate) fn parse(json: &str, fetched: u64) -> Result<Self> {
         let (update, _) = Catalog::from_models_dev(json).map_err(|_| Error::InvalidResponse)?;
         // Rig skips malformed rows. Don't replace a good cache with an empty
         // response or a feed missing an entire supported provider.
@@ -160,6 +164,53 @@ impl CloudCatalogue {
         self.catalog
             .iter()
             .filter(move |spec| Some(spec.provider) == key)
+    }
+}
+
+impl Client {
+    /// Account-specific suggestions for a gap in the public catalogue.
+    /// Keep these rows separate from the shared catalogue and its disk cache.
+    pub async fn openai_image_suggestions(
+        &self,
+        store: &ConnectionStore,
+        id: ConnectionId,
+        catalogue: &CloudCatalogue,
+    ) -> Result<Vec<ModelSpec>> {
+        if store.get(id)?.provider != Provider::OpenAi
+            || catalogue.models(Provider::OpenAi).any(is_image_suggestion)
+        {
+            return Ok(Vec::new());
+        }
+        let provider = vendor(Provider::OpenAi).ok_or(Error::InvalidEndpoint)?;
+        let discovery = self
+            .list_models(store, id, false, &CancellationToken::new())
+            .await?;
+        let mut suggestions = BTreeMap::new();
+        for model in discovery.models {
+            // Use this refresh's deprecation status, including for dated aliases.
+            if catalogue
+                .catalog
+                .get(provider, &model.id)
+                .is_some_and(|entry| entry.spec.deprecated)
+            {
+                continue;
+            }
+            // OpenAI usually supplies IDs alone. Infer only the dedicated GPT
+            // Image family, never vision support or arbitrary IDs containing "image".
+            let support = model.capabilities[&Capability::ImageGeneration];
+            if support.is_unsupported()
+                || (support.is_unknown() && !model.id.starts_with("gpt-image-"))
+            {
+                continue;
+            }
+            let mut spec = ModelSpec::new(provider, model.id);
+            if let Some(name) = model.display_name {
+                spec.display_name = name;
+            }
+            spec.details.kind = Some("image".into());
+            suggestions.insert(spec.id.clone(), spec);
+        }
+        Ok(suggestions.into_values().collect())
     }
 }
 

@@ -15,8 +15,8 @@ await assertRejectsContains(
 
 async function hasDialogBackend(): Promise<boolean> {
   try {
-    const result = await dialogs.messageBox("Checking for a dialog backend", { timeout: "100ms" });
-    assertEq(result, MessageBoxResult.Timeout, "the probe message box should time out");
+    const result = await dialogs.textInput("Checking for a dialog backend", { timeout: "100ms" });
+    assertEq(result, undefined, "the probe text input should time out");
     return true;
   } catch (error) {
     if (String(error).includes("no dialog backend")) {
@@ -30,17 +30,6 @@ if (!(await hasDialogBackend())) {
   println("Skipping the dialog tests that need a backend: install zenity or kdialog");
 } else {
   const timeout = "300ms";
-
-  assertEq(
-    await dialogs.messageBox("Times out", {
-      buttons: MessageBoxButtons.YesNoCancel,
-      labels: { yes: "Save", no: "Discard" },
-      icon: MessageBoxIcon.Warning,
-      timeout,
-    }),
-    MessageBoxResult.Timeout,
-    "dialogs.messageBox should return Timeout",
-  );
 
   assertEq(
     await dialogs.textInput("Times out", { value: "value", timeout }),
@@ -85,17 +74,6 @@ if (!(await hasDialogBackend())) {
     },
     "Cancelled",
     "aborting a dialog's signal should reject it",
-  );
-
-  await assertRejectsContains(
-    async () => {
-      const task = dialogs.messageBox("Cancelled");
-      await sleep("300ms");
-      task.cancel();
-      await task;
-    },
-    "Cancelled",
-    "cancelling a dialog's task should reject it",
   );
 
   {

@@ -4,7 +4,7 @@ use super::{ActionRows, HistoryEdit};
 use crate::script_panel::EnabledCommand;
 
 impl ActionRows {
-    pub(super) fn find_anchor_row(&self) -> Option<usize> {
+    pub(in crate::script_panel) fn find_anchor_row(&self) -> Option<usize> {
         self.anchor
             .and_then(|anchor| self.visible.iter().position(|&id| id == anchor))
             .or_else(|| {
@@ -153,6 +153,11 @@ impl ActionRows {
             return false;
         }
 
+        let first = self
+            .visible
+            .iter()
+            .position(|id| self.selected.contains(id))
+            .expect("selected actions are visible");
         self.edit_tree(|rows, tree| {
             let actions = rows.top_level_actions(&rows.selected);
             let count = actions.len();
@@ -169,7 +174,20 @@ impl ActionRows {
         {
             self.cancel_metadata_edit();
         }
-        self.clear_selection();
+        // The first removed row is where the remaining rows close the gap.
+        // Skip branch headings, falling back to the previous action at the end.
+        let next = (first..self.visible.len())
+            .chain((0..first).rev())
+            .find(|&row| {
+                self.tree
+                    .get_node(self.visible[row])
+                    .is_ok_and(Node::is_action)
+            });
+        if let Some(row) = next {
+            self.select(row, false, false);
+        } else {
+            self.clear_selection();
+        }
         true
     }
 

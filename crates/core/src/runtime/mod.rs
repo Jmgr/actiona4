@@ -99,19 +99,26 @@ use crate::{
         size::js::JsSize,
         standardpaths::js::JsStandardPaths,
         system::js::JsSystem,
+        ui::js::JsUi,
         web::js::JsWeb,
         windows::{Windows, js::JsWindows},
     },
     cancel_on,
     error::{self, CommonError},
     platform_info::{Platform, is_linux},
-    runtime::{events::Guard, extensions::Extensions, hotkey::Hotkey, shared_rng::SharedRng},
+    runtime::{
+        events::Guard,
+        extensions::{Extensions, UiClient},
+        hotkey::Hotkey,
+        shared_rng::SharedRng,
+    },
     scripting::{Engine as ScriptEngine, UnhandledException, callbacks::Callbacks},
 };
 
 pub mod async_resource;
 pub mod events;
 pub mod extensions;
+mod ui;
 pub use extensions::ExtensionDiscovery;
 pub mod hotkey;
 pub mod platform;
@@ -161,6 +168,10 @@ impl JsUserData {
 
     pub(crate) fn screen(&self) -> Screen {
         self.screen.clone()
+    }
+
+    pub(crate) fn ui_extension(&self) -> Result<Arc<UiClient>> {
+        self.extensions.ui()
     }
 
     pub(crate) async fn opencv_extension(&self) -> Result<Arc<OpenCVClient>> {
@@ -864,6 +875,7 @@ impl Runtime {
         register_singleton_class::<JsMouse>(ctx, mouse)?;
         register_singleton_class::<JsKeyboard>(ctx, keyboard)?;
         register_singleton_class::<JsDialogs>(ctx, dialogs)?;
+        register_singleton_class::<JsUi>(ctx, JsUi::default())?;
         register_singleton_class::<JsConsole>(ctx, console)?;
         register_singleton_class::<JsDisplays>(ctx, js_displays)?;
         register_singleton_class::<JsScreen>(ctx, screen)?;
@@ -939,10 +951,12 @@ impl Runtime {
         let cancellation_token = CancellationToken::new();
         let task_tracker = TaskTracker::new();
 
-        let quit_label = runtime_options
-            .stop_hotkey
-            .as_ref()
-            .map_or_else(|| "Quit".to_owned(), |hotkey| format!("Quit ({hotkey})"));
+        let quit_label = match &runtime_options.stop_hotkey {
+            Some(hotkey) => {
+                i18n::COMMON.format("tray-quit-hotkey", [("hotkey", hotkey.to_string())])
+            }
+            None => i18n::COMMON.text("tray-quit").into_owned(),
+        };
 
         #[cfg(unix)]
         let unhandled_exceptions = {

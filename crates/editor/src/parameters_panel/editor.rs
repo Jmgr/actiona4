@@ -87,7 +87,14 @@ impl dyn ParameterEditor {
                 |field, input, event: &InputEvent, window, cx| {
                     if !field.scripting {
                         if matches!(event, InputEvent::Change) {
-                            field.literal = Some(input.read(cx).value().to_string().into());
+                            let text = input.read(cx).value();
+                            // GPUI can emit Change after PressEnter with the same text.
+                            // Preserve validation errors until the draft actually changes.
+                            if field.literal.as_ref().and_then(Value::as_str) == Some(text.as_str())
+                            {
+                                return;
+                            }
+                            field.literal = Some(text.to_string().into());
                         }
                         field.on_input(event, window, cx);
                     }

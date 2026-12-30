@@ -4,7 +4,7 @@ use action_definition::{
     TranslationKey,
     parameters::{ParameterKind, duration::DurationValue},
 };
-use fluent::{FluentBundle, FluentResource};
+use fluent::{FluentResource, concurrent::FluentBundle};
 use gpui_kit::{
     Context, SharedString,
     component::input::{Input, InputGroup},

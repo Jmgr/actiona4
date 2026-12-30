@@ -108,6 +108,7 @@ dependencies = [
  "derive_more",
  "fluent",
  "fluent-syntax",
+ "i18n",
  "icons",
  "jiff 0.2.46",
  "macros",
@@ -131,7 +132,6 @@ dependencies = [
  "action-definition",
  "ai",
  "core",
- "dialogs",
  "eyre",
  "futures-util",
  "itertools 0.15.0",
@@ -143,6 +143,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "ui-types",
  "unicode-segmentation",
 ]
 
@@ -1737,6 +1738,7 @@ dependencies = [
  "ab_glyph",
  "built 0.9.0",
  "color-eyre",
+ "i18n",
  "rfd",
  "satint",
  "sentry",
@@ -1939,11 +1941,13 @@ dependencies = [
  "extension",
  "flate2",
  "futures",
+ "html5ever",
  "http-body",
  "http-body-util",
  "httptest",
  "human-units",
  "humansize",
+ "i18n",
  "image",
  "imageproc",
  "indexmap",
@@ -1957,6 +1961,7 @@ dependencies = [
  "ksni",
  "libtest-mimic-collect",
  "macros",
+ "markdown",
  "mime",
  "mime_guess",
  "noiselib",
@@ -2005,6 +2010,7 @@ dependencies = [
  "tray-icon",
  "tween",
  "types",
+ "ui-types",
  "unicode-segmentation",
  "url",
  "uuid",
@@ -2537,6 +2543,7 @@ version = "0.4.0"
 dependencies = [
  "build-support",
  "futures-util",
+ "i18n",
  "jiff 0.2.46",
  "parking_lot 0.13.0",
  "static-dispatch",
@@ -2546,6 +2553,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "types",
+ "ui-types",
  "windows 0.62.2",
  "zbus 6.5.0",
 ]
@@ -2870,10 +2878,10 @@ dependencies = [
  "execution",
  "file-format 0.4.0",
  "fluent",
- "fluent-langneg",
  "futures",
  "gpui-kit",
  "humansize",
+ "i18n",
  "icons",
  "icu_collator",
  "icu_locale_core",
@@ -2883,12 +2891,13 @@ dependencies = [
  "serde",
  "serde_json",
  "strum",
- "sys-locale",
+ "swc_common",
+ "swc_ecma_ast",
+ "swc_ecma_parser",
  "tempfile",
  "tokio",
  "tokio-util",
  "types",
- "unic-langid",
  "unit-prefix",
  "updater",
  "versions",
@@ -3227,6 +3236,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "types",
+ "ui-types",
  "uuid",
  "windows 0.62.2",
 ]
@@ -3267,6 +3277,7 @@ dependencies = [
  "common",
  "embed-resource",
  "extension",
+ "i18n",
  "parking_lot 0.13.0",
  "pixels",
  "satint",
@@ -3277,6 +3288,29 @@ dependencies = [
  "uuid",
  "windows 0.62.2",
  "winit",
+ "x11rb 0.14.0",
+]
+
+[[package]]
+name = "extension-ui"
+version = "0.4.0"
+dependencies = [
+ "build-support",
+ "built 0.9.0",
+ "color-eyre",
+ "common",
+ "embed-resource",
+ "extension",
+ "gpui-kit",
+ "html-escape",
+ "i18n",
+ "image",
+ "raw-window-handle",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "ui-types",
+ "uuid",
  "x11rb 0.14.0",
 ]
 
@@ -5218,6 +5252,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "html-escape"
+version = "0.2.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9356095b4b41197bba32173600e1582792cda618f65d12f68e2e77d273413c5"
+
+[[package]]
 name = "html5ever"
 version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5425,6 +5465,18 @@ dependencies = [
  "tokio",
  "tower-service",
  "tracing",
+]
+
+[[package]]
+name = "i18n"
+version = "0.4.0"
+dependencies = [
+ "color-eyre",
+ "config",
+ "fluent",
+ "fluent-langneg",
+ "sys-locale",
+ "unic-langid",
 ]
 
 [[package]]
@@ -9786,6 +9838,7 @@ dependencies = [
  "extension",
  "file-format 0.4.0",
  "flate2",
+ "i18n",
  "indicatif",
  "installer-tools",
  "interprocess",
@@ -12490,6 +12543,14 @@ dependencies = [
  "memoffset",
  "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ui-types"
+version = "0.4.0"
+dependencies = [
+ "serde",
+ "strum",
 ]
 
 [[package]]

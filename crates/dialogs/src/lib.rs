@@ -29,12 +29,14 @@ use linux::Linux as Backends;
 pub use linux::{KDialog, LinuxBackends, LinuxTool, Zenity};
 use options::OpenMode;
 pub use options::{
-    ButtonLabels, ColorPickerOptions, DateOptions, FileDialogOptions, FileFilter,
-    MessageBoxButtons, MessageBoxIcon, MessageBoxOptions, MessageBoxResult, ProgressOptions,
-    SelectOptions, TextInputMode, TextInputOptions,
+    ColorPickerOptions, DateOptions, FileDialogOptions, FileFilter, ProgressOptions, SelectOptions,
+    TextInputMode, TextInputOptions,
 };
 pub use progress::Progress;
 use types::Color;
+pub use ui_types::{
+    ButtonLabels, MessageBoxButtons, MessageBoxIcon, MessageBoxOptions, MessageBoxResult,
+};
 #[cfg(windows)]
 use windows::Backends;
 

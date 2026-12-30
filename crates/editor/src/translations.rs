@@ -5,119 +5,38 @@ use action_definition::{
     actions::{ActionDefinition, SummaryFormatter},
     parameters::Parameter,
 };
-use color_eyre::{Result, eyre::eyre};
-use fluent::{FluentArgs, FluentBundle, FluentResource};
-use fluent_langneg::{NegotiationStrategy, negotiate_languages};
+use color_eyre::Result;
+use fluent::FluentArgs;
 use gpui_kit::{Global, SharedString};
+use i18n::{Catalog, Locale};
 use icu_collator::{CollatorBorrowed, options::CollatorOptions};
-use unic_langid::{LanguageIdentifier, langid};
 
-#[derive(Eq, PartialEq)]
-pub struct Locale {
-    pub id: LanguageIdentifier,
-    pub name: &'static str,
-    actions: &'static str,
-    editor: &'static str,
-}
-
-impl AsRef<LanguageIdentifier> for Locale {
-    fn as_ref(&self) -> &LanguageIdentifier {
-        &self.id
-    }
-}
-
-impl Locale {
-    pub(crate) fn bundle(&self) -> Result<FluentBundle<FluentResource>> {
-        let mut bundle = FluentBundle::new(vec![self.id.clone()]);
-        for (name, source) in [
-            ("action definitions", self.actions),
-            ("editor", self.editor),
-        ] {
-            let resource = FluentResource::try_new(source.to_owned()).map_err(|(_, errors)| {
-                eyre!("invalid {name} translations for {}: {errors:?}", self.id)
-            })?;
-            bundle.add_resource(resource).map_err(|errors| {
-                eyre!("cannot add {name} translations for {}: {errors:?}", self.id)
-            })?;
-        }
-        Ok(bundle)
-    }
-}
-
-macro_rules! bundled_locale {
-    ($tag:literal, $name:literal) => {
-        Locale {
-            id: langid!($tag),
-            name: $name,
-            actions: include_str!(concat!("../../action-definition/locales/", $tag, ".ftl")),
-            editor: include_str!(concat!("../locales/", $tag, ".ftl")),
-        }
-    };
-}
-
-// The first entry is the fallback locale.
-pub static BUNDLED_LOCALES: &[Locale] = &[
-    bundled_locale!("en-US", "English (United States)"),
-    bundled_locale!("fr-FR", "Français (France)"),
-];
-
-fn find_locale<'a>(locales: &'a [Locale], tag: &str) -> Option<&'a Locale> {
-    let id: LanguageIdentifier = tag.parse().ok()?;
-    locales.iter().find(|locale| locale.id == id)
-}
+pub static BUNDLED_LOCALES: &[Locale] =
+    i18n::bundled_locales!("../../action-definition/locales", "../locales",);
 
 pub fn bundled_locale(tag: &str) -> Option<&'static Locale> {
-    find_locale(BUNDLED_LOCALES, tag)
-}
-
-fn select_locale<'a>(
-    locales: &'a [Locale],
-    preferred: Option<&str>,
-    system_languages: impl IntoIterator<Item = impl AsRef<str>>,
-) -> &'a Locale {
-    if let Some(locale) = preferred.and_then(|tag| find_locale(locales, tag)) {
-        return locale;
-    }
-
-    let requested: Vec<LanguageIdentifier> = system_languages
-        .into_iter()
-        .filter_map(|tag| tag.as_ref().parse().ok())
-        .collect();
-    negotiate_languages(&requested, locales, None, NegotiationStrategy::Lookup)
-        .into_iter()
-        .next()
-        .unwrap_or(&locales[0])
+    i18n::find_locale(BUNDLED_LOCALES, tag)
 }
 
 #[derive(Clone)]
 pub struct Translations {
     collator: Rc<CollatorBorrowed<'static>>,
-    localized: Option<Rc<FluentBundle<FluentResource>>>,
-    fallback: Rc<FluentBundle<FluentResource>>,
+    catalog: Catalog,
 }
 
 impl Global for Translations {}
 
 impl Translations {
     pub fn load(preferred: Option<&str>) -> Result<Self> {
-        Self::from_locale(
-            select_locale(BUNDLED_LOCALES, preferred, sys_locale::get_locales()),
-            &BUNDLED_LOCALES[0],
-        )
-    }
-
-    fn from_locale(locale: &Locale, fallback: &Locale) -> Result<Self> {
-        let id = locale.id.to_string().parse::<icu_locale_core::Locale>()?;
+        let catalog = Catalog::load(BUNDLED_LOCALES, preferred)?;
+        let id = catalog
+            .language()
+            .to_string()
+            .parse::<icu_locale_core::Locale>()?;
         let collator = CollatorBorrowed::try_new(id.into(), CollatorOptions::default())?;
-        let localized = if locale.id == fallback.id {
-            None
-        } else {
-            Some(Rc::new(locale.bundle()?))
-        };
         Ok(Self {
             collator: Rc::new(collator),
-            localized,
-            fallback: Rc::new(fallback.bundle()?),
+            catalog,
         })
     }
 
@@ -126,7 +45,7 @@ impl Translations {
     }
 
     pub fn resolve(&self, key: TranslationKey) -> Option<Cow<'_, str>> {
-        self.resolve_with_args(key, None)
+        self.catalog.resolve(key)
     }
 
     pub fn resolve_with_args(
@@ -134,10 +53,7 @@ impl Translations {
         key: TranslationKey,
         args: Option<&FluentArgs<'_>>,
     ) -> Option<Cow<'_, str>> {
-        self.localized
-            .as_ref()
-            .and_then(|bundle| key.resolve_with_args(bundle, args))
-            .or_else(|| key.resolve_with_args(&self.fallback, args))
+        self.catalog.resolve_with_args(key, args)
     }
 
     pub fn parameter_placeholder(&self, parameter: &Parameter) -> Option<SharedString> {
@@ -179,8 +95,7 @@ impl Translations {
     }
 
     pub fn text(&self, message: &'static str) -> SharedString {
-        self.resolve(TranslationKey::new(message))
-            .map_or_else(|| message.into(), SharedString::from)
+        self.catalog.text(message).into_owned().into()
     }
 }
 
@@ -188,50 +103,22 @@ impl Translations {
 mod tests {
     use action_definition::TranslationKey;
     use fluent::FluentArgs;
-    use unic_langid::langid;
+    use i18n::{Catalog, langid};
 
-    use super::{BUNDLED_LOCALES, Locale, Translations, select_locale};
+    use super::{BUNDLED_LOCALES, Locale, Translations};
 
     static FRENCH: Locale = Locale {
         id: langid!("fr"),
         name: "Français",
-        actions: "action-code =\n    .name = Exécuter le code",
-        editor: "editor-menu-file =\n    .label = Fichier",
+        resources: &[
+            "action-code =\n    .name = Exécuter le code",
+            "editor-menu-file =\n    .label = Fichier",
+        ],
     };
 
     #[test]
-    fn selects_explicit_and_system_languages_with_english_as_default() {
-        let locales = [
-            Locale {
-                id: langid!("en-US"),
-                name: "English (United States)",
-                actions: "",
-                editor: "",
-            },
-            Locale {
-                id: FRENCH.id.clone(),
-                ..FRENCH
-            },
-        ];
-
-        assert_eq!(
-            select_locale(&locales, Some("EN-us"), ["fr-CA"]).id,
-            langid!("en-US")
-        );
-        assert_eq!(select_locale(&locales, None, ["fr-CA"]).id, langid!("fr"));
-        assert_eq!(
-            select_locale(&locales, Some("de-DE"), ["bad locale", "fr-CA"]).id,
-            langid!("fr")
-        );
-        assert_eq!(
-            select_locale(&locales, Some("bad locale"), ["ja-JP"]).id,
-            langid!("en-US")
-        );
-    }
-
-    #[test]
     fn falls_back_to_english_for_missing_messages_and_attributes() {
-        let translations = Translations::from_locale(&FRENCH, &BUNDLED_LOCALES[0])
+        let translations = Catalog::from_locale(&FRENCH, &BUNDLED_LOCALES[0])
             .expect("load French fixture and bundled English");
         let action = TranslationKey::with_attribute("action-code", "name");
         assert_eq!(
@@ -239,7 +126,7 @@ mod tests {
             Some("Exécuter le code")
         );
         assert_eq!(
-            translations.text("editor-settings-title").as_str(),
+            translations.text("editor-settings-title").as_ref(),
             "Settings"
         );
         let label = TranslationKey::with_attribute("editor-menu-file", "label");
@@ -252,10 +139,10 @@ mod tests {
     fn falls_back_when_a_summary_fragment_has_a_formatting_error() {
         let partial_french = Locale {
             id: FRENCH.id.clone(),
-            actions: "summary-offset = Décalage { $wrong }",
+            resources: &["summary-offset = Décalage { $wrong }"],
             ..FRENCH
         };
-        let translations = Translations::from_locale(&partial_french, &BUNDLED_LOCALES[0])
+        let translations = Catalog::from_locale(&partial_french, &BUNDLED_LOCALES[0])
             .expect("load partial French and bundled English");
         let args = FluentArgs::from_iter([("value", "(10, 20)")]);
         let key = TranslationKey::new("summary-offset");
@@ -346,8 +233,6 @@ mod tests {
         for locale in BUNDLED_LOCALES {
             locale.bundle().expect("load both bundled resources");
         }
-        let locale = select_locale(BUNDLED_LOCALES, None, ["fr-FR", "en-US"]);
-        assert_eq!(locale.id, langid!("fr-FR"));
         let translations = Translations::load(Some("fr-FR")).expect("load bundled French");
         assert_eq!(translations.text("editor-settings-title"), "Paramètres");
         assert_eq!(translations.text("editor-settings-language"), "Langue");
