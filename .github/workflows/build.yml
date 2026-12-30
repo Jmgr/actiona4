@@ -317,13 +317,13 @@ jobs:
           mkdir -p ~/.cargo/bin
           tar -xf "${RUNNER_TEMP}/cargo-tools-linux.tar" -C ~/.cargo/bin
 
-      # Only what cross-compiling needs: a Clang recent enough for the Microsoft STL, libclang
-      # for the OpenCV binding generator, 7z to unpack the Windows OpenCV package, and clang
-      # and mold because Makefile.toml links host artifacts with them.
+      # GPUI embeds its Windows manifest with llvm-rc from the llvm package.
+      # OpenCV needs clang-19 for the Microsoft STL, libclang for binding generation
+      # and 7z to unpack the Windows package. Host builds use clang and mold.
       - name: Install Windows cross-lint dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y 7zip clang clang-19 libclang-dev mold
+          sudo apt-get install -y 7zip clang clang-19 libclang-dev llvm mold
 
       - name: Cache Windows SDK and OpenCV headers
         uses: actions/cache@v5
