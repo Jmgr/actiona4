@@ -49,10 +49,11 @@ pub fn run(name: &str) -> Assert {
     if !e2e::actiona_run_is_overridden() {
         let _ = e2e::extension_bin("opencv");
         if name == "ui.ts" {
-            let _ = e2e::extension_bin("ui");
+            let _ = e2e::editor_bin();
         }
     }
     let mut command = Command::new(e2e::actiona_run_bin());
+    command.arg("run");
     let typescript;
     let directory;
     if name.ends_with(".actiona") {

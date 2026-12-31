@@ -1,12 +1,6 @@
-#ifndef MyAppId
-  #error Missing MyAppId define. Pass /DMyAppId=... to ISCC.
-#endif
-#ifndef MyAppName
-  #error Missing MyAppName define. Pass /DMyAppName=... to ISCC.
-#endif
-#ifndef MyAppExeName
-  #error Missing MyAppExeName define. Pass /DMyAppExeName=... to ISCC.
-#endif
+#define MyAppId "{{279E7094-648C-4B35-8F32-B551468F5DCC}"
+#define MyAppName "Actiona"
+#define MyAppExeName "actiona-editor.exe"
 #ifndef MyAppVersion
   #error Missing MyAppVersion define. Pass /DMyAppVersion=... to ISCC.
 #endif
@@ -25,11 +19,11 @@
 #ifndef MyAppURL
   #error Missing MyAppURL define. Pass /DMyAppURL=... to ISCC.
 #endif
-#ifndef MyNotificationAUMID
-  #error Missing MyNotificationAUMID define. Pass /DMyNotificationAUMID=... to ISCC.
+#ifndef MyRunnerAUMID
+  #error Missing MyRunnerAUMID define.
 #endif
-#ifndef MyNotificationDisplayName
-  #error Missing MyNotificationDisplayName define. Pass /DMyNotificationDisplayName=... to ISCC.
+#ifndef MyEditorAUMID
+  #error Missing MyEditorAUMID define.
 #endif
 [Setup]
 AppId={#MyAppId}
@@ -68,11 +62,7 @@ WizardSmallImageFile=..\crates\core\icons\icon.png
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-#ifdef MyAddToPathOnlyIfRunMissing
 Name: "addtopath"; Description: "Add application directory to PATH (skipped if actiona-run is already in PATH)"
-#else
-Name: "addtopath"; Description: "Add application directory to PATH"
-#endif
 
 [Files]
 #include "..\target\files.iss"
@@ -92,7 +82,8 @@ begin
 
   SaveUpdateCheckSetting();
   SaveTelemetrySetting();
-  ExecuteSetupNotificationRegistration();
+  ExecuteSetupNotificationRegistration('{#MyRunnerAUMID}', 'Actiona');
+  ExecuteSetupNotificationRegistration('{#MyEditorAUMID}', 'Actiona Editor');
 
   if ShouldAddToPath() then
     ExecuteSetupPathOperation(True, ExpandConstant('{app}'))
@@ -103,7 +94,8 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then begin
-    ExecuteUninstallNotificationUnregistration();
+    ExecuteUninstallNotificationUnregistration('{#MyRunnerAUMID}');
+    ExecuteUninstallNotificationUnregistration('{#MyEditorAUMID}');
     ExecuteUninstallPathOperation(ExpandConstant('{app}'));
   end;
 end;

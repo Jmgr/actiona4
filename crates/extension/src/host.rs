@@ -50,6 +50,7 @@ const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 #[derive_where(Debug)]
 pub struct Host<P: Protocol> {
     executable_path: PathBuf,
+    arguments: &'static [&'static str],
     process_group: ProcessGroup,
     token: CancellationToken,
     #[derive_where(skip)]
@@ -91,6 +92,7 @@ impl<P: Protocol> Host<P> {
         let inner = build_inner(&handler, timeout).await?;
         Ok(Self {
             executable_path: executable_path.to_path_buf(),
+            arguments: &[],
             process_group: ProcessGroup::default(),
             token,
             handler,
@@ -99,6 +101,13 @@ impl<P: Protocol> Host<P> {
             task_tracker,
             timeout,
         })
+    }
+
+    /// Fixed arguments placed before the per-connection IPC key on every launch.
+    #[must_use]
+    pub const fn with_arguments(mut self, arguments: &'static [&'static str]) -> Self {
+        self.arguments = arguments;
+        self
     }
 
     #[must_use]
@@ -141,6 +150,7 @@ impl<P: Protocol> Host<P> {
 
             let mut command = Command::new(&self.executable_path);
             command
+                .args(self.arguments)
                 .arg(key.to_string())
                 .kill_on_drop(true)
                 .stdout(Stdio::piped())

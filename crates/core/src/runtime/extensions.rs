@@ -64,7 +64,7 @@ impl Extensions {
             });
         }
 
-        let current_exe = env::current_exe()?; // TODO: will that work from within an appimage?
+        let current_exe = env::current_exe()?;
         let directory = current_exe
             .parent()
             .ok_or_eyre("expected current executable to have a parent directory")?;
@@ -113,7 +113,7 @@ impl Extensions {
     }
 
     pub fn ui(&self) -> Result<Arc<UiClient>> {
-        self.ui.clone().ok_or_eyre("UI extension is not available")
+        self.ui.clone().ok_or_eyre("Script UI is not available")
     }
 
     pub async fn maybe_selection(&self) -> Result<Option<Arc<Host<SelectionProtocol>>>> {
@@ -254,7 +254,7 @@ fn spawn_host<P: Protocol, T: Send + Sync + 'static>(
 ///
 /// A missing extension is not fatal: the features it backs report a clear
 /// error when used, and everything else keeps working.
-pub(super) fn find_extension_executable(name: &str, directory: &Path) -> Option<PathBuf> {
+fn find_extension_executable(name: &str, directory: &Path) -> Option<PathBuf> {
     let candidates = extension_executable_candidates(name, directory);
     let found = candidates
         .iter()

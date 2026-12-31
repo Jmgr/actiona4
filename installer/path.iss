@@ -151,14 +151,11 @@ begin
     exit;
   end;
 
-#ifdef MyAddToPathOnlyIfRunMissing
-  // Actiona Run already provides actiona-run on PATH; don't add a second copy.
   if IsRunInPathElsewhere(ExpandConstant('{app}')) then begin
     Log('actiona-run.exe is already in PATH; not adding the application directory.');
     Result := False;
     exit;
   end;
-#endif
 
   Result := True;
 end;

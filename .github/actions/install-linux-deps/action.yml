@@ -21,6 +21,7 @@ runs:
           libasound2-dev \
           libclang-dev \
           libfontconfig-dev \
+          libglib2.0-dev \
           libopencv-dev \
           libssl-dev \
           libstdc++-14-dev \

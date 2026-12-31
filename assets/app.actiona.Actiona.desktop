@@ -1,7 +1,7 @@
 [Desktop Entry]
-Name=Actiona Editor
-Exec=actiona-editor
-Icon=actiona-editor
+Name=Actiona
+Exec=actiona-editor %f
+Icon=actiona
 Type=Application
 Categories=Utility;
 Terminal=false

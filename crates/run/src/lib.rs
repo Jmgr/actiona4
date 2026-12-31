@@ -123,8 +123,7 @@ pub fn run_cli() -> Result<()> {
         return Ok(());
     }
 
-    // When launched without arguments outside a terminal (e.g. double-clicking
-    // the AppImage on Linux), show a dialog explaining this is a CLI tool.
+    // When launched without arguments outside a terminal, show a dialog explaining this is a CLI tool.
     // On Windows this is handled by actiona-runw.exe before actiona-run.exe runs.
     #[cfg(not(windows))]
     if env::args_os().len() == 1 && !stdin().is_terminal() {
@@ -137,7 +136,7 @@ pub fn run_cli() -> Result<()> {
         return Ok(());
     }
 
-    let args = parse_args_with_default_run();
+    let args = parse_cli_args(env::args_os().collect()).unwrap_or_else(|error| error.exit());
     crash_reporting.set_tag("run_mode", run_mode(&args.command));
 
     // Handle crash-test before run_cli_with_args to avoid the X11 check and
@@ -562,15 +561,20 @@ fn run_cli_with_args(args: Args) -> Result<()> {
     })
 }
 
-fn parse_args_with_default_run() -> Args {
-    try_parse_args_with_default_run().unwrap_or_else(|error| error.exit())
-}
-
-fn try_parse_args_with_default_run() -> ClapResult<Args> {
-    try_parse_args_with_default_run_from(env::args_os().collect())
-}
-
-fn try_parse_args_with_default_run_from(args: Vec<OsString>) -> ClapResult<Args> {
+fn parse_cli_args(mut args: Vec<OsString>) -> ClapResult<Args> {
+    // AppRun handles document opening. Never infer execution for its remaining arguments.
+    if args.get(1).is_some_and(|arg| arg == "--explicit-command") {
+        use clap::FromArgMatches as _;
+        args.remove(1);
+        let mut matches = Args::command()
+            .bin_name("Actiona.AppImage")
+            .about("Open Actiona documents for editing. Use run to execute a script.")
+            .long_about("Open .actiona files in Actiona and .ts or .js files in your text editor.\nUse Actiona.AppImage run <FILE> to execute a script.")
+            .override_usage("Actiona.AppImage [FILE]\n       Actiona.AppImage [OPTIONS] <COMMAND>")
+            .mut_subcommand("run", |cmd| cmd.about("Run a script"))
+            .try_get_matches_from(args)?;
+        return Args::from_arg_matches_mut(&mut matches);
+    }
     let args = maybe_insert_default_run(args);
 
     match Args::try_parse_from(&args) {
@@ -793,7 +797,10 @@ fn init_tracing() {
 
 #[cfg(test)]
 mod tests {
-    use std::{ffi::OsString, path::PathBuf};
+    use std::{
+        ffi::OsString,
+        path::{Path, PathBuf},
+    };
 
     use clap::{Parser, error::ErrorKind};
 
@@ -817,6 +824,41 @@ mod tests {
     #[test]
     fn cli_display_takes_priority_over_display_environment_variable() {
         assert_eq!(effective_x11_display(Some(":42"), Some(":0")), Some(":42"));
+    }
+
+    #[test]
+    fn appimage_requires_an_explicit_command() {
+        let parse = |arguments: &[&str]| {
+            super::parse_cli_args(
+                ["actiona-run", "--explicit-command"]
+                    .into_iter()
+                    .chain(arguments.iter().copied())
+                    .map(OsString::from)
+                    .collect(),
+            )
+        };
+        for args in [
+            &["script.ts"][..],
+            &["script.actiona"],
+            &["--watch", "script.js"],
+            &["--debug", "script.ts"],
+            &["--", "script.ts"],
+            &["typo", "script.ts"],
+        ] {
+            assert!(parse(args).is_err(), "{args:?}");
+        }
+        assert!(
+            matches!(parse(&["run", "--watch", "a b.ts"]).unwrap().command,
+            Commands::Run { watch: true, filepath, .. } if filepath == Path::new("a b.ts"))
+        );
+        assert!(matches!(
+            parse(&["repl"]).unwrap().command,
+            Commands::Repl { .. }
+        ));
+        assert_eq!(
+            parse(&["--help"]).unwrap_err().kind(),
+            ErrorKind::DisplayHelp
+        );
     }
 
     #[test]

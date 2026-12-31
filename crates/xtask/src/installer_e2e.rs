@@ -14,7 +14,7 @@ pub fn run_installer_e2e(
 ) -> Result<()> {
     let installer_path = installer_path(workspace_root, workspace_package_info);
     let install_directory = tempfile::Builder::new()
-        .prefix("actiona-run-installer-e2e-")
+        .prefix("actiona-installer-e2e-")
         .tempdir()?;
 
     let test_result = install_and_test(&installer_path, install_directory.path(), workspace_root);
@@ -50,6 +50,9 @@ fn install_and_test(
         return Err(eyre!("Installer exited with status {status}."));
     }
 
+    if !install_directory.join("actiona-editor.exe").is_file() {
+        return Err(eyre!("Installed Actiona editor executable not found"));
+    }
     let actiona_run = install_directory.join("actiona-run.exe");
     if !actiona_run.is_file() {
         return Err(eyre!(

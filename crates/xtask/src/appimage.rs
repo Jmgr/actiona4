@@ -6,7 +6,7 @@ use std::{
 };
 
 use color_eyre::{Result, eyre::eyre};
-use installer_tools::package::{PackageKind, PackagedFilePlatform, packaged_files};
+use installer_tools::package::{PackagedFilePlatform, packaged_files};
 use tokio::fs as tokio_fs;
 
 use crate::package_docs::stage_packaged_files;
@@ -16,7 +16,7 @@ const LINUXDEPLOY_URL_BASE: &str =
 const LINUXDEPLOY_PLUGIN_APPIMAGE_URL_BASE: &str =
     "https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous";
 
-pub async fn build_appimages(workspace_root: &Path, sign: bool) -> Result<()> {
+pub async fn build_appimage(workspace_root: &Path, sign: bool) -> Result<()> {
     let appimage_dir = workspace_root.join("target");
     let tools_dir = appimage_dir.join("tools");
     let version = read_version(workspace_root).await?;
@@ -28,49 +28,17 @@ pub async fn build_appimages(workspace_root: &Path, sign: bool) -> Result<()> {
     let linuxdeploy = ensure_linuxdeploy(arch, &tools_dir).await?;
     let appimage_plugin = ensure_linuxdeploy_appimage_plugin(arch, &tools_dir).await?;
 
-    for package_kind in PackageKind::ALL {
-        build_appimage(
-            workspace_root,
-            &linuxdeploy,
-            &appimage_plugin,
-            &tools_dir,
-            &version,
-            arch,
-            package_kind,
-            sign,
-        )
-        .await?;
-    }
-
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn build_appimage(
-    workspace_root: &Path,
-    linuxdeploy: &Path,
-    appimage_plugin: &Path,
-    tools_dir: &Path,
-    version: &str,
-    arch: &str,
-    package_kind: PackageKind,
-    sign: bool,
-) -> Result<()> {
     let release_dir = workspace_root.join("target").join("release");
-    let appimage_dir = workspace_root.join("target");
     let app_dir = appimage_dir.join("AppDir");
     let docs_dir = app_dir
         .join("usr")
         .join("share")
         .join("doc")
-        .join(format!("actiona-{}", package_kind.artifact_name()));
+        .join("actiona");
     let metainfo_dir = app_dir.join("usr").join("share").join("metainfo");
 
-    let output_path = appimage_dir.join(format!(
-        "actiona-{}-{version}-{arch}.AppImage",
-        package_kind.artifact_name()
-    ));
-    let packaged_files: Vec<_> = packaged_files(workspace_root, package_kind)?
+    let output_path = appimage_dir.join(format!("actiona-{version}-{arch}.AppImage"));
+    let packaged_files: Vec<_> = packaged_files(workspace_root)?
         .into_iter()
         .filter(|packaged_file| packaged_file.include_in_appimage)
         .collect();
@@ -83,19 +51,18 @@ async fn build_appimage(
         PackagedFilePlatform::Linux,
     )
     .await?;
-    stage_appstream_metainfo(workspace_root, &metainfo_dir, package_kind)?;
+    stage_appstream_metainfo(workspace_root, &metainfo_dir)?;
     remove_output_if_exists(&output_path)?;
 
     run_linuxdeploy(
-        linuxdeploy,
-        appimage_plugin,
-        tools_dir,
+        &linuxdeploy,
+        &appimage_plugin,
+        &tools_dir,
         workspace_root,
         &release_dir,
         &app_dir,
         &output_path,
-        version,
-        package_kind,
+        &version,
         sign,
     )?;
 
@@ -104,13 +71,9 @@ async fn build_appimage(
     Ok(())
 }
 
-fn stage_appstream_metainfo(
-    workspace_root: &Path,
-    metainfo_dir: &Path,
-    package_kind: PackageKind,
-) -> Result<()> {
-    let filename = format!("app.actiona.{}.appdata.xml", package_kind.artifact_name());
-    let source_path = workspace_root.join("assets").join(&filename);
+fn stage_appstream_metainfo(workspace_root: &Path, metainfo_dir: &Path) -> Result<()> {
+    let filename = "app.actiona.Actiona.appdata.xml";
+    let source_path = workspace_root.join("assets").join(filename);
     let source_file = require_file(&source_path)?;
     let destination_path = metainfo_dir.join(filename);
 
@@ -262,24 +225,19 @@ fn run_linuxdeploy(
     app_dir: &Path,
     output_path: &Path,
     version: &str,
-    package_kind: PackageKind,
     sign: bool,
 ) -> Result<()> {
     let run_binary = require_binary(release_dir, "actiona-run")?;
     let selection_binary = require_binary(release_dir, "extension-selection")?;
     let opencv_binary = require_binary(release_dir, "extension-opencv")?;
-    let desktop_file_path = workspace_root.join("assets").join(format!(
-        "app.actiona.{}.desktop",
-        package_kind.artifact_name()
-    ));
+    let desktop_file_path = workspace_root.join("assets/app.actiona.Actiona.desktop");
     let desktop_file = require_file(&desktop_file_path)?;
     let icon_source_path = workspace_root
         .join("crates")
         .join("core")
         .join("icons")
         .join("icon.png");
-    let icon_file =
-        prepare_linuxdeploy_icon(require_file(&icon_source_path)?, tools_dir, package_kind)?;
+    let icon_file = prepare_linuxdeploy_icon(require_file(&icon_source_path)?, tools_dir)?;
 
     // APPIMAGE_EXTRACT_AND_RUN=1 avoids the FUSE requirement when linuxdeploy
     // and its AppImage output plugin are distributed as AppImages.
@@ -297,12 +255,9 @@ fn run_linuxdeploy(
         .arg("--executable")
         .arg(opencv_binary)
         .arg("--executable")
-        .arg(require_binary(release_dir, "extension-ui")?);
-
-    if package_kind == PackageKind::Editor {
-        cmd.arg("--executable")
-            .arg(require_binary(release_dir, "actiona-editor")?);
-    }
+        .arg(require_binary(release_dir, "actiona-editor")?)
+        .arg("--custom-apprun")
+        .arg(workspace_root.join("assets/AppRun"));
 
     configure_linuxdeploy_environment(&mut cmd, tools_dir, output_path, version)?;
     run_linuxdeploy_command(&mut cmd)?;
@@ -353,12 +308,8 @@ fn run_linuxdeploy_command(cmd: &mut Command) -> Result<()> {
     }
 }
 
-fn prepare_linuxdeploy_icon(
-    icon_source: &Path,
-    tools_dir: &Path,
-    package_kind: PackageKind,
-) -> Result<PathBuf> {
-    let icon_path = tools_dir.join(format!("actiona-{}.png", package_kind.artifact_name()));
+fn prepare_linuxdeploy_icon(icon_source: &Path, tools_dir: &Path) -> Result<PathBuf> {
+    let icon_path = tools_dir.join("actiona.png");
     fs::copy(icon_source, &icon_path)?;
     fs::set_permissions(&icon_path, fs::Permissions::from_mode(0o644))?;
     Ok(icon_path)

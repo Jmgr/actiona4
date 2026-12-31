@@ -6,7 +6,7 @@
 
 Actiona is a desktop task automation tool. It automates tasks you would normally perform manually, such as transferring data between applications, running automated tests, or handling repetitive workflows. Actiona supports Windows 10 or later, and Ubuntu 22.04 or later (X11 [preferred](#wayland)). Other Linux distributions should also work.
 
-Currently, Actiona 4 provides a command-line tool (CLI) called `Actiona Run` that runs JavaScript, TypeScript and saved Actiona scripts (`.actiona`). An action editor called `Actiona Editor`, similar to the one in Actiona 3, is in development.
+Actiona 4 includes a graphical editor for saved Actiona scripts (`.actiona`) and a command-line runner for JavaScript, TypeScript and Actiona scripts.
 
 Actiona 4 is still considered **unstable**. Expect bugs, incomplete features, and API changes between releases.
 
@@ -73,6 +73,20 @@ await keyboard.waitForKeys([Key.Escape]);
   curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Jmgr/actiona4/releases/latest/download/installer.sh | sh
   ```
 -->
+
+Make the downloaded AppImage executable. The examples below use `Actiona.AppImage` as its filename.
+
+```sh
+chmod +x Actiona.AppImage
+./Actiona.AppImage                        # Open the editor
+./Actiona.AppImage example.actiona        # Edit a document
+./Actiona.AppImage example.ts             # Open in the default text editor
+./Actiona.AppImage run example.ts         # Execute a script
+./Actiona.AppImage run --watch example.ts
+./Actiona.AppImage --help
+```
+
+The AppImage requires `run` to execute a script file. Bare `.ts` and `.js` paths go to the desktop's default plain-text editor. In the CLI examples below, replace `actiona-run` with `./Actiona.AppImage` and include `run` before script paths or `--watch`.
 
 ## Quick Start
 

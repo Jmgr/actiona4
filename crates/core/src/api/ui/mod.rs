@@ -44,7 +44,7 @@ mod tests {
             for call in ["ui.show('hello')", "dialogs.messageBox('hello')"] {
                 let script = format!("await {call}.catch((error) => String(error))");
                 let error = engine.eval_async::<String>(&script).await.unwrap();
-                assert!(error.contains("UI extension is not available"), "{error}");
+                assert!(error.contains("Script UI is not available"), "{error}");
             }
         });
     }

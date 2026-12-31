@@ -1,6 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use std::{cell::Cell, future::ready, rc::Rc};
+use std::{cell::Cell, env, future::ready, path::PathBuf, rc::Rc};
 
 use actiona_common::sentry::setup_crash_reporting;
 use async_compat::Compat;
@@ -37,6 +37,7 @@ mod script;
 mod script_panel;
 mod settings;
 mod shortcuts;
+mod startup;
 mod theme;
 mod translations;
 #[cfg(unix)]
@@ -87,6 +88,7 @@ fn run(
     shutdown: Rc<Cell<ExecutionManager>>,
     state: EditorState,
     settings_saver: EditorSettingsSaver,
+    document: Option<PathBuf>,
 ) -> Result<()> {
     let input_bounds = state.window_bounds.map(WindowBounds::from);
     let close_state = output_state.clone();
@@ -119,6 +121,13 @@ fn run(
             editor.update(cx, |editor, cx| {
                 Editor::watch_interrupts(window, cx);
                 editor.start_interactive(window, cx);
+                if let Some(path) = document {
+                    // The open workflow checks for dialogs on the window's root,
+                    // which GPUI Kit installs after this builder returns.
+                    cx.defer_in(window, move |editor, window, cx| {
+                        editor.open_script(Some(path), window, cx);
+                    });
+                }
             });
             let close_editor = editor.clone();
             window.on_window_should_close(cx, move |window, cx| {
@@ -158,6 +167,12 @@ fn run(
 fn main() -> Result<()> {
     let _guard = setup_crash_reporting(built_info::PKG_NAME)?;
 
+    let document = match startup::parse(env::args_os().skip(1))? {
+        startup::Mode::ScriptUi(key) => return script_ui::run(key),
+        #[cfg(target_os = "linux")]
+        startup::Mode::Text(path) => return startup::open_text(&path),
+        startup::Mode::Editor(document) => document,
+    };
     let config = block_on(Compat::new(EditorConfig::load()))?;
     let state = config.state.with(Clone::clone);
 
@@ -190,6 +205,7 @@ fn main() -> Result<()> {
             on_quit,
             state,
             window_settings_saver,
+            document,
         );
 
         if result.is_err() {

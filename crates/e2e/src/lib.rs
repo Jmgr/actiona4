@@ -67,6 +67,12 @@ pub fn actiona_run_is_overridden() -> bool {
     env::var_os(ACTIONA_RUN_OVERRIDE_ENV).is_some()
 }
 
+/// Build the editor that hosts script windows.
+#[must_use]
+pub fn editor_bin() -> PathBuf {
+    build_binary("editor", "actiona-editor")
+}
+
 /// Build an extension alongside the local runner and return its executable path.
 #[must_use]
 pub fn extension_bin(name: &str) -> PathBuf {

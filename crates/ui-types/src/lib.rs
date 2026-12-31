@@ -1,4 +1,4 @@
-//! Shared UI descriptions and results for native dialogs and the UI extension.
+//! Shared UI descriptions and results for native dialogs and script windows.
 
 mod message_box;
 

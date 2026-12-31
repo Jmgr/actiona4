@@ -8,7 +8,7 @@ Asking one question should take one visual action or one TypeScript call. Start 
 
 | # | Milestone | Status |
 | --- | --- | --- |
-| 1 | UI extension and window lifecycle | Implemented |
+| 1 | Script UI and window lifecycle | Implemented |
 | 2 | Show and basic Message Box | Implemented |
 | 3 | Rich Message Box content | Next |
 | 4 | Flexible buttons and decisions | Planned |
@@ -41,13 +41,13 @@ const birthday = await dialogs.date("Birthday");
 
 For input dialogs, keep cancellation distinct from a submitted value such as an empty string, zero or an empty list. Let visual actions store the typed result in a variable and handle cancellation and timeout through branches.
 
-## 1. UI extension and window lifecycle
+## 1. Script UI and window lifecycle
 
-The runner starts `extension-ui` on the first request. The extension runs GPUI Kit on its own main thread and stays available until the runtime shuts down. Core sends window descriptions and receives dismissal events over IPC. JavaScript objects and callbacks stay in the script runtime.
+The runner starts `actiona-editor --script-ui <key>` on the first request. This process runs GPUI Kit on its own main thread and stays available until the runtime shuts down. Core sends window descriptions and receives dismissal events over IPC. JavaScript objects and callbacks stay in the script runtime.
 
-Each request owns a window. Cancellation and timeouts close that window. If the extension disconnects, pending tasks reject and the next request can start a fresh extension.
+Each request owns a window. Cancellation and timeouts close that window. If the process disconnects, pending tasks reject and the next request can start a fresh process.
 
-The [UI packaging milestones](actiona4-ui-packaging-plan.md) cover sharing GPUI with the editor while keeping script windows in a separate process.
+The editor links the `script-ui` library so each package ships one copy of GPUI. In script UI mode, the editor skips settings, shortcuts and interactive worker startup.
 
 ## 2. Show action and `ui.show()`
 
@@ -88,7 +88,7 @@ Images are snapshots held in memory. Names in `images` take precedence over Acti
 
 **Planned Value mode editing.** Let users insert variables and images as GPUI tokens among literal text in the input field. Store references alongside the text and resolve them at execution time. Pass the resulting strings and images to the same renderer as Script expression mode.
 
-Set `ACTIONA4_E2E_UI=1` when running `cargo make e2e` to exercise real viewer windows on a graphical desktop.
+Set `ACTIONA4_E2E_UI=1` when running `cargo make e2e` to exercise real viewer windows on a graphical desktop. To test a packaged build, set `ACTIONA4_E2E_RUNNER` to the absolute path of the AppImage or bundled runner.
 
 ## 3. Rich Message Box content
 

@@ -17,7 +17,6 @@ members = [
     "crates/extension",
     "crates/extensions/opencv",
     "crates/extensions/selection",
-    "crates/extensions/ui",
     "crates/file-format",
     "crates/i18n",
     "crates/inno-plugin",
@@ -25,6 +24,7 @@ members = [
     "crates/macros",
     "crates/run",
     "crates/screenshot",
+    "crates/script-ui",
     "crates/secrets",
     "crates/types",
     "crates/ui-types",
@@ -260,6 +260,7 @@ zip = { version = "9.8.2", default-features = false }
 
 # Unix
 ashpd = "0.14.3"
+gio = "0.22.10"
 ksni = "0.3.7"
 memfd = "0.6.6"
 memmap2 = "0.9.12"

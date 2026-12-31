@@ -8,7 +8,7 @@ use color_eyre::{Result, eyre::eyre};
 use crate::appimage::{appimage_arch, read_version};
 
 const SMOKE_TEST_IMAGE: &str = "debian:trixie";
-const SMOKE_TEST_PACKAGES: [&str; 7] = [
+const SMOKE_TEST_PACKAGES: [&str; 9] = [
     "dbus-x11",
     "libegl1",
     "libgl1",
@@ -16,18 +16,18 @@ const SMOKE_TEST_PACKAGES: [&str; 7] = [
     "mesa-vulkan-drivers",
     "xauth",
     "xvfb",
+    "xdotool",
+    "openbox",
 ];
-const CONTAINER_APPIMAGE_PATH: &str = "/appimage/editor.AppImage";
+const CONTAINER_APPIMAGE_PATH: &str = "/appimage/actiona.AppImage";
 const CONTAINER_WORK_DIR: &str = "/work";
 
-/// Starts the packaged editor in a clean container. The initialization-only
-/// editor exits successfully after GPUI Kit starts.
-pub async fn smoke_test_editor_appimage(workspace_root: &Path) -> Result<()> {
+/// Wait for a real editor window in a clean container, then close it normally.
+pub async fn smoke_test_appimage(workspace_root: &Path) -> Result<()> {
     let version = read_version(workspace_root).await?;
-    let appimage_path = workspace_root.join("target").join(format!(
-        "actiona-editor-{version}-{}.AppImage",
-        appimage_arch()?
-    ));
+    let appimage_path = workspace_root
+        .join("target")
+        .join(format!("actiona-{version}-{}.AppImage", appimage_arch()?));
 
     if !appimage_path.is_file() {
         return Err(eyre!(
@@ -36,7 +36,8 @@ pub async fn smoke_test_editor_appimage(workspace_root: &Path) -> Result<()> {
         ));
     }
 
-    let container = Container::start(&appimage_path)?;
+    let document = workspace_root.join("crates/e2e/scripts/relative_path.actiona");
+    let container = Container::start(&appimage_path, &document)?;
 
     println!("Installing the base desktop libraries in {SMOKE_TEST_IMAGE}...");
     container.run(&["apt-get", "update", "-qq"])?;
@@ -50,11 +51,28 @@ pub async fn smoke_test_editor_appimage(workspace_root: &Path) -> Result<()> {
     println!("Starting the editor...");
     container.run(&[
         "timeout",
-        "30",
+        "60",
         "xvfb-run",
         "-a",
         "dbus-launch",
         "--exit-with-session",
+        "sh",
+        "-ec",
+        r#"
+            openbox &
+            check_editor() {
+                title=$1
+                shift
+                "$@" &
+                editor=$!
+                window=$(xdotool search --sync --onlyvisible --name "$title" | head -n 1)
+                xdotool windowactivate --sync "$window" key alt+F4
+                wait "$editor"
+            }
+            check_editor 'Actiona 4' "$1"
+            check_editor 'example.actiona' "$1" example.actiona
+        "#,
+        "smoke-test",
         CONTAINER_APPIMAGE_PATH,
     ])?;
     println!("Editor AppImage smoke test passed.");
@@ -68,12 +86,17 @@ struct Container {
 }
 
 impl Container {
-    fn start(appimage_path: &Path) -> Result<Self> {
+    fn start(appimage_path: &Path, document: &Path) -> Result<Self> {
         let output = Command::new("docker")
             .args(["run", "--detach", "--rm", "--volume"])
             .arg(format!(
                 "{}:{CONTAINER_APPIMAGE_PATH}:ro",
                 appimage_path.display()
+            ))
+            .arg("--volume")
+            .arg(format!(
+                "{}:{CONTAINER_WORK_DIR}/example.actiona:ro",
+                document.display()
             ))
             // FUSE is not available in the container.
             .args(["--env", "APPIMAGE_EXTRACT_AND_RUN=1"])

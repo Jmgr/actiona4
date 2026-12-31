@@ -1,7 +1,7 @@
 use std::{fs::File, io::Write, path::Path, time::SystemTime};
 
 use color_eyre::{Result, eyre::eyre};
-use installer_tools::package::{PackageKind, PackagedFile, PackagedFilePlatform, packaged_files};
+use installer_tools::package::{PackagedFilePlatform, packaged_files};
 use jiff::{Timestamp, tz::TimeZone};
 use tokio::fs::metadata;
 use zip::{CompressionMethod, DateTime, ZipWriter, write::SimpleFileOptions};
@@ -11,65 +11,44 @@ use crate::{
     workspace::WorkspacePackageInfo,
 };
 
-struct ArchiveFile {
-    packaged_file: PackagedFile,
-}
-
 struct ArchiveEntry {
     destination_name: String,
     contents: Vec<u8>,
     last_modified_time: DateTime,
 }
 
-pub async fn build_archives(
+pub async fn build_archive(
     workspace_root: &Path,
     workspace_package_info: &WorkspacePackageInfo,
 ) -> Result<()> {
-    for package_kind in PackageKind::ALL {
-        let archive_path = workspace_root.join("target").join(format!(
-            "actiona-{}-{}-x86_64-portable.zip",
-            package_kind.artifact_name(),
-            workspace_package_info.version
-        ));
-        let archive_entries = read_archive_entries(workspace_root, package_kind).await?;
-        remove_file_if_exists(&archive_path).await?;
-        write_zip_archive(&archive_path, archive_entries)?;
-
-        println!("Archive written to: {}", archive_path.display());
-    }
-
+    let archive_path = workspace_root.join("target").join(format!(
+        "actiona-{}-x86_64-portable.zip",
+        workspace_package_info.version
+    ));
+    let archive_entries = read_archive_entries(workspace_root).await?;
+    remove_file_if_exists(&archive_path).await?;
+    write_zip_archive(&archive_path, archive_entries)?;
+    println!("Archive written to: {}", archive_path.display());
     Ok(())
 }
 
-fn archive_files(workspace_root: &Path, package_kind: PackageKind) -> Result<Vec<ArchiveFile>> {
-    Ok(packaged_files(workspace_root, package_kind)?
-        .iter()
-        .filter(|packaged_file| packaged_file.include_in_archive)
-        .map(|packaged_file| ArchiveFile {
-            packaged_file: packaged_file.clone(),
-        })
-        .collect())
-}
-
-async fn read_archive_entries(
-    workspace_root: &Path,
-    package_kind: PackageKind,
-) -> Result<Vec<ArchiveEntry>> {
+async fn read_archive_entries(workspace_root: &Path) -> Result<Vec<ArchiveEntry>> {
     let mut archive_entries = Vec::new();
 
-    for archive_file in archive_files(workspace_root, package_kind)? {
-        let source_path = workspace_root.join(&archive_file.packaged_file.source_path);
+    for file in packaged_files(workspace_root)?
+        .into_iter()
+        .filter(|file| file.include_in_archive)
+    {
+        let source_path = workspace_root.join(&file.source_path);
 
         if !source_path.is_file() {
             return Err(eyre!("File not found: {}", source_path.display()));
         }
 
         let metadata = metadata(&source_path).await?;
-        let contents =
-            read_packaged_file_contents(workspace_root, &archive_file.packaged_file).await?;
+        let contents = read_packaged_file_contents(workspace_root, &file).await?;
         archive_entries.push(ArchiveEntry {
-            destination_name: archive_file
-                .packaged_file
+            destination_name: file
                 .destination_name_for(PackagedFilePlatform::Windows)
                 .to_owned(),
             contents,

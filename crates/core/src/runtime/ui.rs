@@ -1,8 +1,10 @@
-use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap, env::consts::EXE_EXTENSION, path::PathBuf, sync::Arc, time::Duration,
+};
 
 use color_eyre::{
     Result,
-    eyre::{OptionExt, eyre},
+    eyre::{ensure, eyre},
 };
 use extension::{
     Host,
@@ -17,8 +19,6 @@ use tokio::{
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use ui_types::{MessageBoxOptions, MessageBoxResult};
 use uuid::Uuid;
-
-use super::extensions::find_extension_executable;
 
 // Only startup and short control RPCs have a deadline. Viewing time is unlimited.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -96,8 +96,11 @@ impl UiClient {
         if let Some(session) = slot.as_ref().filter(|s| !s.stopped.is_cancelled()) {
             return Ok(Arc::clone(session));
         }
-        let path = find_extension_executable("ui", &self.directory)
-            .ok_or_eyre("UI extension is not installed")?;
+        let path = self
+            .directory
+            .join("actiona-editor")
+            .with_extension(EXE_EXTENSION);
+        ensure!(path.is_file(), "Script UI requires {}", path.display());
         let stopped = self.shutdown.child_token();
         // An interrupted startup must also terminate the half-started child.
         let guard = stopped.clone().drop_guard();
@@ -111,6 +114,7 @@ impl UiClient {
                 pending.clone(),
             )
             .await?
+            .with_arguments(&["--script-ui"])
             .with_process_group(self.group),
         );
         let (ready, connected) = oneshot::channel();
@@ -119,13 +123,13 @@ impl UiClient {
         self.tracker.spawn(async move {
             let _lifetime = lifetime;
             if let Err(error) = supervisor.run_once(ready).await {
-                tracing::warn!("UI extension stopped: {error}");
+                tracing::warn!("Script UI stopped: {error}");
             }
         });
         timeout(CONNECT_TIMEOUT, connected)
             .await
-            .map_err(|_| eyre!("UI extension startup timed out"))?
-            .map_err(|_| eyre!("UI extension could not start. Check the graphical display."))?;
+            .map_err(|_| eyre!("Script UI startup timed out"))?
+            .map_err(|_| eyre!("Script UI could not start. Check the graphical display."))?;
         let session = Arc::new(Session {
             tracker: self.tracker.clone(),
             host,
@@ -151,7 +155,7 @@ impl Session {
             let (sender, dismissed) = oneshot::channel();
             session.pending.0.lock().insert(id, sender);
             let outcome = tokio::select! {
-                () = session.stopped.cancelled() => Err(eyre!("UI extension disconnected")),
+                () = session.stopped.cancelled() => Err(eyre!("Script UI disconnected")),
                 opened = session.host.open(id, description) => opened,
             };
             match outcome {
@@ -165,7 +169,7 @@ impl Session {
                 }
                 Ok(Ok(())) => tokio::select! {
                     () = session.stopped.cancelled() => {
-                        let _ = reply.send(Err(eyre!("UI extension disconnected")));
+                        let _ = reply.send(Err(eyre!("Script UI disconnected")));
                     }
                     result = dismissed => {
                         let _ = reply.send(result.map_err(|_| eyre!("UI window lost")));
@@ -177,8 +181,6 @@ impl Session {
             }
             session.pending.0.lock().remove(&id);
         });
-        result
-            .await
-            .map_err(|_| eyre!("UI extension disconnected"))?
+        result.await.map_err(|_| eyre!("Script UI disconnected"))?
     }
 }

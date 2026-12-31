@@ -11,13 +11,13 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
-    /// Build signed Actiona Run and Actiona Editor AppImages (Linux only).
+    /// Build signed Actiona AppImage (Linux only).
     #[cfg(unix)]
     AppImage,
-    /// Build unsigned Actiona Run and Actiona Editor AppImages (Linux only).
+    /// Build unsigned Actiona AppImage (Linux only).
     #[cfg(unix)]
     AppImageNoSign,
-    /// Check that the editor AppImage initializes in a clean container (Linux only, needs Docker).
+    /// Check that the Actiona AppImage initializes in a clean container (Linux only, needs Docker).
     #[cfg(unix)]
     AppImageSmokeTest,
     /// Generate rustdoc JSON and TypeScript declaration files.
@@ -38,19 +38,19 @@ pub enum Commands {
         dump: PathBuf,
     },
     #[cfg(windows)]
-    /// Build the Actiona Run and Actiona Editor installers with Inno Setup.
+    /// Build the Actiona installer with Inno Setup.
     Installer,
     #[cfg(windows)]
-    /// Build the Actiona Run and Actiona Editor installers without signing.
+    /// Build the Actiona installer without signing.
     InstallerNoSign,
     #[cfg(windows)]
-    /// Install the unsigned Actiona Run installer and run end-to-end tests.
+    /// Install the unsigned Actiona installer and run end-to-end tests.
     InstallerE2e,
     #[cfg(windows)]
-    /// Build Actiona Run and Actiona Editor zip archives.
+    /// Build Actiona zip archive.
     Archive,
     #[cfg(windows)]
-    /// Build unsigned Actiona Run and Actiona Editor zip archives.
+    /// Build unsigned Actiona zip archive.
     ArchiveNoSign,
     #[cfg(windows)]
     /// Sign the packaged release executables with signtool.

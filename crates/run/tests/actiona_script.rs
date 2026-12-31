@@ -80,6 +80,52 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
+    async fn appimage_opens_documents_and_only_executes_an_explicit_run() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path();
+        let bin = dir.join("usr/bin");
+        fs::create_dir_all(&bin).unwrap();
+        symlink(env!("CARGO_BIN_EXE_actiona-run"), bin.join("actiona-run")).unwrap();
+        // Stand in for the GUI so this test can also run without a window manager.
+        let editor = bin.join("actiona-editor");
+        fs::write(&editor, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
+        fs::set_permissions(editor, fs::Permissions::from_mode(0o755)).unwrap();
+        let launch = |args: &[&str]| {
+            let mut command =
+                Command::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/AppRun"));
+            command
+                .current_dir(dir)
+                .env("APPDIR", dir)
+                .env(DISABLE_CRASH_REPORTING_ENV, "1")
+                .args(args)
+                .stdin(Stdio::null())
+                .kill_on_drop(true);
+            async move { timeout(WAIT, command.output()).await.unwrap().unwrap() }
+        };
+        let source = r#"await File.writeText("executed", "yes");"#;
+        let mut document = Script::new();
+        let tree = document.actions_mut();
+        tree.append_action_instance(code(source), tree.root())
+            .unwrap();
+        save(&dir.join("example.actiona"), document).await;
+        fs::write(dir.join("a b.ts"), source).unwrap();
+        fs::write(dir.join("-script.JS"), source).unwrap();
+        for name in ["example.actiona", "a b.ts", "-script.JS"] {
+            let result = launch(&[name]).await;
+            assert!(result.status.success());
+            assert_eq!(result.stdout, format!("--\n{name}\n").as_bytes());
+        }
+        assert!(!launch(&["--watch", "a b.ts"]).await.status.success());
+        assert!(!dir.join("executed").exists());
+        let result = launch(&["run", "--no-tray", "--no-stop-hotkey", "a b.ts"]).await;
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(fs::read_to_string(dir.join("executed")).unwrap(), "yes");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
     async fn open_action_uses_the_default_or_explicit_application() {
         use std::{env, iter, os::unix::fs::PermissionsExt as _};
 
@@ -808,7 +854,7 @@ text_model = "fixture"
     }
 
     #[tokio::test]
-    #[ignore = "requires a graphical desktop and a built extension-ui"]
+    #[ignore = "requires a graphical desktop and a built actiona-editor"]
     async fn worker_displays_a_formatted_message_and_finishes() {
         use action_definition::{
             actions::{MessageBox, WithCommonParameters as _},

@@ -43,7 +43,7 @@ impl Editor {
         self.document_idle() && !window.has_active_prompt() && !window.has_active_dialog(cx)
     }
 
-    pub(super) fn open_script(
+    pub(crate) fn open_script(
         &mut self,
         path: Option<PathBuf>,
         window: &mut Window,

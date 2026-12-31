@@ -1073,7 +1073,7 @@ mod tests {
                 r#"await dialogs.messageBox("![Photo](photo)", {format: MessageBoxFormat.Markdown, images: {photo: new Image(1,1)}})"#,
             ] {
                 let error = engine.eval_async::<()>(script).await.unwrap_err();
-                assert!(error.to_string().contains("UI extension"), "{error}");
+                assert!(error.to_string().contains("Script UI"), "{error}");
             }
         });
     }

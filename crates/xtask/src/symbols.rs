@@ -16,7 +16,6 @@ const BINARY_NAMES: &[&str] = &[
     "actiona-editor",
     "extension-selection",
     "extension-opencv",
-    "extension-ui",
 ];
 
 #[cfg(windows)]
@@ -26,7 +25,6 @@ const BINARY_NAMES: &[&str] = &[
     "actiona-editor",
     "extension-selection",
     "extension-opencv",
-    "extension-ui",
 ];
 
 #[cfg(unix)]

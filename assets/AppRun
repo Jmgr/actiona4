@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+
+bin="${APPDIR:-$(dirname "$0")}/usr/bin"
+if [ "$#" -eq 0 ]; then
+    exec "$bin/actiona-editor"
+fi
+
+# A document supplied by a file manager is data, never a command.
+if [ "$#" -eq 2 ] && [ "$1" = -- ]; then
+    exec "$bin/actiona-editor" -- "$2"
+fi
+if [ "$#" -eq 1 ]; then
+    case "$1" in
+        *.[aA][cC][tT][iI][oO][nN][aA]|*.[tT][sS]|*.[jJ][sS])
+            exec "$bin/actiona-editor" -- "$1" ;;
+    esac
+fi
+
+# Disable the dedicated runner's implicit "run", including for --watch.
+exec "$bin/actiona-run" --explicit-command "$@"

@@ -12,6 +12,9 @@ keywords.workspace = true
 categories.workspace = true
 default-run = "actiona-editor"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+gio.workspace = true
+
 [target.'cfg(unix)'.dependencies]
 x11rb.workspace = true
 
@@ -33,6 +36,7 @@ config = { path = "../config" }
 execution = { path = "../execution" }
 file-format = { path = "../file-format" }
 i18n = { path = "../i18n" }
+script-ui = { path = "../script-ui" }
 types = { path = "../types" }
 updater = { path = "../updater" }
 

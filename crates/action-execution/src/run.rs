@@ -2054,7 +2054,7 @@ mod tests {
         let id = tree.append_action_instance(action, tree.root()).unwrap();
         let error = run_tree_and_collect_visits(tree).await.unwrap_err();
         assert_eq!(error.node_id, Some(id));
-        assert!(error.to_string().contains("UI extension"), "{error}");
+        assert!(error.to_string().contains("Script UI"), "{error}");
     }
 
     #[tokio::test]

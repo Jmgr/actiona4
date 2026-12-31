@@ -65,7 +65,7 @@ mod tests {
                 let wait = action.prepare(&context).await?;
                 assert_eq!(engine.eval_async::<i32>("vars.calls").await?, 1);
                 let error = wait.start(CancellationToken::new()).await.err().unwrap();
-                assert!(error.to_string().contains("UI extension is not available"));
+                assert!(error.to_string().contains("Script UI is not available"));
                 assert_eq!(engine.eval_async::<i32>("vars.calls").await?, 1);
                 assert!(Show::default().prepare(&context).await.is_err());
                 let invalid = Show {

@@ -109,9 +109,9 @@ command = "cargo"
 args = ["build", "-p", "run"]
 
 [tasks.build-extensions]
-description = "Build runtime extension binaries."
+description = "Build the runtime extensions and the editor for script windows."
 command = "cargo"
-args = ["build", "-p", "extension-selection", "-p", "extension-opencv", "-p", "extension-ui"]
+args = ["build", "-p", "extension-selection", "-p", "extension-opencv", "-p", "editor"]
 
 [tasks.build-actiona-run.windows]
 args = ["build", "-p", "run", "--features", "run/windows-bin"]
@@ -221,14 +221,14 @@ args = ["upgrade", "--incompatible"]
 
 [tasks.appimage]
 condition = { platforms = ["linux"] }
-description = "Build signed Actiona Run and Actiona Editor AppImages."
+description = "Build signed Actiona AppImage."
 dependencies = ["release-symbols", "upload-symbols"]
 command = "cargo"
 args = ["run", "-p", "xtask", "--", "app-image"]
 
 [tasks.appimage-nosign]
 condition = { platforms = ["linux"] }
-description = "Build unsigned Actiona Run and Actiona Editor AppImages."
+description = "Build unsigned Actiona AppImage."
 dependencies = ["release-symbols"]
 command = "cargo"
 args = ["run", "-p", "xtask", "--", "app-image-no-sign"]
@@ -250,7 +250,7 @@ args = [
 
 [tasks.appimage-smoke-test]
 condition = { platforms = ["linux"] }
-description = "Check that the editor AppImage initializes in a clean container. Needs Docker."
+description = "Check that the Actiona AppImage initializes in a clean container. Needs Docker."
 command = "cargo"
 args = ["run", "-p", "xtask", "--", "app-image-smoke-test"]
 
@@ -266,8 +266,6 @@ args = [
     "extension-selection",
     "-p",
     "extension-opencv",
-    "-p",
-    "extension-ui",
     "--release",
 ]
 
@@ -318,35 +316,35 @@ args = ["build", "-p", "inno-plugin", "--release", "--target", "i686-pc-windows-
 
 [tasks.installer]
 condition = { platforms = ["windows"] }
-description = "Build signed Actiona Run and Actiona Editor installers with Inno Setup (Windows only)."
+description = "Build signed Actiona installer with Inno Setup (Windows only)."
 dependencies = ["release-symbols", "sign", "upload-symbols"]
 command = "cargo"
 args = ["run", "-p", "xtask", "--", "installer"]
 
 [tasks.installer-nosign]
 condition = { platforms = ["windows"] }
-description = "Build unsigned Actiona Run and Actiona Editor installers with Inno Setup (Windows only)."
+description = "Build unsigned Actiona installer with Inno Setup (Windows only)."
 dependencies = ["release-symbols", "build-inno-plugin"]
 command = "cargo"
 args = ["run", "-p", "xtask", "--", "installer-no-sign"]
 
 [tasks.installer-e2e]
 condition = { platforms = ["windows"] }
-description = "Install and end-to-end test the unsigned Actiona Run installer (Windows only)."
+description = "Install and end-to-end test the unsigned Actiona installer (Windows only)."
 dependencies = ["installer-nosign"]
 command = "cargo"
 args = ["run", "-p", "xtask", "--", "installer-e2e"]
 
 [tasks.archive]
 condition = { platforms = ["windows"] }
-description = "Build signed Actiona Run and Actiona Editor zip archives (Windows only)."
+description = "Build signed Actiona zip archive (Windows only)."
 dependencies = ["release-symbols", "sign", "upload-symbols"]
 command = "cargo"
 args = ["run", "-p", "xtask", "--", "archive"]
 
 [tasks.archive-nosign]
 condition = { platforms = ["windows"] }
-description = "Build unsigned Actiona Run and Actiona Editor zip archives (Windows only)."
+description = "Build unsigned Actiona zip archive (Windows only)."
 dependencies = ["release-symbols"]
 command = "cargo"
 args = ["run", "-p", "xtask", "--", "archive-no-sign"]

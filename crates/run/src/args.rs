@@ -115,8 +115,8 @@ pub struct ScriptArgs {
 /// Run Actiona 4 automation scripts from the command line.
 ///
 /// Examples:
-/// - `actiona-run ./scripts/hello.ts`
-/// - `actiona-run ./scripts/hello.actiona`
+/// - `actiona-run run ./scripts/hello.ts`
+/// - `actiona-run run ./scripts/hello.actiona`
 /// - `actiona-run eval "console.log('hello')"`
 /// - `actiona-run repl`
 /// - `actiona-run init ./my-script`

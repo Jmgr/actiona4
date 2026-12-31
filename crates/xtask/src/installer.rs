@@ -5,7 +5,7 @@ use std::{
 };
 
 use color_eyre::{Result, eyre::eyre};
-use installer_tools::package::{PackageKind, PackagedFile, PackagedFilePlatform, packaged_files};
+use installer_tools::package::{PackagedFile, PackagedFilePlatform, packaged_files};
 use tokio::fs::{create_dir_all, remove_dir_all, try_exists, write};
 
 use crate::{
@@ -16,82 +16,19 @@ use crate::{
     workspace::{WorkspacePackageInfo, read_notification_package_info},
 };
 
-const RUN_APP_ID: &str = "{{A3D5D4F0-1AFA-4278-9E23-FA4A36632447}";
-const EDITOR_APP_ID: &str = "{{279E7094-648C-4B35-8F32-B551468F5DCC}";
-
-struct InstallerProduct {
-    package_kind: PackageKind,
-    app_id: &'static str,
-    app_name: &'static str,
-    app_exe_name: &'static str,
-    /// Crate whose `package.metadata.actiona.notification-aumid` the installer registers.
-    notification_crate: &'static str,
-    notification_display_name: &'static str,
-    /// Skip adding to PATH when `actiona-run.exe` is already reachable through PATH.
-    add_to_path_only_if_run_missing: bool,
-}
-
-impl InstallerProduct {
-    const fn from_package_kind(package_kind: PackageKind) -> Self {
-        match package_kind {
-            PackageKind::Run => Self {
-                package_kind,
-                app_id: RUN_APP_ID,
-                app_name: "Actiona Run",
-                app_exe_name: "actiona-runw.exe",
-                notification_crate: "core",
-                notification_display_name: RUN_FILE_DESCRIPTION,
-                add_to_path_only_if_run_missing: false,
-            },
-            PackageKind::Editor => Self {
-                package_kind,
-                app_id: EDITOR_APP_ID,
-                app_name: "Actiona Editor",
-                app_exe_name: "actiona-editor.exe",
-                notification_crate: "editor",
-                notification_display_name: "Actiona Editor",
-                add_to_path_only_if_run_missing: true,
-            },
-        }
-    }
-}
-
-pub async fn build_installers(
+pub async fn build_installer(
     workspace_root: &Path,
     workspace_package_info: &WorkspacePackageInfo,
-    should_sign: bool,
-) -> Result<()> {
-    for package_kind in PackageKind::ALL {
-        build_installer(
-            workspace_root,
-            workspace_package_info,
-            InstallerProduct::from_package_kind(package_kind),
-            should_sign,
-        )
-        .await?;
-    }
-
-    Ok(())
-}
-
-async fn build_installer(
-    workspace_root: &Path,
-    workspace_package_info: &WorkspacePackageInfo,
-    product: InstallerProduct,
     should_sign: bool,
 ) -> Result<()> {
     let installer_directory = workspace_root.join("installer");
-    let notification_package_info =
-        read_notification_package_info(workspace_root, product.notification_crate).await?;
-    write_installer_files_include(workspace_root, product.package_kind).await?;
+    let runner = read_notification_package_info(workspace_root, "core").await?;
+    let editor = read_notification_package_info(workspace_root, "editor").await?;
+    write_installer_files_include(workspace_root).await?;
     let sign_tool = if should_sign { INNO_SIGN_TOOL_NAME } else { "" };
-    let output_base_filename =
-        installer_output_base_filename(workspace_package_info, product.package_kind);
+    let output_base_filename = installer_output_base_filename(workspace_package_info);
     let mut command = Command::new("iscc");
     command
-        .arg(format!("/DMyAppId={}", product.app_id))
-        .arg(format!("/DMyAppName={}", product.app_name))
-        .arg(format!("/DMyAppExeName={}", product.app_exe_name))
         .arg(format!("/DMyAppVersion={}", workspace_package_info.version))
         .arg(format!("/DMyOutputBaseFilename={output_base_filename}"))
         .arg(format!(
@@ -106,39 +43,22 @@ async fn build_installer(
             "/DMyAppURL={}",
             workspace_package_info.documentation_url
         ))
-        .arg(format!(
-            "/DMyNotificationAUMID={}",
-            notification_package_info.aumid
-        ))
-        .arg(format!(
-            "/DMyNotificationDisplayName={}",
-            product.notification_display_name
-        ))
+        .arg(format!("/DMyRunnerAUMID={}", runner.aumid))
+        .arg(format!("/DMyEditorAUMID={}", editor.aumid))
         .arg(format!("/DMySignTool={sign_tool}"));
-
-    if product.add_to_path_only_if_run_missing {
-        command.arg("/DMyAddToPathOnlyIfRunMissing=1");
-    }
 
     command.arg("main.iss").current_dir(installer_directory);
 
     if should_sign {
-        command.arg(inno_sign_tool_argument(product.app_name));
+        command.arg(inno_sign_tool_argument(RUN_FILE_DESCRIPTION));
     }
 
     run_command(&mut command, "Failed to run Inno Setup compiler.")
 }
 
 #[must_use]
-pub fn installer_output_base_filename(
-    workspace_package_info: &WorkspacePackageInfo,
-    package_kind: PackageKind,
-) -> String {
-    format!(
-        "actiona-{}-{}-x86_64-setup",
-        package_kind.artifact_name(),
-        workspace_package_info.version
-    )
+pub fn installer_output_base_filename(workspace_package_info: &WorkspacePackageInfo) -> String {
+    format!("actiona-{}-x86_64-setup", workspace_package_info.version)
 }
 
 #[must_use]
@@ -148,20 +68,17 @@ pub fn installer_path(
 ) -> PathBuf {
     workspace_root.join("target").join(format!(
         "{}.exe",
-        installer_output_base_filename(workspace_package_info, PackageKind::Run)
+        installer_output_base_filename(workspace_package_info)
     ))
 }
 
-async fn write_installer_files_include(
-    workspace_root: &Path,
-    package_kind: PackageKind,
-) -> Result<()> {
+async fn write_installer_files_include(workspace_root: &Path) -> Result<()> {
     let generated_include_path = workspace_root.join("target").join("files.iss");
     let staged_docs_directory = workspace_root
         .join("target")
         .join("package-docs")
         .join("windows");
-    let packaged_files = packaged_files(workspace_root, package_kind)?;
+    let packaged_files = packaged_files(workspace_root)?;
     let mut file_contents = String::new();
 
     for packaged_file in packaged_files
@@ -281,30 +198,13 @@ fn quote_inno_argument(argument: &str) -> String {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use installer_tools::package::PackageKind;
-
     use super::{
-        InstallerProduct, StagedPackagedFile, WorkspacePackageInfo, installer_document_source_line,
+        StagedPackagedFile, WorkspacePackageInfo, installer_document_source_line,
         installer_output_base_filename,
     };
 
     #[test]
-    fn installer_products_have_distinct_names_executables_and_ids() {
-        let run = InstallerProduct::from_package_kind(PackageKind::Run);
-        let editor = InstallerProduct::from_package_kind(PackageKind::Editor);
-
-        assert_eq!(run.app_name, "Actiona Run");
-        assert_eq!(run.app_exe_name, "actiona-runw.exe");
-        assert_eq!(editor.app_name, "Actiona Editor");
-        assert_eq!(editor.app_exe_name, "actiona-editor.exe");
-        assert_ne!(run.app_id, editor.app_id);
-        assert_ne!(run.notification_crate, editor.notification_crate);
-        assert!(!run.add_to_path_only_if_run_missing);
-        assert!(editor.add_to_path_only_if_run_missing);
-    }
-
-    #[test]
-    fn installer_output_names_differ_only_by_package_kind() {
+    fn installer_output_name_includes_version_and_architecture() {
         let package_info = WorkspacePackageInfo {
             version: "1.2.3".to_owned(),
             file_version: "1.2.3.0".to_owned(),
@@ -313,12 +213,8 @@ mod tests {
         };
 
         assert_eq!(
-            installer_output_base_filename(&package_info, PackageKind::Run),
-            "actiona-run-1.2.3-x86_64-setup"
-        );
-        assert_eq!(
-            installer_output_base_filename(&package_info, PackageKind::Editor),
-            "actiona-editor-1.2.3-x86_64-setup"
+            installer_output_base_filename(&package_info),
+            "actiona-1.2.3-x86_64-setup"
         );
     }
 

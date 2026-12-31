@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use strum::EnumIs;
 
-/// How the UI extension interprets message text.
+/// How the script UI interprets message text.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub enum MessageBoxFormat {
     #[default]
@@ -72,7 +72,7 @@ pub struct ButtonLabels {
     pub no: Option<String>,
 }
 
-/// Native dialogs use plain text. The UI extension supplies a sequence of text and image parts.
+/// Native dialogs use plain text. The script UI supplies a sequence of text and image parts.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct MessageBoxOptions<T = String> {
     pub title: String,

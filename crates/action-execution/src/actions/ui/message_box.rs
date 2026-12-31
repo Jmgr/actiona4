@@ -155,7 +155,7 @@ mod tests {
                     };
                     let error = action.run(&mut context).await.unwrap_err();
                     assert!(
-                        error.to_string().contains("UI extension is not available"),
+                        error.to_string().contains("Script UI is not available"),
                         "{error}"
                     );
                 }

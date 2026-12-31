@@ -1,12 +1,8 @@
-#![cfg_attr(windows, windows_subsystem = "windows")]
+//! GPUI windows for scripts, hosted in a dedicated editor process.
 
-use std::{cell::Cell, collections::HashMap, env, rc::Rc, sync::Arc, time::Duration};
+use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc, time::Duration};
 
-use actiona_common::sentry::setup_crash_reporting;
-use color_eyre::{
-    Result,
-    eyre::{OptionExt as _, eyre},
-};
+use color_eyre::{Result, eyre::eyre};
 use extension::{
     Extension,
     protocols::ui::{UiProtocol, UiProtocolExtension, WindowDescription},
@@ -128,8 +124,8 @@ impl UiProtocolExtension for Bridge {
     }
 }
 
-fn main() -> Result<()> {
-    let _guard = setup_crash_reporting(env!("CARGO_PKG_NAME"))?;
+/// Run the script window event loop on the process main thread until the runner disconnects.
+pub fn run(key: String) -> Result<()> {
     let runtime = Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -139,7 +135,7 @@ fn main() -> Result<()> {
     let token = CancellationToken::new();
     let (commands, mut incoming) = mpsc::unbounded_channel();
     let extension = Arc::new(Extension::<UiProtocol>::with_handler_impl(
-        env::args().nth(1).ok_or_eyre("expected a key")?.into(),
+        key.into(),
         tracker.clone(),
         token.clone(),
         Duration::from_secs(30),
@@ -148,6 +144,7 @@ fn main() -> Result<()> {
     let handle = runtime.handle().clone();
     let shutdown = token.clone();
     let tasks = tracker.clone();
+    let (finished, result) = oneshot::channel();
     application()
         .with_quit_mode(QuitMode::Explicit)
         .with_assets(AllAssets)
@@ -158,9 +155,7 @@ fn main() -> Result<()> {
             let quit = commands.clone();
             tasks.spawn_on(
                 async move {
-                    if let Err(error) = connection.run().await {
-                        eprintln!("UI extension stopped: {error}");
-                    }
+                    let _ = finished.send(connection.run().await);
                     let _ = quit.send(Command::Quit);
                 },
                 &handle,
@@ -220,5 +215,5 @@ fn main() -> Result<()> {
     token.cancel();
     tracker.close();
     runtime.block_on(tracker.wait());
-    Ok(())
+    result.blocking_recv()?
 }

@@ -41,15 +41,15 @@ begin
   end;
 end;
 
-procedure ExecuteSetupNotificationRegistration();
+procedure ExecuteSetupNotificationRegistration(const Aumid, DisplayName: String);
 var
   AumidAnsi: AnsiString;
   DisplayNameAnsi: AnsiString;
   ErrorBuffer: AnsiString;
   ResultCode: Integer;
 begin
-  AumidAnsi := '{#MyNotificationAUMID}';
-  DisplayNameAnsi := '{#MyNotificationDisplayName}';
+  AumidAnsi := AnsiString(Aumid);
+  DisplayNameAnsi := AnsiString(DisplayName);
   SetLength(ErrorBuffer, 1024);
   ErrorBuffer[1] := #0;
 
@@ -63,14 +63,14 @@ begin
   HandleNotificationOperationResult(ResultCode, 'register', ErrorBuffer, True);
 end;
 
-procedure ExecuteUninstallNotificationUnregistration();
+procedure ExecuteUninstallNotificationUnregistration(const Aumid: String);
 var
   AumidAnsi: AnsiString;
   ErrorBuffer: AnsiString;
   PluginDllPath: String;
   ResultCode: Integer;
 begin
-  AumidAnsi := '{#MyNotificationAUMID}';
+  AumidAnsi := AnsiString(Aumid);
   SetLength(ErrorBuffer, 1024);
   ErrorBuffer[1] := #0;
   PluginDllPath := ExpandConstant('{app}\inno_plugin.dll');

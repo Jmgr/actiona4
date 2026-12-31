@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <component type="desktop-application">
-  <id>app.actiona.run</id>
+  <id>app.actiona.Actiona</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
 
-  <name>Actiona Run</name>
-  <summary>Run JavaScript and TypeScript desktop automation scripts</summary>
+  <name>Actiona</name>
+  <summary>Create and run desktop automation workflows</summary>
 
   <developer id="app.actiona">
     <name>Jonathan Mercier-Ganady</name>
   </developer>
 
-  <launchable type="desktop-id">app.actiona.run.desktop</launchable>
+  <launchable type="desktop-id">app.actiona.Actiona.desktop</launchable>
 
   <!-- Set to intense because the app can upload user-approved crash dumps. -->
   <content_rating type="oars-1.0">
@@ -20,14 +20,13 @@
 
   <description>
     <p>
-      Actiona Run is the command-line runtime for Actiona 4. It executes JavaScript and
-      TypeScript scripts that automate desktop tasks such as input simulation, screenshots,
-      notifications, file operations, and application control.
+      Actiona helps you automate repetitive desktop tasks. Use the graphical editor
+      to combine actions such as clicking a button, typing text, taking a screenshot,
+      moving files, or displaying a notification.
     </p>
     <p>
-      This release focuses on the scripting runtime. A graphical editor similar to the one from
-      Actiona 3 is planned separately, while Actiona Run is primarily intended to be used from
-      a terminal.
+      Run your workflows from the editor or the command line. The command-line
+      runner also supports JavaScript and TypeScript.
     </p>
   </description>
 
@@ -36,6 +35,7 @@
   </categories>
 
   <provides>
+    <binary>actiona-editor</binary>
     <binary>actiona-run</binary>
   </provides>
 
