@@ -9,10 +9,9 @@ fn main() {
 
     #[cfg(windows)]
     {
+        // GPUI embeds the application manifest. Only add the icon here.
         embed_resource::compile("ui.rc", embed_resource::NONE)
             .manifest_optional()
             .expect("failed to compile ui resources");
-
-        build_support::embed_windows_manifest();
     }
 }

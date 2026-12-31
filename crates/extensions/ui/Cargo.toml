@@ -15,6 +15,9 @@ categories.workspace = true
 raw-window-handle.workspace = true
 x11rb.workspace = true
 
+[target.'cfg(windows)'.build-dependencies]
+embed-resource.workspace = true
+
 [dependencies]
 common = { path = "../../common" }
 extension = { path = "../../extension" }
@@ -32,11 +35,6 @@ uuid.workspace = true
 
 [build-dependencies]
 built.workspace = true
-
-[target.'cfg(windows)'.build-dependencies]
-build-support = { path = "../../build-support" }
-
-embed-resource.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
