@@ -557,7 +557,18 @@ jobs:
       - name: Build unsigned AppImage
         env:
           RUSTFLAGS: -C link-arg=-fuse-ld=mold
-        run: cargo make appimage-nosign
+        run: |
+          # Stream samples so they survive a runner shutdown during linking.
+          while true; do
+            date -u
+            free -m
+            df -h .
+            ps -eo pid,comm,rss --sort=-rss | sed -n '1,6p'
+            sleep 30 >/dev/null 2>&1
+          done &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true' EXIT
+          /usr/bin/time -v cargo make appimage-nosign
 
       - name: Smoke-test Actiona AppImage in a clean container
         run: cargo make appimage-smoke-test
@@ -567,7 +578,8 @@ jobs:
           shopt -s nullglob
           appimages=(target/actiona-[0-9]*.AppImage)
           test "${#appimages[@]}" -eq 1
-          export ACTIONA4_E2E_RUNNER="$(realpath "${appimages[0]}")"
+          ACTIONA4_E2E_RUNNER="$(realpath "${appimages[0]}")"
+          export ACTIONA4_E2E_RUNNER
           xvfb-run -a -s "-screen 0 1920x1080x24" bash -c 'openbox &>/dev/null & sleep 1 && cargo test --locked -p e2e'
 
   windows-archive:
